@@ -1132,9 +1132,14 @@ bool processLocusFast(
 		const int shortAlleleUnits = repeatGenotype->shortAlleleSizeInUnits();
 		const int longAlleleUnits = repeatGenotype->longAlleleSizeInUnits();
 		buildAlleleConsensus(0, shortAlleleUnits);
-		// Homozygous calls get a single consensus, matching the full genotyper.
-		if (repeatGenotype->numAlleles() == 2 && shortAlleleUnits != longAlleleUnits) {
-			buildAlleleConsensus(1, longAlleleUnits);
+		// One consensus per allele: a homozygous call repeats its consensus, matching the full genotyper.
+		if (repeatGenotype->numAlleles() == 2) {
+			if (shortAlleleUnits != longAlleleUnits) {
+				buildAlleleConsensus(1, longAlleleUnits);
+			} else {
+				consensusSequences.push_back(consensusSequences.front());
+				consensusReadSupport.push_back(consensusReadSupport.front());
+			}
 		}
 	}
 

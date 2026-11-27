@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <htslib/sam.h>
@@ -121,6 +122,26 @@ FullReadPair makeSpanningRead(const string& name, const string& repeat)
     FullReadPair pair;
     pair.firstMate = makeMappedRead(name, MateNumber::kFirstMate, kLeftFlank + repeat + kRightFlank, 80, cigar);
     return pair;
+}
+
+// An in-repeat read pair: a forward 30 bp first mate mapped at `anchorPosition` and an unmapped second mate carrying
+// `repeat`, which was sequenced from the other strand and so is stored as its reverse complement.
+FullReadPair makeAnchoredInrepeatReadPair(const string& name, const string& repeat, int64_t anchorPosition = 40)
+{
+    FullReadPair pair;
+    pair.firstMate = makeMappedRead(
+        name, MateNumber::kFirstMate, string(30, 'T'), anchorPosition, { cigarOp(30, BAM_CMATCH) });
+    pair.secondMate = makeUnmappedRead(
+        name, MateNumber::kSecondMate, graphtools::reverseComplement(repeat), anchorPosition);
+    return pair;
+}
+
+// The (occurrences, read pairs) counted for `motif`, which must be one of the composition's motifs
+std::pair<int, int> countsOfMotif(const MotifComposition& composition, const string& motif)
+{
+    const auto found = std::find(composition.motifs.begin(), composition.motifs.end(), motif);
+    EXPECT_NE(composition.motifs.end(), found) << motif << " is not one of the composition's motifs";
+    return composition.locus.motifs.at(static_cast<int>(found - composition.motifs.begin()) + 1);
 }
 
 struct ReadSet
@@ -538,6 +559,146 @@ TEST(MotifCompositionPoisson, UpperTail)
     EXPECT_NEAR(1.10249e-3, computePoissonUpperTail(3.0, 10), 1e-7);
 }
 
+TEST(MotifCompositionAdjacentRepeat, UnitsOfARepeatInAFlank)
+{
+    // CNBP: a CAGG locus whose right flank starts with a CAGA repeat
+    const auto units = findAdjacentRepeatUnits(repeatMotif("CAGA", 5) + "CACA", "CAGG", {});
+    EXPECT_EQ(std::unordered_set<string>({ "CAGA", "AGAC", "GACA", "ACAG" }), units);
+    EXPECT_TRUE(findAdjacentRepeatUnits("ATCGATTGCATGCAATGCCG", "CAGG", {}).empty());
+    // A flank that continues the catalog motif, matched via IUPAC codes, or repeats one of the catalog's KnownMotifs,
+    // or a homopolymer gives no units
+    EXPECT_TRUE(findAdjacentRepeatUnits(repeatMotif("AAGGG", 4), "AARRG", {}).empty());
+    EXPECT_TRUE(findAdjacentRepeatUnits(repeatMotif("ACAGG", 4), "AAAAG", { "AGGAC" }).empty());
+    EXPECT_TRUE(findAdjacentRepeatUnits(string(20, 'A'), "CAG", {}).empty());
+    // Two copies are not enough
+    EXPECT_TRUE(findAdjacentRepeatUnits("TTATTAGCCGATCG", "CAG", {}).empty());
+}
+
+TEST(MotifCompositionAdjacentRepeat, TractMadeOfTheUnits)
+{
+    const std::unordered_set<string> units = { "CAGA", "AGAC", "GACA", "ACAG" };
+    EXPECT_TRUE(isMadeOfAdjacentRepeatUnits(repeatMotif("CAGA", 20), 4, units));
+    EXPECT_TRUE(isMadeOfAdjacentRepeatUnits("GA" + repeatMotif("CAGA", 19) + "CAGG", 4, units));
+    // CAGG repeat sequence with CAGA interruptions is the locus's own
+    EXPECT_FALSE(isMadeOfAdjacentRepeatUnits(repeatMotif("CAGG", 8) + repeatMotif("CAGA", 7), 4, units));
+    EXPECT_FALSE(isMadeOfAdjacentRepeatUnits(repeatMotif("CAGA", 2), 4, units));
+    EXPECT_FALSE(isMadeOfAdjacentRepeatUnits(repeatMotif("CAGA", 20), 4, {}));
+    // Units with a low-quality (lower-case) base are not judged, so a low-quality start does not keep the read in
+    EXPECT_TRUE(isMadeOfAdjacentRepeatUnits("gagacaaacacaggtt" + repeatMotif("CAGA", 10), 4, units));
+    EXPECT_FALSE(isMadeOfAdjacentRepeatUnits("GAGACAAACACAGGTT" + repeatMotif("CAGA", 10), 4, units));
+    EXPECT_FALSE(isMadeOfAdjacentRepeatUnits("cagacagacagacaga", 4, units));
+}
+
+TEST(MotifComposition, ReadsOfARepeatInAFlankAreNotCountedUnlessTheySpanTheLocus)
+{
+    // As at CNBP, the reference repeat sequence has a unit (CAA) that is also the unit of a repeat in the right flank
+    ReadSet reads;
+    for (int index = 0; index != 4; ++index)
+    {
+        reads.pairs.push_back(makeSpanningRead("ref" + std::to_string(index), kInterruptedRepeatSequence));
+    }
+    // Spanning reads of an allele made of CAA: their repeat sequence lies between the flanks, so it is the allele's
+    for (int index = 0; index != 2; ++index)
+    {
+        reads.pairs.push_back(makeSpanningRead("caa" + std::to_string(index), repeatMotif("CAA", 10)));
+    }
+    // A spanning read whose last CAG has a low-quality (lower-case) third base, the base that tells CAG from CAA. The
+    // unit counts only if CAG is more common than CAA, so that no more common motif differs from it there.
+    reads.pairs.push_back(makeSpanningRead("lowQualityBase", "CAGCAGCAA" + repeatMotif("CAG", 6) + "CAg"));
+    // In-repeat reads made of CAA, anchored by a mate in the left flank
+    for (int index = 0; index != 3; ++index)
+    {
+        reads.pairs.push_back(makeAnchoredInrepeatReadPair("irr" + std::to_string(index), repeatMotif("CAA", 20)));
+    }
+    MotifCompositionLocus locus = makeCagLocus();
+    locus.referenceRepeatSequence = kInterruptedRepeatSequence;
+
+    // All reads are counted, so CAA (85 units) is more common than CAG (45), and the CAG with a low-quality third base
+    // is not counted
+    const auto withoutTheFlankRepeat = computeMotifComposition(
+        locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(withoutTheFlankRepeat);
+    EXPECT_EQ(std::make_pair(5 + 2 * 10 + 3 * 20, 10), countsOfMotif(*withoutTheFlankRepeat, "CAA"));
+    EXPECT_EQ(std::make_pair(5 * 9 - 1, 5), countsOfMotif(*withoutTheFlankRepeat, "CAG"));
+
+    // With a CAA repeat in the right flank, the in-repeat reads made of CAA come from it and are not counted. Among the
+    // counted reads, CAG (45 units) is more common than CAA (25), so the CAG with a low-quality third base is counted.
+    locus.leftFlankSequence = kLeftFlank;
+    locus.rightFlankSequence = repeatMotif("CAA", 10);
+    const auto withTheFlankRepeat = computeMotifComposition(
+        locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(withTheFlankRepeat);
+    EXPECT_EQ(std::make_pair(5 + 2 * 10, 7), countsOfMotif(*withTheFlankRepeat, "CAA"));
+    EXPECT_EQ(std::make_pair(5 * 9, 5), countsOfMotif(*withTheFlankRepeat, "CAG"));
+}
+
+TEST(MotifComposition, ReadsOfARepeatInAFlankHelpFindTheLocusMotifs)
+{
+    // A CAT repeat in the right flank. One spanning read has an allele ending in 3 CAT units, too few read pairs to find
+    // CAT on its own. In-repeat reads of CAG (CAT)20 CAG, 20 of 22 units from the flank's repeat, supply the other read
+    // pairs, though they are not counted. (Their CAG units keep the CAT units between them: a run of a new motif that
+    // reaches the untrusted end of an in-repeat read is dropped.)
+    ReadSet reads;
+    for (int index = 0; index != 4; ++index)
+    {
+        reads.pairs.push_back(makeSpanningRead("ref" + std::to_string(index), repeatMotif("CAG", 10)));
+    }
+    reads.pairs.push_back(makeSpanningRead("cat", repeatMotif("CAG", 7) + repeatMotif("CAT", 3)));
+    for (int index = 0; index != 3; ++index)
+    {
+        reads.pairs.push_back(makeAnchoredInrepeatReadPair(
+            "irr" + std::to_string(index), "CAG" + repeatMotif("CAT", 20) + "CAG"));
+    }
+    MotifCompositionLocus locus = makeCagLocus();
+    locus.leftFlankSequence = kLeftFlank;
+    locus.rightFlankSequence = repeatMotif("CAT", 10);
+
+    const auto composition = computeMotifComposition(
+        locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(composition);
+    EXPECT_EQ(std::make_pair(3, 1), countsOfMotif(*composition, "CAT"));
+}
+
+TEST(MotifComposition, FlankingReadsAreJudgedOnlyAgainstTheRepeatInTheFlankTheyAreAnchoredIn)
+{
+    // A CAA repeat in the right flank, as the CAGA repeat at CNBP
+    ReadSet reads;
+    for (int index = 0; index != 4; ++index)
+    {
+        reads.pairs.push_back(makeSpanningRead("ref" + std::to_string(index), kInterruptedRepeatSequence));
+    }
+    // Reads anchored in the left flank that end inside the locus with (CAA)3 CAG C. In the frame that starts at their
+    // third repeat base, their whole repeat units are 3 ACA, and the CAG is cut short, as with the (CAGA)3 CAGG CA reads
+    // at CNBP. They are the allele's, not reads of the right flank's repeat.
+    for (int index = 0; index != 2; ++index)
+    {
+        FullReadPair pair;
+        pair.firstMate = makeMappedRead(
+            "left" + std::to_string(index), MateNumber::kFirstMate, kLeftFlank + "CAACAACAACAGC", 80,
+            { cigarOp(33, BAM_CMATCH) });
+        reads.pairs.push_back(std::move(pair));
+    }
+    // Reads anchored in the right flank whose repeat sequence is made of CAA: the right flank's repeat, longer in the
+    // sample than in the reference, so not counted
+    for (int index = 0; index != 2; ++index)
+    {
+        FullReadPair pair;
+        pair.firstMate = makeMappedRead(
+            "right" + std::to_string(index), MateNumber::kFirstMate, repeatMotif("CAA", 4) + kRightFlank, 118,
+            { cigarOp(32, BAM_CMATCH) });
+        reads.pairs.push_back(std::move(pair));
+    }
+    MotifCompositionLocus locus = makeCagLocus();
+    locus.referenceRepeatSequence = kInterruptedRepeatSequence;
+    locus.leftFlankSequence = kLeftFlank;
+    locus.rightFlankSequence = repeatMotif("CAA", 10);
+
+    const auto composition = computeMotifComposition(
+        locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(composition);
+    EXPECT_EQ(std::make_pair(4 + 2 * 3, 6), countsOfMotif(*composition, "CAA"));
+}
+
 TEST(MotifComposition, ReferenceReadsGiveOneMotif)
 {
     ReadSet reads;
@@ -685,13 +846,7 @@ TEST(MotifComposition, InrepeatReadTakesItsOrientationFromTheAnchoredMate)
     // stored as the reverse complement of the repeat.
     for (int index = 0; index != 3; ++index)
     {
-        FullReadPair pair;
-        pair.firstMate = makeMappedRead(
-            "irr" + std::to_string(index), MateNumber::kFirstMate, string(30, 'T'), 40, { cigarOp(30, BAM_CMATCH) });
-        pair.secondMate = makeUnmappedRead(
-            "irr" + std::to_string(index), MateNumber::kSecondMate,
-            graphtools::reverseComplement(repeatMotif("CAG", 20)), 40);
-        reads.pairs.push_back(std::move(pair));
+        reads.pairs.push_back(makeAnchoredInrepeatReadPair("irr" + std::to_string(index), repeatMotif("CAG", 20)));
     }
     const auto composition = computeMotifComposition(
         makeCagLocus(), kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
@@ -849,14 +1004,8 @@ TEST(MotifComposition, InrepeatReadIsCutAtTheInnermostFlankAnchorMatch)
         = leftFlank.substr(18) + repeat + rightFlank + "AGAGGCAGAGAGAGAGAA" + repeat + rightFlank.substr(0, 12);
     for (int index = 0; index != 3; ++index)
     {
-        FullReadPair pair;
-        pair.firstMate = makeMappedRead(
-            "irr" + std::to_string(index), MateNumber::kFirstMate, string(30, 'T'), locus.locusStart - 60,
-            { cigarOp(30, BAM_CMATCH) });
-        pair.secondMate = makeUnmappedRead(
-            "irr" + std::to_string(index), MateNumber::kSecondMate,
-            graphtools::reverseComplement(readThroughTheArrayUnit), locus.locusStart - 60);
-        reads.pairs.push_back(std::move(pair));
+        reads.pairs.push_back(makeAnchoredInrepeatReadPair(
+            "irr" + std::to_string(index), readThroughTheArrayUnit, locus.locusStart - 60));
     }
     const auto composition = computeMotifComposition(
         locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(2, { 7, 7 }), false);

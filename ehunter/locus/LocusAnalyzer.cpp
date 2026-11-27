@@ -557,23 +557,36 @@ LocusFindings LocusAnalyzer::analyze(
         }
         else if (RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings))
         {
-            // Extract consensus strings and read support from the consensus result
-            std::vector<std::string> consensusStrings;
-            std::vector<std::string> consensusReadSupport;
-            for (const auto& alleleConsensus : reviewerContext->consensusResult.alleleConsensuses)
+            const auto& genotype = repeatFindings->optionalGenotype();
+            if (genotype
+                && reviewer::allelesOfDifferentSizesShareOnePath(
+                    genotype->shortAlleleSizeInUnits(), genotype->longAlleleSizeInUnits(), reviewerContext->paths))
             {
-                consensusStrings.push_back(alleleConsensus.toString());
-                consensusReadSupport.push_back(alleleConsensus.toReadSupportString());
+                // Both alleles are longer than the cap on path length, so the consensus pools the reads of both and
+                // belongs to neither: leave the consensus fields out, as the flanking variants and phasing do
+                spdlog::debug("Skipping consensus for locus {} - both alleles were capped to the same path",
+                              locusSpec_.locusId());
             }
+            else
+            {
+                // Extract consensus strings and read support from the consensus result
+                std::vector<std::string> consensusStrings;
+                std::vector<std::string> consensusReadSupport;
+                for (const auto& alleleConsensus : reviewerContext->consensusResult.alleleConsensuses)
+                {
+                    consensusStrings.push_back(alleleConsensus.toString());
+                    consensusReadSupport.push_back(alleleConsensus.toReadSupportString());
+                }
 
-            // Attach consensus sequences and read support only to the single repeat variant
-            repeatFindings->setConsensusSequences(consensusStrings);
-            repeatFindings->setConsensusReadSupport(consensusReadSupport);
+                // Attach consensus sequences and read support only to the single repeat variant
+                repeatFindings->setConsensusSequences(consensusStrings);
+                repeatFindings->setConsensusReadSupport(consensusReadSupport);
 
-            spdlog::debug("Consensus sequences for locus {}: {} alleles, {} total anchors",
-                          locusSpec_.locusId(),
-                          consensusStrings.size(),
-                          reviewerContext->consensusResult.totalAnchors);
+                spdlog::debug("Consensus sequences for locus {}: {} alleles, {} total anchors",
+                              locusSpec_.locusId(),
+                              consensusStrings.size(),
+                              reviewerContext->consensusResult.totalAnchors);
+            }
         }
     }
 

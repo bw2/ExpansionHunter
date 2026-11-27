@@ -148,5 +148,14 @@ ConsensusResult buildConsensusFromAnchors(
     const Diplotype& diplotype, const FragById& fragById, const FragPathAlignsById& fragPathAlignsById,
     const FragAssignment& fragAssignment);
 
+/// True when a genotype with two different allele sizes has two identical haplotype paths, which happens when both
+/// alleles are longer than the cap on path length (see capLengths in GenotypePaths.cpp). The consensus built for such a
+/// diplotype pools the reads of both alleles, so it belongs to neither.
+/// @param shortAlleleSizeInUnits The genotype's short allele size
+/// @param longAlleleSizeInUnits The genotype's long allele size
+/// @param diplotype The diplotype the consensus was built for
+bool allelesOfDifferentSizesShareOnePath(
+    int shortAlleleSizeInUnits, int longAlleleSizeInUnits, const Diplotype& diplotype);
+
 } // namespace reviewer
 } // namespace ehunter

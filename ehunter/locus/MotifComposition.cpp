@@ -92,6 +92,30 @@ const double kMotifCompositionMinOfftargetReadHighQualityBaseFraction = 0.6;
 // A motif candidate passes the in-frame test (see passesInFrameTest) only if at most this fraction of its bases,
 // rounded down, differ from the closest motif it is compared with in frame.
 const double kMotifCompositionInFrameMaxMismatchFraction = 0.10;
+// A read whose repeat sequence is made of the repeat units of a repeat in a reference flank comes from that repeat,
+// not from the locus: at CNBP in a DM2 sample, reads of the long CAGA repeat in the right flank, pure CAGA from end to
+// end, were counted at the CAGG locus and assigned to its long allele. A flank unit counts if it repeats back to back
+// at least kMotifCompositionMinAdjacentRepeatCopies times, and a read's repeat sequence is not counted if, in some
+// frame, at least kMotifCompositionMinAdjacentRepeatUnitFraction of its whole repeat units made of high-quality bases
+// (and at least kMotifCompositionMinAdjacentRepeatUnitsInTract of them) are such flank units (see
+// findAdjacentRepeatUnits). Units with a low-quality base are not judged: at CNBP, several in-repeat reads of the CAGA
+// repeat start with a run of low-quality bases that would otherwise keep them below the fraction.
+//
+// A flanking read is judged only against the units of the flank it is anchored in. Its repeat sequence starts at that
+// flank's edge of the locus, so it can be made of that flank's units if the flank's repeat is longer in the sample than
+// in the reference, but not of the other flank's units. At CNBP, reads anchored in the left flank that end in the locus
+// with (CAGA)3 CAGG CA were otherwise taken for reads of the CAGA repeat in the right flank: in the frame that starts
+// with the last base of the first CAGA, their whole repeat units are three ACAG, and the CAGG is cut short.
+//
+// Such reads still help find the locus's motifs, and spanning reads are always counted. Leaving such reads out of motif
+// discovery too, or not exempting spanning reads, lost real motifs: at NOP56 a long allele ends in CGCCTG units that
+// continue the CGCCTG repeat of the right flank, and CGCCTG was found only with the help of reads of that repeat; on
+// HG002 chromosomes 15-20, leaving them out of discovery lost 16 loci with a non-reference motif that the truth has (and
+// 12 that it does not), and at loci of a few repeat units inside a larger repeat, the spanning reads themselves are
+// made of the larger repeat's units.
+const int kMotifCompositionMinAdjacentRepeatCopies = 3;
+const int kMotifCompositionMinAdjacentRepeatUnitsInTract = 3;
+const double kMotifCompositionMinAdjacentRepeatUnitFraction = 0.9;
 
 // Bases with quality <= 20 are stored in lower case (see htshelpers::decodeRead). A no-call is never high quality,
 // whatever its case: reverse-complementing a read turns a low-quality 'n' into 'N'.
@@ -692,6 +716,9 @@ struct RepeatTract
     bool startsAtEdgeOfRepeatSequence;
     bool endsAtEdgeOfRepeatSequence;
     int startOffset; // frame offset of the first repeat unit; -1 when it has to be found from the sequence
+    // Made of the repeat units of a repeat in a reference flank (see isMadeOfAdjacentRepeatUnits): used to find the
+    // locus's motifs, but not counted.
+    bool isFromAnAdjacentRepeat = false;
 };
 
 // What the read's CIGAR string says about where it sits relative to the locus [S, E).
@@ -1025,6 +1052,8 @@ int cutAtLeftAnchorInnermost(const string& sequence, int end, const FlankAnchorS
 struct MotifStats
 {
     int occurrences = 0;
+    // Occurrences in reads that are counted, that is, not in reads from a repeat in a flank (isFromAnAdjacentRepeat)
+    int occurrencesInCountedReads = 0;
     vector<int> highQualityBaseCounts; // for each position in the motif, observations with a high-quality base there
 };
 
@@ -1118,21 +1147,28 @@ struct AcceptanceTest
     int minReadPairs; // max(minReadPairs, ceil(minReadPairFraction * N))
 };
 
+// Adds one occurrence of a motif, the repeat unit at `offsetWithinRepeatTract` in `tract`, to `stats`, whose
+// highQualityBaseCounts already has one entry per position of the motif.
+void addRepeatUnitOccurrence(MotifStats& stats, const RepeatTract& tract, int offsetWithinRepeatTract)
+{
+    ++stats.occurrences;
+    stats.occurrencesInCountedReads += !tract.isFromAnAdjacentRepeat;
+    for (size_t index = 0; index != stats.highQualityBaseCounts.size(); ++index)
+    {
+        stats.highQualityBaseCounts[index] += isHighQualityBase(tract.bases[offsetWithinRepeatTract + index]);
+    }
+}
+
 // The occurrences of a motif seen at `locations`, and for each of its positions how many of them have a high-quality
 // base there.
 MotifStats tallyLocations(
     const vector<RepeatUnitLocation>& locations, const vector<RepeatTract>& tracts, int motifSize)
 {
     MotifStats stats;
-    stats.occurrences = locations.size();
     stats.highQualityBaseCounts.assign(motifSize, 0);
     for (const RepeatUnitLocation& location : locations)
     {
-        const string& bases = tracts[location.tractIndex].bases;
-        for (int index = 0; index != motifSize; ++index)
-        {
-            stats.highQualityBaseCounts[index] += isHighQualityBase(bases[location.offsetWithinRepeatTract + index]);
-        }
+        addRepeatUnitOccurrence(stats, tracts[location.tractIndex], location.offsetWithinRepeatTract);
     }
     return stats;
 }
@@ -1515,6 +1551,72 @@ double computePoissonUpperTail(double mean, int count)
     return std::min(1.0, sum);
 }
 
+std::unordered_set<string> findAdjacentRepeatUnits(
+    const string& flankSequence, const string& catalogMotif, const vector<string>& knownMotifs)
+{
+    const int motifSize = catalogMotif.size();
+    const std::unordered_set<string> knownMotifRotations = computeCanonicalRotations(knownMotifs);
+    vector<string> catalogMotifRotations;
+    for (int rotation = 0; rotation != motifSize; ++rotation)
+    {
+        catalogMotifRotations.push_back(catalogMotif.substr(rotation) + catalogMotif.substr(0, rotation));
+    }
+    auto isARotationOfTheCatalogMotif = [&](const string& unit)
+    {
+        return std::any_of(
+            catalogMotifRotations.begin(), catalogMotifRotations.end(),
+            [&](const string& rotation) { return countMismatches(unit.data(), rotation, 0) == 0; });
+    };
+
+    std::unordered_set<string> adjacentRepeatUnits;
+    const string upperCasedFlank = toUpperSequence(flankSequence);
+    const int flankLength = upperCasedFlank.size();
+    for (int offset = 0; offset + kMotifCompositionMinAdjacentRepeatCopies * motifSize <= flankLength; ++offset)
+    {
+        const string unit = upperCasedFlank.substr(offset, motifSize);
+        bool repeatsBackToBack = unit.find('N') == string::npos;
+        for (int copy = 1; copy != kMotifCompositionMinAdjacentRepeatCopies && repeatsBackToBack; ++copy)
+        {
+            repeatsBackToBack = upperCasedFlank.compare(offset + copy * motifSize, motifSize, unit) == 0;
+        }
+        if (repeatsBackToBack && !isHomopolymer(unit, 0, motifSize) && !isARotationOfTheCatalogMotif(unit)
+            && knownMotifRotations.count(computeCanonicalRotation(unit)) == 0)
+        {
+            adjacentRepeatUnits.insert(unit);
+        }
+    }
+    return adjacentRepeatUnits;
+}
+
+bool isMadeOfAdjacentRepeatUnits(
+    const string& tract, int motifSize, const std::unordered_set<string>& adjacentRepeatUnits)
+{
+    if (adjacentRepeatUnits.empty())
+    {
+        return false;
+    }
+    for (int offset = 0; offset != motifSize; ++offset)
+    {
+        int highQualityUnitCount = 0;
+        int adjacentRepeatUnitCount = 0;
+        for (int start = offset; start + motifSize <= static_cast<int>(tract.size()); start += motifSize)
+        {
+            const string unit = tract.substr(start, motifSize);
+            if (std::all_of(unit.begin(), unit.end(), isHighQualityBase))
+            {
+                ++highQualityUnitCount;
+                adjacentRepeatUnitCount += adjacentRepeatUnits.count(unit);
+            }
+        }
+        if (highQualityUnitCount >= kMotifCompositionMinAdjacentRepeatUnitsInTract
+            && adjacentRepeatUnitCount >= kMotifCompositionMinAdjacentRepeatUnitFraction * highQualityUnitCount)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace motifcomposition
 
 using namespace motifcomposition;
@@ -1626,6 +1728,24 @@ boost::optional<MotifComposition> computeMotifComposition(
             locus.referenceRepeatSequence.size() - partialRepeatUnitLength));
     };
 
+    // Repeat units of a repeat in each reference flank, and a test for repeat sequence made of them, which comes from
+    // that repeat and is not counted. A read anchored in one flank is judged against that flank's units only; any other
+    // read, against the units of both.
+    const std::unordered_set<string> leftFlankRepeatUnits
+        = findAdjacentRepeatUnits(locus.leftFlankSequence, catalogMotif, locus.knownMotifs);
+    const std::unordered_set<string> rightFlankRepeatUnits
+        = findAdjacentRepeatUnits(locus.rightFlankSequence, catalogMotif, locus.knownMotifs);
+    std::unordered_set<string> bothFlanksRepeatUnits = leftFlankRepeatUnits;
+    bothFlanksRepeatUnits.insert(rightFlankRepeatUnits.begin(), rightFlankRepeatUnits.end());
+    auto isFromAnAdjacentRepeat
+        = [&](const string& tractBases, bool isAnchoredInLeftFlank, bool isAnchoredInRightFlank)
+    {
+        const std::unordered_set<string>& units = isAnchoredInLeftFlank == isAnchoredInRightFlank
+            ? bothFlanksRepeatUnits
+            : (isAnchoredInLeftFlank ? leftFlankRepeatUnits : rightFlankRepeatUnits);
+        return isMadeOfAdjacentRepeatUnits(tractBases, motifSize, units);
+    };
+
     // --- Collect the tracts: reads mapped to the locus first, then in-repeat reads.
     double averageMapq = 0;
     int mappedReadCount = 0;
@@ -1714,6 +1834,9 @@ boost::optional<MotifComposition> computeMotifComposition(
             // True for a read that overlaps the locus or is soft-clipped toward it; such a read is never an
             // in-repeat read, even if it holds no repeat bases.
             bool isPlacedAtLocus = false;
+            // Whether the read's alignment reaches into the left or the right flank
+            bool isAnchoredInLeftFlank = false;
+            bool isAnchoredInRightFlank = false;
 
             if (read->s.isMapped && read->s.chromId == locus.contigIndex && !read->s.cigar.empty())
             {
@@ -1762,8 +1885,9 @@ boost::optional<MotifComposition> computeMotifComposition(
 
                     const bool isSpanning = alignment.flankBasesBefore >= kMotifCompositionMinFlankBases
                         && alignment.flankBasesAfter >= kMotifCompositionMinFlankBases;
-                    const bool isInside
-                        = alignment.referenceStart >= locusStart && alignment.referenceEnd <= locusEnd;
+                    isAnchoredInLeftFlank = alignment.referenceStart < locusStart;
+                    isAnchoredInRightFlank = alignment.referenceEnd > locusEnd;
+                    const bool isInside = !isAnchoredInLeftFlank && !isAnchoredInRightFlank;
                     tract.readType
                         = isSpanning ? ReadType::kSpanning : (isInside ? ReadType::kRepeat : ReadType::kFlanking);
                     tract.alleleLengthSupportedByThisRead
@@ -1776,6 +1900,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                     // Aligned part ends in the left flank within k bases of the locus and is followed by a soft
                     // clip: skip the clip bases that stand for the rest of the flank, so the tract starts at S.
                     isPlacedAtLocus = true;
+                    isAnchoredInLeftFlank = true;
                     tractStart = readLength - alignment.rightClipLength
                         + static_cast<int>(locusStart - alignment.referenceEnd);
                     if (tractStart < readLength)
@@ -1796,6 +1921,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                 {
                     // The mirror image: aligned part starts in the right flank within k bases of E.
                     isPlacedAtLocus = true;
+                    isAnchoredInRightFlank = true;
                     tractEnd = alignment.leftClipLength - static_cast<int>(alignment.referenceStart - locusEnd);
                     if (tractEnd > 0)
                     {
@@ -1851,6 +1977,10 @@ boost::optional<MotifComposition> computeMotifComposition(
                     continue;
                 }
                 tract.bases = bases.substr(tractStart, tractEnd - tractStart);
+                // A spanning read's repeat sequence lies between the two flanks, so it is the allele's, whatever its
+                // repeat units
+                tract.isFromAnAdjacentRepeat = tract.readType != ReadType::kSpanning
+                    && isFromAnAdjacentRepeat(tract.bases, isAnchoredInLeftFlank, isAnchoredInRightFlank);
                 tracts.push_back(std::move(tract));
                 continue;
             }
@@ -1876,6 +2006,7 @@ boost::optional<MotifComposition> computeMotifComposition(
             tract.bases = mate->r.isReversed() == read->r.isReversed() ? graphtools::reverseComplement(bases) : bases;
             if (cutInrepeatTractAtFlankAnchors(tract.bases))
             {
+                tract.isFromAnAdjacentRepeat = isFromAnAdjacentRepeat(tract.bases, false, false);
                 inrepeatTracts.push_back(std::move(tract));
             }
         }
@@ -1937,6 +2068,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                 tract.bases = std::move(*orientedBases);
                 if (cutInrepeatTractAtFlankAnchors(tract.bases))
                 {
+                    tract.isFromAnAdjacentRepeat = isFromAnAdjacentRepeat(tract.bases, false, false);
                     inrepeatTracts.push_back(std::move(tract));
                 }
             }
@@ -2025,13 +2157,8 @@ boost::optional<MotifComposition> computeMotifComposition(
                     sequenceSubstring.offsetWithinRepeatTract, sequenceSubstring.length);
                 if (sequenceSubstring.type == SequenceSubstringType::kAcceptedMotif)
                 {
-                    MotifStats& stats = statsForAcceptedMotifs[motif];
-                    ++stats.occurrences;
-                    for (int index = 0; index != motifSize; ++index)
-                    {
-                        stats.highQualityBaseCounts[index]
-                            += isHighQualityBase(tract.bases[sequenceSubstring.offsetWithinRepeatTract + index]);
-                    }
+                    addRepeatUnitOccurrence(
+                        statsForAcceptedMotifs[motif], tract, sequenceSubstring.offsetWithinRepeatTract);
                 }
                 else
                 {
@@ -2189,12 +2316,20 @@ boost::optional<MotifComposition> computeMotifComposition(
     const vector<string> finalMotifs = orderByOccurrences(statsForAcceptedMotifs);
     const MotifList finalMotifList(finalMotifs, motifSize);
     std::unordered_map<string, int> finalMotifIndex;
+    // Which motif is more common, and so which bases of a repeat unit must be high quality for it to count, is judged
+    // from the reads that are counted: reads from a repeat in a flank would otherwise make that repeat's units look more
+    // common than the locus's own.
+    std::unordered_map<string, MotifStats> statsForCountedReads;
+    for (const auto& motifAndStats : statsForAcceptedMotifs)
+    {
+        statsForCountedReads[motifAndStats.first].occurrences = motifAndStats.second.occurrencesInCountedReads;
+    }
     vector<vector<int>> distinguishingPositions(finalMotifs.size());
     for (size_t index = 0; index != finalMotifs.size(); ++index)
     {
         finalMotifIndex.emplace(finalMotifs[index], index);
         distinguishingPositions[index] = findDistinguishingPositions(
-            finalMotifs[index], statsForAcceptedMotifs.at(finalMotifs[index]).occurrences, statsForAcceptedMotifs);
+            finalMotifs[index], statsForCountedReads.at(finalMotifs[index]).occurrences, statsForCountedReads);
     }
 
     // --- Final parse and counting. A repeat unit counts only if it is on the final list and its bases
@@ -2208,6 +2343,10 @@ boost::optional<MotifComposition> computeMotifComposition(
     for (size_t tractIndex = 0; tractIndex != tracts.size(); ++tractIndex)
     {
         const RepeatTract& tract = tracts[tractIndex];
+        if (tract.isFromAnAdjacentRepeat)
+        {
+            continue;
+        }
         splitTract(
             tract.bases, tractsUpperCased[tractIndex], catalogMotif, finalMotifList, knownMotifRotations,
             startOffsetOf(tractIndex, finalMotifs), tract.startsAtEdgeOfRepeatSequence,

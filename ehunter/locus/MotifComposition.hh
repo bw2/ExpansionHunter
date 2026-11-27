@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -111,6 +112,11 @@ std::vector<std::string> validateKnownMotifs(
 // in-repeat read, turned to the locus's strand by its own sequence: as is when more of its repeat-unit-sized windows
 // are rotations of the catalog motif than in its reverse complement, reverse-complemented when fewer. A read with
 // equal counts (always the case for a motif whose reverse complement is one of its rotations) is skipped.
+//
+// A read other than a spanning read whose repeat sequence is made of the repeat units of a repeat in a reference flank
+// (see findAdjacentRepeatUnits and isMadeOfAdjacentRepeatUnits) comes from that neighboring repeat, as do the pure CAGA
+// reads next to the CAGG locus at CNBP. It helps find the locus's motifs but is not counted. A flanking read is judged
+// only against the repeat units of the flank it is anchored in.
 boost::optional<MotifComposition> computeMotifComposition(
     const MotifCompositionLocus& locus, int flankLength,
     const std::vector<const FullReadPair*>& readPairs, const boost::optional<RepeatGenotype>& genotype,
@@ -200,6 +206,18 @@ std::vector<SequenceSubstring> splitIntoMotifs(
 
 // P(X >= count) for X ~ Poisson(mean).
 double computePoissonUpperTail(double mean, int count);
+
+// Repeat units of a repeat in a reference flank next to the locus: upper-case motif-length sequences of the flank that
+// repeat back to back at least 3 times, other than homopolymers, rotations of the catalog motif (matched via IUPAC
+// codes) and rotations of the catalog's KnownMotifs (as returned by validateKnownMotifs).
+std::unordered_set<std::string> findAdjacentRepeatUnits(
+    const std::string& flankSequence, const std::string& catalogMotif, const std::vector<std::string>& knownMotifs);
+
+// True if, in some frame, at least 90% of the tract's whole motif-sized units made of high-quality bases (and at least
+// 3 of them) are adjacentRepeatUnits: repeat sequence of a repeat in a flank rather than of the locus. The tract keeps
+// the read's case, in which lower case marks low-quality bases; units with one are not judged.
+bool isMadeOfAdjacentRepeatUnits(
+    const std::string& tract, int motifSize, const std::unordered_set<std::string>& adjacentRepeatUnits);
 
 }
 

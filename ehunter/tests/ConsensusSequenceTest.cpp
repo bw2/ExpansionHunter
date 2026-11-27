@@ -557,8 +557,8 @@ static void createFragmentWithAlignment(
     fragPathAlignsById[fragId].push_back(std::move(fragPathAlign));
 }
 
-// Test buildConsensusFromAnchors with a simple homozygous case (single allele)
-TEST(BuildConsensusFromAnchorsTest, HomozygousSingleAllele)
+// Test buildConsensusFromAnchors with a one-allele genotype (single path)
+TEST(BuildConsensusFromAnchorsTest, OneAlleleGenotypeGetsOneConsensus)
 {
     // Create graph: "ATTCGATTCGA(CAG)*ATGTCGATGTCG"
     // Node 0: ATTCGATTCGA (11 bases) - left flank
@@ -566,7 +566,7 @@ TEST(BuildConsensusFromAnchorsTest, HomozygousSingleAllele)
     // Node 2: ATGTCGATGTCG (12 bases) - right flank
     Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
 
-    // Create diplotype with single path (homozygous, 3 repeat units = 9 bp repeat region)
+    // Create diplotype with single path (one-allele genotype, 3 repeat units = 9 bp repeat region)
     Path path0(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
     std::vector<Path> diplotype = { path0 };
 
@@ -632,6 +632,19 @@ TEST(BuildConsensusFromAnchorsTest, HomozygousSingleAllele)
     EXPECT_EQ(2, result.totalAnchors);
     EXPECT_EQ(2, result.totalFragments);
     EXPECT_GE(consensus0.anchorReadCount, 1); // At least 1 anchor contributed
+}
+
+// Two different allele sizes on identical paths (both capped) share one path; equal sizes, or different paths, don't
+TEST(AllelesOfDifferentSizesShareOnePathTest, TrueOnlyForDifferentSizesOnIdenticalPaths)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
+    Path cappedPath(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
+    Path longerPath(&graph, 0, { 0, 1, 1, 1, 1, 2 }, 12);
+
+    EXPECT_TRUE(allelesOfDifferentSizesShareOnePath(600, 900, { cappedPath, cappedPath }));
+    EXPECT_FALSE(allelesOfDifferentSizesShareOnePath(3, 3, { cappedPath, cappedPath }));
+    EXPECT_FALSE(allelesOfDifferentSizesShareOnePath(3, 4, { cappedPath, longerPath }));
+    EXPECT_FALSE(allelesOfDifferentSizesShareOnePath(3, 3, { cappedPath }));
 }
 
 // Test buildConsensusFromAnchors with heterozygous case (two alleles of different sizes)
@@ -1125,9 +1138,23 @@ TEST(BuildConsensusFromAnchorsTest, DeletionDoesNotShiftConsensusPositions)
 // Homozygous Genotype Tests
 // =============================================================================
 
+// A homozygous genotype gets one consensus per allele: the second is a copy of the first, apart from its alleleIndex
+static void expectTwoAllelesWithTheSameConsensus(const ConsensusResult& result)
+{
+    ASSERT_EQ(2u, result.alleleConsensuses.size());
+    const AlleleConsensus& consensus0 = result.alleleConsensuses[0];
+    const AlleleConsensus& consensus1 = result.alleleConsensuses[1];
+    EXPECT_EQ(0, consensus0.alleleIndex);
+    EXPECT_EQ(1, consensus1.alleleIndex);
+    EXPECT_EQ(consensus0.toString(), consensus1.toString());
+    EXPECT_EQ(consensus0.toReadSupportString(), consensus1.toReadSupportString());
+    EXPECT_EQ(consensus0.repeatLength, consensus1.repeatLength);
+    EXPECT_EQ(consensus0.anchorReadCount, consensus1.anchorReadCount);
+}
+
 // Test buildConsensusFromAnchors with homozygous genotype represented as two identical-length paths
 // This is the common case in practice: diplotype.size() == 2 but both paths have the same repeat length
-// The fix ensures we only produce ONE consensus sequence with all anchors combined
+// All anchors are combined into one consensus (not two with one all-N's), which both alleles get a copy of
 TEST(BuildConsensusFromAnchorsTest, HomozygousTwoIdenticalPaths)
 {
     // Create graph: "ATTCGATTCGA(CAG)*ATGTCGATGTCG"
@@ -1168,11 +1195,10 @@ TEST(BuildConsensusFromAnchorsTest, HomozygousTwoIdenticalPaths)
     // Build consensus with minimum flank overlap of 10
     ConsensusResult result = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
 
-    // KEY ASSERTION: Should produce only ONE consensus (not two with one all-N's)
-    ASSERT_EQ(1u, result.alleleConsensuses.size());
+    // KEY ASSERTION: both alleles get the same consensus (not one with all N's)
+    expectTwoAllelesWithTheSameConsensus(result);
 
     const AlleleConsensus& consensus0 = result.alleleConsensuses[0];
-    EXPECT_EQ(0, consensus0.alleleIndex);
     EXPECT_EQ(9, consensus0.repeatLength); // 3 units * 3 bp = 9 bp
 
     // Consensus should be "CAGCAGCAG"
@@ -1233,11 +1259,10 @@ TEST(BuildConsensusFromAnchorsTest, HomozygousAllele1OnlyAnchorContributes)
     // Build consensus with minimum flank overlap of 10
     ConsensusResult result = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
 
-    // Should produce only ONE consensus (homozygous)
-    ASSERT_EQ(1u, result.alleleConsensuses.size());
+    // Homozygous: both alleles get the same consensus
+    expectTwoAllelesWithTheSameConsensus(result);
 
     const AlleleConsensus& consensus0 = result.alleleConsensuses[0];
-    EXPECT_EQ(0, consensus0.alleleIndex);
     EXPECT_EQ(9, consensus0.repeatLength); // 3 units * 3 bp = 9 bp
 
     // KEY ASSERTION: The fragment should have contributed to the consensus
@@ -1623,8 +1648,8 @@ TEST(BuildConsensusFromAnchorsTest, HomozygousMixedAlleleAnchorsAllContribute)
     // Build consensus
     ConsensusResult result = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
 
-    // Should produce only ONE consensus (homozygous)
-    ASSERT_EQ(1u, result.alleleConsensuses.size());
+    // Homozygous: both alleles get the same consensus
+    expectTwoAllelesWithTheSameConsensus(result);
 
     const AlleleConsensus& consensus0 = result.alleleConsensuses[0];
 
@@ -1656,7 +1681,7 @@ TEST(IntegrationTest, JsonOutputFieldsFormat)
     // Create graph
     Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
 
-    // Create diplotype with single path (homozygous, 3 repeat units)
+    // Create diplotype with single path (one-allele genotype, 3 repeat units)
     Path path0(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
     std::vector<Path> diplotype = { path0 };
 
@@ -1756,8 +1781,8 @@ TEST(IntegrationTest, DeletionMappingInHomozygousGenotype)
 
     ConsensusResult result = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
 
-    // Should produce only ONE consensus (homozygous)
-    ASSERT_EQ(1u, result.alleleConsensuses.size());
+    // Homozygous: both alleles get the same consensus
+    expectTwoAllelesWithTheSameConsensus(result);
 
     const AlleleConsensus& consensus = result.alleleConsensuses[0];
 

@@ -592,7 +592,7 @@ ConsensusResult buildConsensusFromAnchors(
     }
 
     // Check if this is effectively a homozygous genotype (both alleles have identical paths)
-    // For homozygous, we should only produce one consensus sequence with all anchors contributing.
+    // For homozygous, all anchors contribute to one consensus sequence, which each allele then gets a copy of.
     // We require path identity (same nodes, same positions), not just equal repeat length,
     // to avoid merging equal-length but sequence-divergent alleles (e.g., different SNPs).
     bool isHomozygous = false;
@@ -637,12 +637,16 @@ ConsensusResult buildConsensusFromAnchors(
 
     if (isHomozygous)
     {
-        // For homozygous genotypes, produce one consensus using all anchors
-        // Anchors may have assignedAllele 0 or 1 (both are same repeat length)
+        // For homozygous genotypes, build one consensus using all anchors (they may have assignedAllele 0 or 1,
+        // since both paths are the same) and give a copy of it to each allele, so there is one consensus per allele
         AlleleConsensus alleleConsensus = buildAlleleConsensusHomozygous(
             diplotype[0], allAnchors, fragById, fragPathAlignsById, alignIndexByFragId);
 
-        result.alleleConsensuses.push_back(std::move(alleleConsensus));
+        for (size_t alleleIdx = 0; alleleIdx < diplotype.size(); ++alleleIdx)
+        {
+            result.alleleConsensuses.push_back(alleleConsensus);
+            result.alleleConsensuses.back().alleleIndex = static_cast<int>(alleleIdx);
+        }
     }
     else
     {
@@ -670,6 +674,12 @@ ConsensusResult buildConsensusFromAnchors(
     }
 
     return result;
+}
+
+bool allelesOfDifferentSizesShareOnePath(
+    int shortAlleleSizeInUnits, int longAlleleSizeInUnits, const Diplotype& diplotype)
+{
+    return shortAlleleSizeInUnits != longAlleleSizeInUnits && diplotype.size() == 2 && diplotype[0] == diplotype[1];
 }
 
 } // namespace reviewer
