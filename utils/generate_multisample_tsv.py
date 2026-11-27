@@ -66,8 +66,10 @@ and 235 times in 6 samples. A TSV input with motif composition columns must then
 With -L (--loci), only the repeats of the given LocusIds are kept, for example -L HTT -L ATXN1 or -L HTT,ATXN1.
 
 With --add-consensus-sequence-column, an AlleleSequences column is also added: each distinct consensus allele sequence from
-ExpansionHunter's ConsensusSequences field is listed, along with its total haplotype count, most common first, "TGCTGCTGA:86,TGCTGCTGC:56". A
-homozygous diploid call's one consensus sequence counts twice, and a hemizygous call's once. Calls without
+ExpansionHunter's ConsensusSequences field is listed, along with its total haplotype count, most common first, "TGCTGCTGA:86,TGCTGCTGC:56". Each
+allele's consensus sequence counts once, so a homozygous diploid call's counts twice (whether it was written once per
+allele, as current ExpansionHunter versions do, or once for both alleles, as older ones did), and a hemizygous call's
+once. Calls without
 ConsensusSequences add nothing, so the counts can add up to less than CalledAlleleCount. A warning is printed for
 inputs without any consensus sequences.
 
@@ -348,20 +350,22 @@ def add_expansion_hunter_motif_composition(summary, motif_composition, track_mot
 def add_consensus_sequences(summary, alleles, consensus_sequences):
     """Adds one call's ConsensusSequences as haplotype counts.
 
-    ExpansionHunter writes one consensus sequence per distinct allele size, shorter allele first, so a homozygous
-    diploid call's one sequence counts for both of its alleles.
+    ExpansionHunter writes one consensus sequence per allele, in Genotype order. Earlier versions wrote a single
+    sequence for a homozygous diploid call, which then counts for both of its alleles.
 
     Returns:
-        bool: False if the number of sequences doesn't match the number of distinct allele sizes (nothing is
-            added then).
+        bool: False if the number of sequences matches neither shape (nothing is added then).
     """
-    allele_sizes = sorted(set(alleles))
-    if len(consensus_sequences) != len(allele_sizes):
+    if len(consensus_sequences) == len(alleles):
+        sequences_and_counts = [(sequence, 1) for sequence in consensus_sequences]
+    elif len(consensus_sequences) == 1 and len(set(alleles)) == 1:
+        sequences_and_counts = [(consensus_sequences[0], len(alleles))]
+    else:
         return False
     if summary.allele_sequence_counts is None:
         summary.allele_sequence_counts = {}
-    for allele_size, sequence in zip(allele_sizes, consensus_sequences):
-        add_count(summary.allele_sequence_counts, sequence, alleles.count(allele_size))
+    for sequence, count in sequences_and_counts:
+        add_count(summary.allele_sequence_counts, sequence, count)
     return True
 
 

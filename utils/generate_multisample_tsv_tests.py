@@ -311,6 +311,16 @@ class GenerateMultisampleTsvTests(unittest.TestCase):
         self.assertEqual(rows["L1"]["AlleleSequences"], f"{'CAG' * 11 + 'CAA'}:3,{'CAG' * 10}:1")
         self.assertEqual(rows["L2"]["AlleleSequences"], f"{'GCC' * 8}:2,{'GCC' * 9}:1")
 
+    def test_homozygous_call_with_its_consensus_repeated_for_each_allele_counts_the_same(self):
+        # ExpansionHunter now writes a homozygous call's consensus once per allele; older versions wrote it once
+        consensus = "CAG" * 11 + "CAA"
+        old_summary = m.RepeatSummary("CAG", "chr1:100-130", track_outlier_sample_ids=False)
+        new_summary = m.RepeatSummary("CAG", "chr1:100-130", track_outlier_sample_ids=False)
+        self.assertTrue(m.add_consensus_sequences(old_summary, [12, 12], [consensus]))
+        self.assertTrue(m.add_consensus_sequences(new_summary, [12, 12], [consensus, consensus]))
+        self.assertEqual(new_summary.allele_sequence_counts, old_summary.allele_sequence_counts)
+        self.assertFalse(m.add_consensus_sequences(new_summary, [12, 13], [consensus]))
+
     def test_input_without_consensus_sequences_gets_a_warning(self):
         output_prefix, printed = self.run_main_and_capture_output(
             "out", "--add-consensus-sequence-column", "--skip-motif-composition-columns",
