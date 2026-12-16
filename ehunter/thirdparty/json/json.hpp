@@ -8393,6 +8393,7 @@ class binary_reader
 
                     default:            // LCOV_EXCL_LINE
                         JSON_ASSERT(false);  // LCOV_EXCL_LINE
+                        return false;        // LCOV_EXCL_LINE
                 }
             }
 
