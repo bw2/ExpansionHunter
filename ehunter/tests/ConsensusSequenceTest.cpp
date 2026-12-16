@@ -872,6 +872,150 @@ TEST(BuildConsensusFromAnchorsTest, RepeatInterruption)
     EXPECT_EQ(2, result.totalAnchors);
 }
 
+// The consensus has no place for inserted bases, so an insertion inside the repeat whose length is not a whole number
+// of repeat units is counted apart by its equivalence interval; a whole-unit insertion is not an interruption.
+TEST(BuildConsensusFromAnchorsTest, InterruptingInsertionsAreCountedByEquivalenceInterval)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
+    Path path0(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
+    std::vector<Path> diplotype = { path0 };
+
+    FragById fragById;
+    FragPathAlignsById fragPathAlignsById;
+    for (const char* fragId : { "frag1", "frag2" })
+    {
+        // An A inserted before the second CAG unit, at repeat position 3 (does not slide left or right)
+        createFragmentWithAlignment(
+            fragId, "ATTCGATTCGACAGACAGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[1I3M]1[3M]", "2[12M]", path0, 0, 0, 4,
+            fragById, fragPathAlignsById);
+    }
+    createFragmentWithAlignment(
+        "frag3", "ATTCGATTCGACAGCAGCAGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[3I3M]1[3M]", "2[12M]", path0, 0, 0, 4,
+        fragById, fragPathAlignsById);
+
+    ConsensusResult result
+        = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
+
+    ASSERT_EQ(1u, result.alleleConsensuses.size());
+    const AlleleConsensus& consensus = result.alleleConsensuses[0];
+    EXPECT_EQ("CAGCAGCAG", consensus.toString());
+    const InterruptingIndel expected { 3, 3, 0 };
+    EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }), consensus.readsWithAnInterruptingIndel);
+    // 2 of the 3 reads with a base at position 3 carry the insertion
+    EXPECT_EQ(std::vector<InterruptingIndel> { expected }, consensus.findInterruptingIndels(2));
+    EXPECT_TRUE(consensus.findInterruptingIndels(3).empty());
+
+    // With a fourth read without the insertion, 2 of 4 is not a majority (it spans the insertion's interval)
+    createFragmentWithAlignment(
+        "frag4", "ATTCGATTCGACAGCAGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[3M]1[3M]", "2[12M]", path0, 0, 0, 4,
+        fragById, fragPathAlignsById);
+    ConsensusResult resultWithAFourthRead
+        = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
+    ASSERT_EQ(1u, resultWithAFourthRead.alleleConsensuses.size());
+    const AlleleConsensus& consensusWithAFourthRead = resultWithAFourthRead.alleleConsensuses[0];
+    EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }), consensusWithAFourthRead.readsWithAnInterruptingIndel);
+    EXPECT_TRUE(consensusWithAFourthRead.findInterruptingIndels(2).empty());
+}
+
+// An insertion that slides to a repeat boundary (0 or repeatLength) is equivalent to a boundary indel and is skipped;
+// an interior insertion that slides across bases records its full equivalence interval [leftmost, rightmost].
+TEST(BuildConsensusFromAnchorsTest, SlidingInsertionsAndInterruptingDeletions)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
+    Path path0(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
+    std::vector<Path> diplotype = { path0 };
+
+    // Case 1: 'C' inserted before repeat pos 6 in CAGCAGCAG slides across [6, 7] (since repeatSeq[6] == 'C').
+    // 'C' inserted before repeat pos 1 slides left to 0 (boundary) and must be ignored.
+    {
+        FragById fragById;
+        FragPathAlignsById fragPathAlignsById;
+        for (const char* fragId : { "frag1", "frag2" })
+        {
+            createFragmentWithAlignment(
+                fragId, "ATTCGATTCGACCAGCAGCCAG", "ATGTCGATGTCG", graph, "0[11M]1[1M1I2M]1[3M]1[1I3M]", "2[12M]",
+                path0, 0, 0, 4, fragById, fragPathAlignsById);
+        }
+        ConsensusResult result = buildConsensusFromAnchors(
+            diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
+        ASSERT_EQ(1u, result.alleleConsensuses.size());
+        const InterruptingIndel expected { 6, 7, 0 };
+        EXPECT_EQ(std::vector<InterruptingIndel> { expected }, result.alleleConsensuses[0].findInterruptingIndels(2));
+    }
+
+    // Case 1b: 'G' inserted before repeat pos 3 in CAGCAGCAG slides left across [2, 3] (since repeatSeq[2] == 'G').
+    {
+        FragById fragById;
+        FragPathAlignsById fragPathAlignsById;
+        for (const char* fragId : { "frag1", "frag2" })
+        {
+            createFragmentWithAlignment(
+                fragId, "ATTCGATTCGACAGGCAGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[1I3M]1[3M]", "2[12M]", path0, 0,
+                0, 4, fragById, fragPathAlignsById);
+        }
+        ConsensusResult result = buildConsensusFromAnchors(
+            diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
+        ASSERT_EQ(1u, result.alleleConsensuses.size());
+        const InterruptingIndel expected { 2, 3, 0 };
+        EXPECT_EQ(std::vector<InterruptingIndel> { expected }, result.alleleConsensuses[0].findInterruptingIndels(2));
+    }
+
+    // Case 2: 1bp deletion of 'A' at repeat pos 4 inside CAGCAGCAG -> equivalence interval [4, 5], deletedLength = 1.
+    // A 3bp deletion split across two repeat nodes (2D + 1D) is coalesced into a whole-unit deletion and skipped.
+    {
+        FragById fragById;
+        FragPathAlignsById fragPathAlignsById;
+        for (const char* fragId : { "frag1", "frag2" })
+        {
+            createFragmentWithAlignment(
+                fragId, "ATTCGATTCGACAGCGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[1M1D1M]1[3M]", "2[12M]", path0, 0,
+                0, 4, fragById, fragPathAlignsById);
+        }
+        createFragmentWithAlignment(
+            "frag3", "ATTCGATTCGACAGCAG", "ATGTCGATGTCG", graph, "0[11M]1[1M2D]1[1D2M]1[3M]", "2[12M]", path0, 0, 0,
+            4, fragById, fragPathAlignsById);
+        ConsensusResult result = buildConsensusFromAnchors(
+            diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
+        ASSERT_EQ(1u, result.alleleConsensuses.size());
+        const InterruptingIndel expected { 4, 5, 1 };
+        EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }),
+                  result.alleleConsensuses[0].readsWithAnInterruptingIndel);
+        EXPECT_EQ(std::vector<InterruptingIndel> { expected }, result.alleleConsensuses[0].findInterruptingIndels(2));
+    }
+}
+
+// Reads with a different deletion that removes a base next to an indel's interval still span the interval, so they
+// count against the indel: 2 reads deleting the A at repeat position 4, 1 deleting the C at 3 and 1 deleting the G at 5
+// give the A deletion 2 of 4 spanning reads, not a majority (although only 3 reads have a base at 3, and 3 at 5).
+TEST(BuildConsensusFromAnchorsTest, ReadsWithACompetingDeletionCountAgainstAnIndel)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
+    Path path0(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
+    std::vector<Path> diplotype = { path0 };
+
+    FragById fragById;
+    FragPathAlignsById fragPathAlignsById;
+    for (const char* fragId : { "frag1", "frag2" })
+    {
+        createFragmentWithAlignment(
+            fragId, "ATTCGATTCGACAGCGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[1M1D1M]1[3M]", "2[12M]", path0, 0, 0, 4,
+            fragById, fragPathAlignsById);
+    }
+    createFragmentWithAlignment(
+        "frag3", "ATTCGATTCGACAGAGCAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[1D2M]1[3M]", "2[12M]", path0, 0, 0, 4,
+        fragById, fragPathAlignsById);
+    createFragmentWithAlignment(
+        "frag4", "ATTCGATTCGACAGCACAG", "ATGTCGATGTCG", graph, "0[11M]1[3M]1[2M1D]1[3M]", "2[12M]", path0, 0, 0, 4,
+        fragById, fragPathAlignsById);
+
+    ConsensusResult result
+        = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
+    ASSERT_EQ(1u, result.alleleConsensuses.size());
+    const AlleleConsensus& consensus = result.alleleConsensuses[0];
+    EXPECT_EQ(2, consensus.readsWithAnInterruptingIndel.at(InterruptingIndel { 4, 5, 1 }));
+    EXPECT_TRUE(consensus.findInterruptingIndels(2).empty());
+}
+
 // Test buildConsensusFromAnchors with empty input
 TEST(BuildConsensusFromAnchorsTest, EmptyInput)
 {

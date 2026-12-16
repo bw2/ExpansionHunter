@@ -1,6 +1,7 @@
 #include "sample/HtsLowMemStreamingHelpers.hh"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <vector>
 #include <string>
@@ -410,6 +411,13 @@ FastReadAnalysisResult processRead(
                 locus_start_0based - locus_motif_size - 1, locus_end_0based + locus_motif_size);
             if (has_overlap && op_length % locus_motif_size == 0) {
                 result.repeat_sequence_size_in_base_pairs += op_length;
+                // An insertion at or between the locus edges lies inside the repeat tract (see the tract-edge
+                // branches above); one further out has flank bases between it and the locus, so it does not.
+                if (op_ref_start_0based < locus_start_0based) {
+                    result.whole_motif_inserted_bases_left_of_repeat_tract += op_length;
+                } else if (op_ref_start_0based > locus_end_0based) {
+                    result.whole_motif_inserted_bases_right_of_repeat_tract += op_length;
+                }
             }
             // Inserted bases within the repeat (quality metric): count impurity insertions only —
             // those inside the locus whose length is NOT a whole number of motifs. Whole-motif
@@ -595,6 +603,196 @@ CountTable countReadsByRepeatSizeInUnits(const std::map<int, int>& readCountsByR
 }
 
 
+int countUnitsContinuingTheTractPeriod(
+    const std::string& readBases, int tractStart, int tractEnd, int motifSize, int maxUnits, bool towardTheLeft)
+{
+    // An unknown base (N) never continues the period
+    auto sameBase = [](char first, char second)
+    {
+        const int upperFirst = std::toupper(static_cast<unsigned char>(first));
+        return upperFirst != 'N' && upperFirst == std::toupper(static_cast<unsigned char>(second));
+    };
+    int periodicBases = 0;
+    if (towardTheLeft)
+    {
+        // Each base before the tract must equal the base one motif length after it
+        for (int position = tractStart - 1; position >= 0 && periodicBases < maxUnits * motifSize
+             && position + motifSize < tractEnd && sameBase(readBases[position], readBases[position + motifSize]);
+             --position)
+        {
+            ++periodicBases;
+        }
+    }
+    else
+    {
+        // Each base after the tract must equal the base one motif length before it
+        for (int position = tractEnd; position < static_cast<int>(readBases.size())
+             && periodicBases < maxUnits * motifSize && position - motifSize >= tractStart
+             && sameBase(readBases[position], readBases[position - motifSize]);
+             ++position)
+        {
+            ++periodicBases;
+        }
+    }
+    return periodicBases / motifSize;
+}
+
+
+bool trySplitHomozygousFastPathTracts(
+    const std::vector<const FastPathSpanningTract*>& tracts, int tractLength,
+    std::vector<const FastPathSpanningTract*>& cluster0Tracts, std::vector<const FastPathSpanningTract*>& cluster1Tracts)
+{
+    cluster0Tracts.clear();
+    cluster1Tracts.clear();
+    const size_t nTracts = tracts.size();
+    if (nTracts < 6 || tractLength <= 0)
+    {
+        return false;
+    }
+
+    // Uppercase A/C/G/T mark high-quality bases (BQ > 20) in Read::sequence(); lowercase bases are low-quality.
+    auto highQualityBaseIndex = [](char c) -> int
+    {
+        switch (c)
+        {
+        case 'A': return 0;
+        case 'C': return 1;
+        case 'G': return 2;
+        case 'T': return 3;
+        default: return -1;
+        }
+    };
+
+    // Discover columns with two well-supported high-quality bases (>= 3 reads and >= 25% share for the 2nd base)
+    std::vector<int> hetPositions;
+    for (int p = 0; p < tractLength; ++p)
+    {
+        std::array<int, 4> counts { { 0, 0, 0, 0 } };
+        int totalHq = 0;
+        for (const FastPathSpanningTract* tract : tracts)
+        {
+            const int idx = highQualityBaseIndex(tract->bases[p]);
+            if (idx >= 0)
+            {
+                ++counts[idx];
+                ++totalHq;
+            }
+        }
+        if (totalHq < 6)
+        {
+            continue;
+        }
+        int top1 = 0;
+        int top2 = 0;
+        for (int c : counts)
+        {
+            if (c > top1)
+            {
+                top2 = top1;
+                top1 = c;
+            }
+            else if (c > top2)
+            {
+                top2 = c;
+            }
+        }
+        if (top2 >= 3 && top2 * 4 >= totalHq)
+        {
+            hetPositions.push_back(p);
+        }
+    }
+    if (hetPositions.empty())
+    {
+        return false;
+    }
+
+    // Cluster tracts by exact high-quality base signature at the discovered het columns (tracts with any low-quality
+    // or non-ACGT base at a het column are excluded from both clusters, which also counts against the 80% purity gate)
+    std::map<std::string, std::vector<const FastPathSpanningTract*>> clustersBySignature;
+    std::string sig(hetPositions.size(), ' ');
+    for (const FastPathSpanningTract* tract : tracts)
+    {
+        bool allHighQuality = true;
+        for (size_t k = 0; k < hetPositions.size(); ++k)
+        {
+            const char b = tract->bases[hetPositions[k]];
+            if (highQualityBaseIndex(b) < 0)
+            {
+                allHighQuality = false;
+                break;
+            }
+            sig[k] = b;
+        }
+        if (allHighQuality)
+        {
+            clustersBySignature[sig].push_back(tract);
+        }
+    }
+    if (clustersBySignature.size() < 2)
+    {
+        return false;
+    }
+
+    // Pick top 2 clusters deterministically (count descending, signature ascending on ties)
+    const std::vector<const FastPathSpanningTract*>* best0 = nullptr;
+    const std::vector<const FastPathSpanningTract*>* best1 = nullptr;
+    for (const auto& sigAndTracts : clustersBySignature)
+    {
+        const auto& clusterTracts = sigAndTracts.second;
+        if (best0 == nullptr || clusterTracts.size() > best0->size())
+        {
+            best1 = best0;
+            best0 = &clusterTracts;
+        }
+        else if (best1 == nullptr || clusterTracts.size() > best1->size())
+        {
+            best1 = &clusterTracts;
+        }
+    }
+    if (best0 == nullptr || best1 == nullptr)
+    {
+        return false;
+    }
+
+    const size_t c0Size = best0->size();
+    const size_t c1Size = best1->size();
+    // Strict support and purity gates: >= 3 reads and >= 25% share for minor cluster, >= 80% of all tracts in top-2
+    if (c1Size < 3 || c1Size * 4 < (c0Size + c1Size) || (c0Size + c1Size) * 5 < nTracts * 4)
+    {
+        return false;
+    }
+
+    // Strand balance (both strands on BOTH clusters) and mapping quality (mean MAPQ >= 20 on BOTH clusters)
+    auto passesStrandAndMapq = [](const std::vector<const FastPathSpanningTract*>& clusterTracts) -> bool
+    {
+        int fwd = 0;
+        int rev = 0;
+        int64_t mapqSum = 0;
+        for (const FastPathSpanningTract* tract : clusterTracts)
+        {
+            if (tract->isReversed)
+            {
+                ++rev;
+            }
+            else
+            {
+                ++fwd;
+            }
+            mapqSum += tract->mapq;
+        }
+        return fwd >= 1 && rev >= 1 && mapqSum >= static_cast<int64_t>(20) * static_cast<int64_t>(clusterTracts.size());
+    };
+    if (!passesStrandAndMapq(*best0) || !passesStrandAndMapq(*best1))
+    {
+        return false;
+    }
+
+    cluster0Tracts = *best0;
+    cluster1Tracts = *best1;
+    return true;
+}
+
+
 bool processLocusFast(
     const ProgramParameters& params, Reference& reference, LocusDescription& locusDescription,
     const std::vector<std::shared_ptr<FullReadPair>>& readPairs, bool reservoirSampled, int typicalReadLength,
@@ -705,8 +903,9 @@ bool processLocusFast(
     // reads outlives this call, so the bases stay valid for the whole function. Kept as one flat vector
     // so the read loop pays a single push_back per read; the grouping by allele and tract length happens
     // once afterwards, off the hot path (and, for --output-genotype-timing, outside the genotyping clock).
-    struct RepeatTract { const char* bases; int length; int alleleUnits; };
-    std::vector<RepeatTract> spanning_read_tracts;
+    // unitsLeftOfTract and unitsRightOfTract are the units the read's vote counts that its tract leaves out (see
+    // FastReadAnalysisResult::whole_motif_inserted_bases_left_of_repeat_tract).
+    std::vector<FastPathSpanningTract> spanning_read_tracts;
 
     for (const auto& readPair : readPairs) {
 
@@ -752,10 +951,25 @@ bool processLocusFast(
                 stats.matchedRepeatReadBases += readAnalysisResult.matched_bases_within_repeat;
                 stats.totalRepeatReadBases += readAnalysisResult.repeat_read_bases;
                 if (buildConsensus && readAnalysisResult.repeat_tract_length > 0) {
+                    const std::string& readBases = read->r.sequence();
+                    const int tractStart = readAnalysisResult.repeat_tract_start;
+                    const int tractEnd = tractStart + readAnalysisResult.repeat_tract_length;
+                    const int unitsLeftOfTract
+                        = readAnalysisResult.whole_motif_inserted_bases_left_of_repeat_tract / locusMotifSize;
+                    const int unitsRightOfTract
+                        = readAnalysisResult.whole_motif_inserted_bases_right_of_repeat_tract / locusMotifSize;
                     spanning_read_tracts.push_back(
-                        RepeatTract{ read->r.sequence().data() + readAnalysisResult.repeat_tract_start,
-                                     readAnalysisResult.repeat_tract_length,
-                                     spanningSizeBp / locusMotifSize });
+                        FastPathSpanningTract{ readBases.data() + tractStart,
+                                               readAnalysisResult.repeat_tract_length,
+                                               spanningSizeBp / locusMotifSize,
+                                               unitsLeftOfTract,
+                                               unitsRightOfTract,
+                                               read->r.isReversed(),
+                                               static_cast<uint8_t>(std::min(read->s.mapq, 255)),
+                                               countUnitsContinuingTheTractPeriod(
+                                                   readBases, tractStart, tractEnd, locusMotifSize, unitsLeftOfTract, true),
+                                               countUnitsContinuingTheTractPeriod(
+                                                   readBases, tractStart, tractEnd, locusMotifSize, unitsRightOfTract, false) });
                 }
             }
             if (readAnalysisResult.soft_clipped_bases_contain_repetitive_sequence) {
@@ -1080,11 +1294,65 @@ bool processLocusFast(
 	// the allele quality metrics above.
 	std::vector<std::string> consensusSequences;
 	std::vector<std::string> consensusReadSupport;
+	std::vector<PartsOfAlleleMissingFromConsensus> partsMissingFromConsensus;
 	if (buildConsensus && repeatGenotype && repeatGenotype->longAlleleSizeInUnits() > 0) {
 		// The full genotyper hardcodes this same weight for every base, so with a constant weight both
 		// paths reduce to an unweighted majority vote.
 		constexpr double kConsensusQualityWeight = 0.99;
-		auto buildAlleleConsensus = [&](int alleleIndex, int alleleUnits) {
+		auto buildConsensusFromTractList = [&](int alleleUnits, int tractLength,
+			const std::vector<const FastPathSpanningTract*>& tracts) {
+			reviewer::AlleleConsensus consensus;
+			// The number of bases these reads actually carry between the locus edges. Equals
+			// alleleUnits * locusMotifSize on a clean locus, but differs when the locus length is not a
+			// whole number of motifs or the aligner put an indel at an edge. With no supporting tract,
+			// fall back to the called allele length so the all-'N' string still has a meaningful size.
+			consensus.repeatLength = (!tracts.empty()) ? tractLength : alleleUnits * locusMotifSize;
+			consensus.positions.resize(consensus.repeatLength);
+			consensus.anchorReadCount = static_cast<int>(tracts.size());
+			// The units these reads count but leave out of their tracts, at the left and right edges, as most
+			// of them show (ties go to the smaller numbers, for a deterministic choice)
+			std::map<std::pair<int, int>, int> readsPerUnitsLeftAndRightOfTract;
+			for (const FastPathSpanningTract* tract : tracts) {
+				for (int position = 0; position < tract->length; ++position) {
+					if (!consensus.positions[position]) {
+						consensus.positions[position] = reviewer::PositionVotes();
+					}
+					consensus.positions[position]->addVote(tract->bases[position], kConsensusQualityWeight);
+				}
+				readsPerUnitsLeftAndRightOfTract[{ tract->unitsLeftOfTract, tract->unitsRightOfTract }]++;
+			}
+			PartsOfAlleleMissingFromConsensus partsMissing;
+			int mostReads = 0;
+			for (const auto& unitsAndReads : readsPerUnitsLeftAndRightOfTract) {
+				if (unitsAndReads.second > mostReads) {
+					mostReads = unitsAndReads.second;
+					partsMissing.unitsMissingAtTheLeftEdge = unitsAndReads.first.first;
+					partsMissing.unitsMissingAtTheRightEdge = unitsAndReads.first.second;
+				}
+			}
+			// Of those units, the ones that continue the repeat's period, as most of the reads that have them show
+			// (ties again go to the smaller numbers)
+			std::map<std::pair<int, int>, int> readsPerUnitsThatContinueThePeriod;
+			for (const FastPathSpanningTract* tract : tracts) {
+				if (tract->unitsLeftOfTract == partsMissing.unitsMissingAtTheLeftEdge
+					&& tract->unitsRightOfTract == partsMissing.unitsMissingAtTheRightEdge) {
+					readsPerUnitsThatContinueThePeriod[{ tract->unitsLeftOfTractThatContinueThePeriod,
+														 tract->unitsRightOfTractThatContinueThePeriod }]++;
+				}
+			}
+			mostReads = 0;
+			for (const auto& unitsAndReads : readsPerUnitsThatContinueThePeriod) {
+				if (unitsAndReads.second > mostReads) {
+					mostReads = unitsAndReads.second;
+					partsMissing.unitsMissingAtTheLeftEdgeThatContinueThePeriod = unitsAndReads.first.first;
+					partsMissing.unitsMissingAtTheRightEdgeThatContinueThePeriod = unitsAndReads.first.second;
+				}
+			}
+			consensusSequences.push_back(consensus.toString());
+			consensusReadSupport.push_back(consensus.toReadSupportString());
+			partsMissingFromConsensus.push_back(std::move(partsMissing));
+		};
+		auto collectBestTractsForAllele = [&](int alleleUnits, int& bestTractLength) {
 			// This allele's reads are exactly those that voted for its unit count. Among them only
 			// equal-length tracts can be stacked column-wise, so take the best-supported tract length;
 			// std::map iterates in ascending key order and the comparison is strict, so ties resolve to
@@ -1095,7 +1363,7 @@ bool processLocusFast(
 					readsPerTractLength[tract.length]++;
 				}
 			}
-			int bestTractLength = 0;
+			bestTractLength = 0;
 			int bestTractReads = 0;
 			for (const auto& lengthAndCount : readsPerTractLength) {
 				if (lengthAndCount.second > bestTractReads) {
@@ -1103,42 +1371,51 @@ bool processLocusFast(
 					bestTractLength = lengthAndCount.first;
 				}
 			}
-
-			reviewer::AlleleConsensus consensus;
-			consensus.alleleIndex = alleleIndex;
-			// The number of bases these reads actually carry between the locus edges. Equals
-			// alleleUnits * locusMotifSize on a clean locus, but differs when the locus length is not a
-			// whole number of motifs or the aligner put an indel at an edge. With no supporting tract,
-			// fall back to the called allele length so the all-'N' string still has a meaningful size.
-			consensus.repeatLength = (bestTractReads > 0) ? bestTractLength : alleleUnits * locusMotifSize;
-			consensus.positions.resize(consensus.repeatLength);
-			consensus.anchorReadCount = bestTractReads;
-			for (const auto& tract : spanning_read_tracts) {
-				// bestTractLength stays 0 when this allele has no tract at all, and a stored tract is
-				// never zero-length, so this correctly votes nothing and leaves an all-'N' consensus.
-				if (tract.alleleUnits != alleleUnits || tract.length != bestTractLength) {
-					continue;
-				}
-				for (int position = 0; position < tract.length; ++position) {
-					if (!consensus.positions[position]) {
-						consensus.positions[position] = reviewer::PositionVotes();
+			std::vector<const FastPathSpanningTract*> bestTracts;
+			if (bestTractReads > 0) {
+				bestTracts.reserve(bestTractReads);
+				for (const auto& tract : spanning_read_tracts) {
+					if (tract.alleleUnits == alleleUnits && tract.length == bestTractLength) {
+						bestTracts.push_back(&tract);
 					}
-					consensus.positions[position]->addVote(tract.bases[position], kConsensusQualityWeight);
 				}
 			}
-			consensusSequences.push_back(consensus.toString());
-			consensusReadSupport.push_back(consensus.toReadSupportString());
+			return bestTracts;
+		};
+		auto buildAlleleConsensus = [&](int alleleUnits) {
+			int bestTractLength = 0;
+			const auto bestTracts = collectBestTractsForAllele(alleleUnits, bestTractLength);
+			buildConsensusFromTractList(alleleUnits, bestTractLength, bestTracts);
 		};
 		const int shortAlleleUnits = repeatGenotype->shortAlleleSizeInUnits();
 		const int longAlleleUnits = repeatGenotype->longAlleleSizeInUnits();
-		buildAlleleConsensus(0, shortAlleleUnits);
-		// One consensus per allele: a homozygous call repeats its consensus, matching the full genotyper.
-		if (repeatGenotype->numAlleles() == 2) {
-			if (shortAlleleUnits != longAlleleUnits) {
-				buildAlleleConsensus(1, longAlleleUnits);
+		if (repeatGenotype->numAlleles() == 2 && shortAlleleUnits == longAlleleUnits) {
+			// Diploid homozygous size call: split into two allele consensuses when high-quality, both-strand,
+			// high-MAPQ spanning reads cleanly resolve two sequence-heterozygous haplotypes of the same length.
+			int bestTractLength = 0;
+			const auto bestTracts = collectBestTractsForAllele(shortAlleleUnits, bestTractLength);
+			std::vector<const FastPathSpanningTract*> c0Tracts;
+			std::vector<const FastPathSpanningTract*> c1Tracts;
+			if (trySplitHomozygousFastPathTracts(bestTracts, bestTractLength, c0Tracts, c1Tracts)) {
+				// The two clusters differ at every het column, so their consensuses always differ
+				buildConsensusFromTractList(shortAlleleUnits, bestTractLength, c0Tracts);
+				buildConsensusFromTractList(longAlleleUnits, bestTractLength, c1Tracts);
+				// Order deterministically by consensus sequence so output does not depend on cluster read-count jitter
+				if (consensusSequences[1] < consensusSequences[0]) {
+					std::swap(consensusSequences[0], consensusSequences[1]);
+					std::swap(consensusReadSupport[0], consensusReadSupport[1]);
+					std::swap(partsMissingFromConsensus[0], partsMissingFromConsensus[1]);
+				}
 			} else {
+				buildConsensusFromTractList(shortAlleleUnits, bestTractLength, bestTracts);
 				consensusSequences.push_back(consensusSequences.front());
 				consensusReadSupport.push_back(consensusReadSupport.front());
+				partsMissingFromConsensus.push_back(partsMissingFromConsensus.front());
+			}
+		} else {
+			buildAlleleConsensus(shortAlleleUnits);
+			if (repeatGenotype->numAlleles() == 2) {
+				buildAlleleConsensus(longAlleleUnits);
 			}
 		}
 	}
@@ -1146,6 +1423,7 @@ bool processLocusFast(
 	if (!consensusSequences.empty()) {
 		repeatFindingsPtr->setConsensusSequences(consensusSequences);
 		repeatFindingsPtr->setConsensusReadSupport(consensusReadSupport);
+		repeatFindingsPtr->setPartsOfAllelesMissingFromConsensus(std::move(partsMissingFromConsensus));
 	}
 	locusFindings.findingsForEachVariant.emplace(variantId, std::move(repeatFindingsPtr));
 
@@ -1262,11 +1540,30 @@ void addMotifComposition(
         return pointers;
     };
 
+    // The consensus sequences are set by now (unless --dont-output-consensus-sequences), on every genotyping path
+    const bool estimatesLongestPureSegments
+        = repeatFindings->optionalGenotype() && !repeatFindings->consensusSequences().empty();
+    // The reads' pure runs are used only by the full-genotyper LPS estimate
+    const bool collectReadRunEvidence = estimatesLongestPureSegments && !repeatFindings->quickGenotype();
     boost::optional<MotifComposition> motifComposition = computeMotifComposition(
         locus, params.heuristics().regionExtensionLength(), toPointers(readPairs), repeatFindings->optionalGenotype(),
-        onlyLociWithNonRefMotifs, toPointers(offtargetReadPairs));
+        onlyLociWithNonRefMotifs, toPointers(offtargetReadPairs), collectReadRunEvidence);
     if (motifComposition)
     {
+        if (estimatesLongestPureSegments)
+        {
+            repeatFindings->setLongestPureSegments(estimateLongestPureSegments(
+                repeatFindings->consensusSequences(), repeatFindings->consensusReadSupport(),
+                repeatFindings->partsOfAllelesMissingFromConsensus(), *motifComposition,
+                *repeatFindings->optionalGenotype(), locusFindings.stats.meanReadLength(),
+                repeatFindings->quickGenotype()));
+        }
+        // Free the reads' pure runs before the composition is kept with the locus's findings
+        for (MotifCompositionCounts* counts :
+             { &motifComposition->locus, &motifComposition->allele1, &motifComposition->allele2 })
+        {
+            counts->readRunEvidence.clear();
+        }
         repeatFindings->setMotifComposition(std::move(*motifComposition));
     }
 }

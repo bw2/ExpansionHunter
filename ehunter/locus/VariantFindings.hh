@@ -34,6 +34,7 @@
 #include "genotyping/SmallVariantGenotype.hh"
 #include "locus/AlleleQualityMetrics.hh"
 #include "locus/FlankingVariants.hh"
+#include "locus/LongestPureSegments.hh"
 #include "locus/MotifComposition.hh"
 #include "locus/RFC1Status.hh"
 
@@ -107,6 +108,27 @@ public:
 
     const std::vector<std::string>& consensusReadSupport() const { return consensusReadSupport_; }
 
+    // What each allele's consensus sequence leaves out, one entry per consensus sequence (see
+    // locus/LongestPureSegments.hh). Set with the consensus sequences.
+    void setPartsOfAllelesMissingFromConsensus(std::vector<PartsOfAlleleMissingFromConsensus> parts)
+    {
+        partsOfAllelesMissingFromConsensus_ = std::move(parts);
+    }
+
+    const std::vector<PartsOfAlleleMissingFromConsensus>& partsOfAllelesMissingFromConsensus() const
+    {
+        return partsOfAllelesMissingFromConsensus_;
+    }
+
+    // Each motif's longest pure segment in each allele, set where both the motif composition and the consensus
+    // sequences are computed. Emitted as "LongestPureSegments".
+    void setLongestPureSegments(std::vector<MotifLongestPureSegments> longestPureSegments)
+    {
+        longestPureSegments_ = std::move(longestPureSegments);
+    }
+
+    const std::vector<MotifLongestPureSegments>& longestPureSegments() const { return longestPureSegments_; }
+
     void setCountsOfHighQualityUnambiguousReads(const CountTable& counts) { countsOfHighQualityUnambiguousReads_ = counts; }
 
     const CountTable& countsOfHighQualityUnambiguousReads() const { return countsOfHighQualityUnambiguousReads_; }
@@ -152,6 +174,7 @@ public:
     // - rfc1Status_, alleleQualityMetrics_: post-hoc enrichment fields
     // - consensusSequences_, consensusReadSupport_: derived consensus annotations
     // - motifComposition_: derived motif counts
+    // - partsOfAllelesMissingFromConsensus_, longestPureSegments_: derived from the consensus and motif counts
     // - flankingVariants_: derived flank variant counts
     // These excluded fields are either metadata, derived from external context, or
     // post-hoc annotations that don't represent the fundamental repeat findings.
@@ -174,6 +197,8 @@ private:
     boost::optional<RepeatAlleleQualityMetrics> alleleQualityMetrics_;
     std::vector<std::string> consensusSequences_;   // One consensus sequence per allele
     std::vector<std::string> consensusReadSupport_; // Per-position read support as digit string, one per allele
+    std::vector<PartsOfAlleleMissingFromConsensus> partsOfAllelesMissingFromConsensus_; // one per consensus sequence
+    std::vector<MotifLongestPureSegments> longestPureSegments_; // empty unless computed
     CountTable countsOfHighQualityUnambiguousReads_; // Counts by allele size (repeat units)
     bool quickGenotype_ = false;                     // genotyped via the fast path (processLocusFast)
     bool reservoirSampling_ = false;                 // read set reservoir-sampled due to the --max-depth cap

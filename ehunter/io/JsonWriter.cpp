@@ -487,6 +487,30 @@ void VariantJsonWriter::visit(const RepeatFindings* repeatFindingsPtr)
         record_["MotifComposition"] = motifCompositionRecord;
     }
 
+    // Written where both the motif composition and the consensus sequences are computed. Each value holds one entry
+    // per allele, separated by "/" in the order of the Genotype field, with "." for an unknown LPS.
+    const auto& longestPureSegments = repeatFindings.longestPureSegments();
+    if (!longestPureSegments.empty())
+    {
+        Json longestPureSegmentsRecord = Json::object();
+        for (const MotifLongestPureSegments& motifSegments : longestPureSegments)
+        {
+            string lps;
+            string lpsRange;
+            for (const AlleleLongestPureSegment& segment : motifSegments.alleles)
+            {
+                const string separator = lps.empty() ? "" : "/";
+                lps += separator + (segment.lps ? to_string(*segment.lps) : ".");
+                lpsRange += separator + to_string(segment.lowestLps) + "-" + to_string(segment.highestLps);
+            }
+            Json motifRecord;
+            motifRecord["LPS"] = lps;
+            motifRecord["LPSRange"] = lpsRange;
+            longestPureSegmentsRecord[motifSegments.motif] = motifRecord;
+        }
+        record_["LongestPureSegments"] = longestPureSegmentsRecord;
+    }
+
     // Only emitted under --output-flanking-variants.
     const auto& flankingVariants = repeatFindings.flankingVariants();
     if (flankingVariants)

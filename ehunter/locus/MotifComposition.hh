@@ -40,6 +40,20 @@ namespace ehunter
 
 struct FullReadPair;
 
+// In-memory per-motif raw-read pure-run evidence collected when computeMotifComposition is called with
+// collectReadRunEvidence = true (full-genotyper calls). Never serialized to JSON.
+struct MotifReadRunEvidence
+{
+    // Non-zero per-read longest consecutive exact pure runs of this motif (sorted descending).
+    std::vector<int> maxRunPerRead;
+    // Subset of maxRunPerRead from complete flank-to-flank spanning tracts (sorted descending).
+    std::vector<int> spanningMaxRunPerRead;
+    // Subset of maxRunPerRead where the longest pure run touched an unanchored tract end (sorted descending).
+    std::vector<int> maxTruncatedRunPerRead;
+    int totalReadsInGroup = 0;
+    int totalSpanningReadsInGroup = 0;
+};
+
 // Counts for one group of reads (the whole locus, or the reads assigned to one allele). Each value is
 // (occurrences, reads): how many times the motif or the pair was counted, and how many distinct reads hold at
 // least one counted occurrence of it.
@@ -47,6 +61,14 @@ struct MotifCompositionCounts
 {
     std::map<int, std::pair<int, int>> motifs; // motif ID -> (occurrences, reads)
     std::map<std::pair<int, int>, std::pair<int, int>> motifPairs; // (motif ID, next motif ID) -> (occurrences, reads)
+    // In-memory only (not written to JSON): motif ID -> count of transitions from this motif into a non-motif break
+    // (a gap or an unaccepted motif, excluding low-quality base drops and trailing partial repeat units).
+    std::map<int, int> pairsIntoGap;
+    // In-memory only (not written to JSON): per-motif raw-read pure-run distributions for full-genotyper calls.
+    std::map<int, MotifReadRunEvidence> readRunEvidence;
+    // In-memory only: true if >= 2 spanning reads in this group had whole-motif insertions placed outside the
+    // reference repeat edges (counted in alleleLengthSupportedByThisRead, left out of tract.bases).
+    bool hasUnincorporatedBoundaryInsertions = false;
 };
 
 struct MotifComposition
@@ -120,7 +142,8 @@ std::vector<std::string> validateKnownMotifs(
 boost::optional<MotifComposition> computeMotifComposition(
     const MotifCompositionLocus& locus, int flankLength,
     const std::vector<const FullReadPair*>& readPairs, const boost::optional<RepeatGenotype>& genotype,
-    bool onlyLociWithNonRefMotifs, const std::vector<const FullReadPair*>& offtargetReadPairs = {});
+    bool onlyLociWithNonRefMotifs, const std::vector<const FullReadPair*>& offtargetReadPairs = {},
+    bool collectReadRunEvidence = false);
 
 // The building blocks below are exposed for unit testing.
 namespace motifcomposition
@@ -218,6 +241,11 @@ std::unordered_set<std::string> findAdjacentRepeatUnits(
 // the read's case, in which lower case marks low-quality bases; units with one are not judged.
 bool isMadeOfAdjacentRepeatUnits(
     const std::string& tract, int motifSize, const std::unordered_set<std::string>& adjacentRepeatUnits);
+
+// Longest consecutive exact run of `motif` in any frame of `upperTract`, paired with whether that run touches an
+// unanchored tract end (!startsAtEdge on the left, or !endsAtEdge on the right).
+std::pair<int, bool> findLongestPureRunInTract(
+    const std::string& upperTract, const std::string& motif, bool startsAtEdge, bool endsAtEdge);
 
 }
 

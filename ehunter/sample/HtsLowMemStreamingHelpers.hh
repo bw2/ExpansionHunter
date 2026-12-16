@@ -43,6 +43,11 @@ struct FastReadAnalysisResult {
     // that deletes the whole locus. See processRead() for the reasoning behind each case.
     int repeat_tract_start = -1;
     int repeat_tract_length = -1;
+    // Bases of the whole-motif insertions just outside the locus that repeat_sequence_size_in_base_pairs counts but the
+    // repeat tract leaves out, since flank bases separate them from it: those before the locus start and those after
+    // the locus end.
+    int whole_motif_inserted_bases_left_of_repeat_tract = 0;
+    int whole_motif_inserted_bases_right_of_repeat_tract = 0;
 };
 
 
@@ -255,6 +260,37 @@ bool hasReadLengthStretchOfInRepeatSequence(
 // rounded down, the way processLocusFast sizes alleles). Counts of bp sizes that round to the same number of units are
 // added up. Exposed for unit tests.
 CountTable countReadsByRepeatSizeInUnits(const std::map<int, int>& readCountsByRepeatSizeInBasePairs, int motifSize);
+
+// One spanning read's repeat tract exported by processLocusFast for consensus building.
+// `bases` points into the read's own sequence buffer (uppercase = BQ > 20, lowercase = BQ <= 20).
+struct FastPathSpanningTract
+{
+    const char* bases = nullptr;
+    int length = 0;
+    int alleleUnits = 0;
+    int unitsLeftOfTract = 0;
+    int unitsRightOfTract = 0;
+    bool isReversed = false;
+    uint8_t mapq = 0;
+    // Of unitsLeftOfTract (unitsRightOfTract), how many the read shows continuing the tract's period exactly
+    int unitsLeftOfTractThatContinueThePeriod = 0;
+    int unitsRightOfTractThatContinueThePeriod = 0;
+};
+
+// The number of whole repeat units, at most maxUnits, that the read's bases just before (when towardTheLeft) or just
+// after the repeat tract [tractStart, tractEnd) show continuing the tract's period exactly, base by base, so that a
+// pure run at that edge of the tract continues into them. Bases are compared ignoring case. Exposed for unit tests.
+int countUnitsContinuingTheTractPeriod(
+    const std::string& readBases, int tractStart, int tractEnd, int motifSize, int maxUnits, bool towardTheLeft);
+
+// Attempts to split equal-length spanning tracts of a diploid homozygous-size fast-path call into two distinct
+// sequence-heterozygous haplotype clusters. Uses only high-quality bases (uppercase A/C/G/T, BQ > 20) both to discover
+// heterozygous columns and to cluster tracts, requiring >= 6 tracts, >= 3 reads and >= 25% share in the minor cluster,
+// >= 80% of all tracts in the top 2 clusters, both strands on both clusters, and mean MAPQ >= 20 on both clusters.
+// Exposed for unit tests.
+bool trySplitHomozygousFastPathTracts(
+    const std::vector<const FastPathSpanningTract*>& tracts, int tractLength,
+    std::vector<const FastPathSpanningTract*>& cluster0Tracts, std::vector<const FastPathSpanningTract*>& cluster1Tracts);
 
 bool processLocusFast(
 	const ProgramParameters& params, Reference& reference, LocusDescription& locusDescription,

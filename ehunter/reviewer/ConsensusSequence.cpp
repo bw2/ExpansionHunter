@@ -1,5 +1,7 @@
 #include "reviewer/ConsensusSequence.hh"
 
+#include <algorithm>
+#include <cctype>
 #include <unordered_map>
 
 #include "spdlog/spdlog.h"
@@ -7,6 +9,7 @@
 #include "graphalign/GraphAlignment.hh"
 #include "graphalign/Operation.hh"
 #include "graphcore/Graph.hh"
+#include "graphutils/SequenceOperations.hh"
 #include "reviewer/Projection.hh"
 
 namespace ehunter
@@ -145,47 +148,38 @@ AlleleConsensus buildConsensusCore(
         }
         const FragPathAlign* fragAlign = &alignsIt->second[alignIndex];
 
-        // Extract repeat-aligned bases from the read
+        // Add votes from the read and its mate using position-accurate repeat coordinates, and count their
+        // interrupting insertions
+        auto addVotes = [&result](const RepeatAlignedBases& bases)
+        {
+            if (!bases.valid || bases.repeatPositions.empty())
+            {
+                return;
+            }
+            for (size_t i = 0; i < bases.sequence.size(); ++i)
+            {
+                int pos = bases.repeatPositions[i];
+                if (pos >= 0 && pos < result.repeatLength)
+                {
+                    if (!result.positions[pos].has_value())
+                    {
+                        result.positions[pos] = PositionVotes();
+                    }
+                    result.positions[pos]->addVote(
+                        bases.sequence[i], (i < bases.weights.size()) ? bases.weights[i] : 0.99);
+                }
+            }
+            for (const InterruptingIndel& indel : bases.interruptingIndels)
+            {
+                ++result.readsWithAnInterruptingIndel[indel];
+            }
+            result.readExtents.push_back(AlleleConsensus::ReadExtent {
+                bases.repeatPositions.front(), bases.repeatPositions.back(), bases.interruptingIndels });
+        };
         RepeatAlignedBases readBases = extractRepeatAlignedBases(frag.read, fragAlign->readAlign, haplotypePath);
-
-        // Add votes from the read using position-accurate repeat coordinates
-        if (readBases.valid && !readBases.repeatPositions.empty())
-        {
-            for (size_t i = 0; i < readBases.sequence.size(); ++i)
-            {
-                int pos = readBases.repeatPositions[i];
-                if (pos >= 0 && pos < result.repeatLength)
-                {
-                    if (!result.positions[pos].has_value())
-                    {
-                        result.positions[pos] = PositionVotes();
-                    }
-                    result.positions[pos]->addVote(
-                        readBases.sequence[i], (i < readBases.weights.size()) ? readBases.weights[i] : 0.99);
-                }
-            }
-        }
-
-        // Extract repeat-aligned bases from the mate
+        addVotes(readBases);
         RepeatAlignedBases mateBases = extractRepeatAlignedBases(frag.mate, fragAlign->mateAlign, haplotypePath);
-
-        // Add votes from the mate using position-accurate repeat coordinates
-        if (mateBases.valid && !mateBases.repeatPositions.empty())
-        {
-            for (size_t i = 0; i < mateBases.sequence.size(); ++i)
-            {
-                int pos = mateBases.repeatPositions[i];
-                if (pos >= 0 && pos < result.repeatLength)
-                {
-                    if (!result.positions[pos].has_value())
-                    {
-                        result.positions[pos] = PositionVotes();
-                    }
-                    result.positions[pos]->addVote(
-                        mateBases.sequence[i], (i < mateBases.weights.size()) ? mateBases.weights[i] : 0.99);
-                }
-            }
-        }
+        addVotes(mateBases);
 
         // Count this anchor if we got any valid bases from it
         if ((readBases.valid && !readBases.sequence.empty()) || (mateBases.valid && !mateBases.sequence.empty()))
@@ -299,6 +293,35 @@ std::string AlleleConsensus::toReadSupportString() const
     return result;
 }
 
+std::vector<InterruptingIndel> AlleleConsensus::findInterruptingIndels(int minReads) const
+{
+    std::vector<InterruptingIndel> result;
+    for (const auto& indelAndReads : readsWithAnInterruptingIndel)
+    {
+        const InterruptingIndel& indel = indelAndReads.first;
+        const int readsWithIndel = indelAndReads.second;
+        if (readsWithIndel < minReads)
+        {
+            continue;
+        }
+        // A read without the indel tells that the allele lacks it only if it reaches both sides of every place the
+        // indel can sit, from leftmostPos - 1 to rightmostPos (a read ending inside that interval cannot tell)
+        const auto readsWithoutIndel = std::count_if(
+            readExtents.begin(), readExtents.end(),
+            [&indel](const ReadExtent& read)
+            {
+                return read.firstPos <= indel.leftmostPos - 1 && read.lastPos >= indel.rightmostPos
+                    && std::find(read.interruptingIndels.begin(), read.interruptingIndels.end(), indel)
+                    == read.interruptingIndels.end();
+            });
+        if (readsWithIndel > readsWithoutIndel)
+        {
+            result.push_back(indel);
+        }
+    }
+    return result;
+}
+
 int AlleleConsensus::knownPositions() const
 {
     int count = 0;
@@ -399,14 +422,16 @@ RepeatAlignedBases extractRepeatAlignedBases(
     const graphtools::Graph* graph = haplotypePath.graphRawPtr();
     const auto& hapNodeIds = haplotypePath.nodeIds();
 
-    // Calculate the start and end positions of the repeat region on the linearized haplotype path
+    // Calculate the start and end positions and linearized sequence of the repeat region on the haplotype path
     int repeatRegionStart = -1;
     int repeatRegionEnd = -1;
     int currentPos = 0;
+    std::string repeatSeq;
 
     for (graphtools::NodeId nodeId : hapNodeIds)
     {
-        int nodeLen = static_cast<int>(graph->nodeSeq(nodeId).length());
+        const std::string& nodeSeq = graph->nodeSeq(nodeId);
+        int nodeLen = static_cast<int>(nodeSeq.length());
         bool isRepeatNode = graph->hasEdge(nodeId, nodeId);
 
         if (isRepeatNode)
@@ -416,6 +441,7 @@ RepeatAlignedBases extractRepeatAlignedBases(
                 repeatRegionStart = currentPos;
             }
             repeatRegionEnd = currentPos + nodeLen;
+            repeatSeq += nodeSeq;
         }
 
         currentPos += nodeLen;
@@ -426,6 +452,43 @@ RepeatAlignedBases extractRepeatAlignedBases(
     {
         return result;
     }
+    const int repeatLength = repeatRegionEnd - repeatRegionStart;
+    auto upperBase = [](char base) { return static_cast<char>(std::toupper(static_cast<unsigned char>(base))); };
+
+    // Insertions and deletions inside the repeat whose length is not a whole number of repeat units, as the aligner
+    // placed them. They are slid across their equivalent placements once the whole read is walked, when the read's
+    // own bases are known.
+    struct PlacedIndel
+    {
+        int start; // repeat coordinate of the first deleted base, or of the base the inserted bases sit before
+        int length;
+        bool isDeletion;
+        int queryPosOfInsertedBases;
+    };
+    std::vector<PlacedIndel> placedIndels;
+
+    // Coalesce consecutive deletions across adjacent repeat nodes before checking motif-length divisibility
+    int pendingDelStart = -1;
+    int pendingDelLen = 0;
+    int pendingDelMotifLen = 0;
+    auto flushPendingDeletion = [&]()
+    {
+        if (pendingDelStart < 0)
+        {
+            return;
+        }
+        const int delStart = pendingDelStart;
+        const int delLen = pendingDelLen;
+        const int motifLen = pendingDelMotifLen;
+        pendingDelStart = -1;
+        pendingDelLen = 0;
+        pendingDelMotifLen = 0;
+
+        if (motifLen > 0 && delLen % motifLen != 0 && delStart >= 0 && delStart + delLen <= repeatLength)
+        {
+            placedIndels.push_back(PlacedIndel { delStart, delLen, true, -1 });
+        }
+    };
 
     // Check if the read overlaps the repeat region at all
     // pathAlign.begin and pathAlign.end are positions on the linearized haplotype
@@ -467,6 +530,11 @@ RepeatAlignedBases extractRepeatAlignedBases(
             uint32_t opLen = op.length();
             graphtools::OperationType opType = op.type();
 
+            if (opType != graphtools::OperationType::kDeletionFromRef || !isRepeatNode)
+            {
+                flushPendingDeletion();
+            }
+
             switch (opType)
             {
             case graphtools::OperationType::kMatch:
@@ -499,16 +567,42 @@ RepeatAlignedBases extractRepeatAlignedBases(
             {
                 // Insertion: query bases that don't map to reference
                 // These bases don't have a position on the reference, so we skip them
-                // for consensus building purposes (they would mess up position mapping)
-                queryPos += static_cast<int>(opLen);
+                // for consensus building purposes (they would mess up position mapping).
+                // An insertion inside the repeat whose length is not a whole number of repeat units
+                // is recorded, to be slid across its equivalent placements below.
+                const int repeatCoord = hapPathPos - repeatRegionStart;
+                const int insLen = static_cast<int>(opLen);
+                const int motifLen = static_cast<int>(graph->nodeSeq(nodeId).length());
+                if (isRepeatNode && motifLen > 0 && insLen % motifLen != 0 && 0 < repeatCoord
+                    && repeatCoord < repeatLength && queryPos + insLen <= static_cast<int>(readSequence.size()))
+                {
+                    placedIndels.push_back(PlacedIndel { repeatCoord, insLen, false, queryPos });
+                }
+                queryPos += insLen;
                 break;
             }
             case graphtools::OperationType::kDeletionFromRef:
             {
-                // Deletion: reference bases that aren't in the query
-                // We advance the reference position but don't consume query bases
-                // For consensus, we could add 'N' or '-' for these positions,
-                // but we'll just skip them and let other reads fill in
+                // Deletion: reference bases that aren't in the query. Skip for base voting (other reads fill in),
+                // and coalesce consecutive repeat-node deletions to track interrupting deletions.
+                if (isRepeatNode)
+                {
+                    const int repeatCoord = hapPathPos - repeatRegionStart;
+                    const int delLen = static_cast<int>(opLen);
+                    const int motifLen = static_cast<int>(graph->nodeSeq(nodeId).length());
+                    if (pendingDelStart >= 0 && pendingDelStart + pendingDelLen == repeatCoord
+                        && pendingDelMotifLen == motifLen)
+                    {
+                        pendingDelLen += delLen;
+                    }
+                    else
+                    {
+                        flushPendingDeletion();
+                        pendingDelStart = repeatCoord;
+                        pendingDelLen = delLen;
+                        pendingDelMotifLen = motifLen;
+                    }
+                }
                 hapPathPos += static_cast<int>(opLen);
                 break;
             }
@@ -527,6 +621,74 @@ RepeatAlignedBases extractRepeatAlignedBases(
                 break;
             }
             }
+        }
+    }
+    flushPendingDeletion();
+
+    // The allele's bases as this read shows them: its own base where it has one, and the haplotype's symbol (which
+    // can be a degenerate symbol such as R) elsewhere
+    std::string alleleBases;
+    for (char symbol : repeatSeq)
+    {
+        alleleBases += upperBase(symbol);
+    }
+    for (size_t index = 0; index != result.sequence.size(); ++index)
+    {
+        alleleBases[result.repeatPositions[index]] = upperBase(result.sequence[index]);
+    }
+    auto canBeTheSameBase = [](char first, char second)
+    {
+        const std::string& firstBases = graphtools::expandReferenceSymbol(first);
+        return first == second
+            || std::any_of(
+                   firstBases.begin(), firstBases.end(),
+                   [&](char base) { return graphtools::expandReferenceSymbol(second).find(base) != std::string::npos; });
+    };
+
+    // Slide each indel across all its equivalent placements; one that stays strictly inside the repeat is recorded
+    // by its equivalence interval, once per read even if the read has it twice
+    for (const PlacedIndel& indel : placedIndels)
+    {
+        int leftmost = indel.start;
+        int rightmost = indel.start;
+        if (indel.isDeletion)
+        {
+            while (leftmost > 0 && canBeTheSameBase(alleleBases[leftmost - 1], alleleBases[leftmost - 1 + indel.length]))
+            {
+                --leftmost;
+            }
+            while (rightmost + indel.length < repeatLength
+                   && canBeTheSameBase(alleleBases[rightmost], alleleBases[rightmost + indel.length]))
+            {
+                ++rightmost;
+            }
+            rightmost += indel.length;
+        }
+        else
+        {
+            int backIdx = indel.length - 1;
+            while (leftmost > 0
+                   && canBeTheSameBase(
+                       alleleBases[leftmost - 1], upperBase(readSequence[indel.queryPosOfInsertedBases + backIdx])))
+            {
+                --leftmost;
+                backIdx = (backIdx == 0) ? (indel.length - 1) : (backIdx - 1);
+            }
+            int frontIdx = 0;
+            while (rightmost < repeatLength
+                   && canBeTheSameBase(
+                       alleleBases[rightmost], upperBase(readSequence[indel.queryPosOfInsertedBases + frontIdx])))
+            {
+                ++rightmost;
+                frontIdx = (frontIdx + 1 == indel.length) ? 0 : (frontIdx + 1);
+            }
+        }
+        const InterruptingIndel interval { leftmost, rightmost, indel.isDeletion ? indel.length : 0 };
+        if (leftmost > 0 && rightmost < repeatLength
+            && std::find(result.interruptingIndels.begin(), result.interruptingIndels.end(), interval)
+                == result.interruptingIndels.end())
+        {
+            result.interruptingIndels.push_back(interval);
         }
     }
 

@@ -569,18 +569,34 @@ LocusFindings LocusAnalyzer::analyze(
             }
             else
             {
-                // Extract consensus strings and read support from the consensus result
+                // Extract consensus strings and read support from the consensus result, and what each consensus
+                // leaves out of its allele. The consensuses are in the genotype's order, shorter allele first.
                 std::vector<std::string> consensusStrings;
                 std::vector<std::string> consensusReadSupport;
+                std::vector<PartsOfAlleleMissingFromConsensus> partsMissingFromConsensus;
                 for (const auto& alleleConsensus : reviewerContext->consensusResult.alleleConsensuses)
                 {
                     consensusStrings.push_back(alleleConsensus.toString());
                     consensusReadSupport.push_back(alleleConsensus.toReadSupportString());
+                    PartsOfAlleleMissingFromConsensus partsMissing;
+                    if (genotype)
+                    {
+                        // The allele's path, and so its consensus, is capped at the mean fragment length in units
+                        const int alleleSize = partsMissingFromConsensus.empty() ? genotype->shortAlleleSizeInUnits()
+                                                                                 : genotype->longAlleleSizeInUnits();
+                        partsMissing.unitsLeftOutOfTheMiddle
+                            = std::max(0, alleleSize - alleleConsensus.repeatLength / genotype->repeatUnitLen());
+                    }
+                    partsMissing.interruptingIndels
+                        = alleleConsensus.findInterruptingIndels(
+                            kLongestPureSegmentMinReadsSupportingEachConsensusBase);
+                    partsMissingFromConsensus.push_back(std::move(partsMissing));
                 }
 
                 // Attach consensus sequences and read support only to the single repeat variant
                 repeatFindings->setConsensusSequences(consensusStrings);
                 repeatFindings->setConsensusReadSupport(consensusReadSupport);
+                repeatFindings->setPartsOfAllelesMissingFromConsensus(std::move(partsMissingFromConsensus));
 
                 spdlog::debug("Consensus sequences for locus {}: {} alleles, {} total anchors",
                               locusSpec_.locusId(),

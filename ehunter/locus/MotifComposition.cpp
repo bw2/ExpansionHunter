@@ -20,6 +20,7 @@
 #include "locus/MotifComposition.hh"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -719,6 +720,23 @@ struct RepeatTract
     // Made of the repeat units of a repeat in a reference flank (see isMadeOfAdjacentRepeatUnits): used to find the
     // locus's motifs, but not counted.
     bool isFromAnAdjacentRepeat = false;
+    // Whether the read's BAM/CRAM alignment reaches into the left or the right flank. Only an edge of the repeat
+    // sequence next to such a flank is known to be where the allele starts or ends.
+    bool isAnchoredInLeftFlank = false;
+    bool isAnchoredInRightFlank = false;
+    // A spanning read whose alignment holds a whole-motif insertion just outside the repeat sequence, before its
+    // start or after its end (counted in alleleLengthSupportedByThisRead but not part of bases)
+    bool hasWholeMotifInsertionJustLeftOfTheRepeat = false;
+    bool hasWholeMotifInsertionJustRightOfTheRepeat = false;
+    // The tract starts (ends) with a whole-motif insertion the aligner put exactly on the edge of the repeat sequence
+    // (see AlignmentRelativeToLocus). Such an edge is not trusted to anchor a new motif, so
+    // startsAtEdgeOfRepeatSequence (endsAtEdgeOfRepeatSequence) is false, but the tract still reaches the flank there.
+    bool startsWithEdgeInsertion = false;
+    bool endsWithEdgeInsertion = false;
+    // The tract was cut where the read shows the left (right) flank's anchor. Such an edge is not trusted to anchor a
+    // new motif, but the read reaches the flank there, so a pure run ending at it is not cut off by the read's end.
+    bool startsAtLeftFlankAnchor = false;
+    bool endsAtRightFlankAnchor = false;
 };
 
 // What the read's CIGAR string says about where it sits relative to the locus [S, E).
@@ -740,6 +758,10 @@ struct AlignmentRelativeToLocus
     // flank next to it, so such an end is not trusted to anchor a new motif.
     bool startsWithEdgeInsertion = false;
     bool endsWithEdgeInsertion = false;
+    // A whole-motif insertion counted in alleleLengthSupportedByThisRead that lies outside [S, E], before S or after
+    // E, so the tract leaves it out
+    bool hasWholeMotifInsertionJustLeftOfTheRepeat = false;
+    bool hasWholeMotifInsertionJustRightOfTheRepeat = false;
     int flankBasesBefore = 0;
     int flankBasesAfter = 0;
     // Aligned bases inside [S, E) plus whole-motif insertions near the locus, computed the way the fast path
@@ -801,6 +823,10 @@ AlignmentRelativeToLocus summarizeAlignment(const FullRead& read, int64_t locusS
                 if (referencePosition >= locusStart - motifSize - 1 && referencePosition <= locusEnd + motifSize)
                 {
                     summary.alleleLengthSupportedByThisRead += length;
+                    summary.hasWholeMotifInsertionJustLeftOfTheRepeat
+                        = summary.hasWholeMotifInsertionJustLeftOfTheRepeat || referencePosition < locusStart;
+                    summary.hasWholeMotifInsertionJustRightOfTheRepeat
+                        = summary.hasWholeMotifInsertionJustRightOfTheRepeat || referencePosition > locusEnd;
                 }
                 if (summary.readPositionAtStart == -1 && referencePosition == locusStart)
                 {
@@ -1140,6 +1166,43 @@ bool hasHighQualityBasesAt(const string& bases, int start, const vector<int>& po
         positions.begin(), positions.end(), [&](int position) { return isHighQualityBase(bases[start + position]); });
 }
 
+// Whether the `length` bases at `start` are whole repeat units (of the motifs' common length) that each equal one of
+// the motifs at every high-quality base, so that only low-quality bases set them apart from the motifs
+bool isMadeOfMotifsAtTheirHighQualityBases(const string& bases, int start, int length, const vector<string>& motifs)
+{
+    if (motifs.empty())
+    {
+        return false;
+    }
+    const int motifSize = motifs.front().size();
+    if (length == 0 || length % motifSize != 0)
+    {
+        return false;
+    }
+    for (int unitStart = start; unitStart != start + length; unitStart += motifSize)
+    {
+        const bool unitMatchesAMotif = std::any_of(
+            motifs.begin(), motifs.end(),
+            [&](const string& motif)
+            {
+                for (int index = 0; index != motifSize; ++index)
+                {
+                    const char base = bases[unitStart + index];
+                    if (isHighQualityBase(base) && base != motif[index])
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        if (!unitMatchesAMotif)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 struct AcceptanceTest
 {
     double errorRate;
@@ -1281,11 +1344,13 @@ struct GroupTallies
 {
     explicit GroupTallies(size_t motifCount)
         : motifs(motifCount)
+        , pairsIntoGap(motifCount, 0)
     {
     }
 
     vector<Tally> motifs; // indexed by position in the final motif list
     std::map<std::pair<int, int>, Tally> motifPairs;
+    vector<int> pairsIntoGap; // indexed by position in the final motif list
 };
 
 MotifCompositionCounts encodeCounts(const GroupTallies& tallies, const vector<int>& motifIds)
@@ -1297,6 +1362,10 @@ MotifCompositionCounts encodeCounts(const GroupTallies& tallies, const vector<in
         if (tally.occurrences > 0)
         {
             counts.motifs[motifIds[index]] = { tally.occurrences, tally.reads };
+            if (tallies.pairsIntoGap[index] > 0)
+            {
+                counts.pairsIntoGap[motifIds[index]] = tallies.pairsIntoGap[index];
+            }
         }
     }
     for (const auto& pairAndTally : tallies.motifPairs)
@@ -1617,6 +1686,57 @@ bool isMadeOfAdjacentRepeatUnits(
     return false;
 }
 
+std::pair<int, bool> findLongestPureRunInTract(
+    const string& upperTract, const string& motif, bool startsAtEdge, bool endsAtEdge)
+{
+    const int n = static_cast<int>(upperTract.size());
+    const int ms = static_cast<int>(motif.size());
+    if (n < ms || ms == 0)
+    {
+        return { 0, false };
+    }
+    int best = 0;
+    bool bestTrunc = false;
+    for (int offset = 0; offset != ms; ++offset)
+    {
+        int cur = 0;
+        int curStart = offset;
+        for (int pos = offset; pos + ms <= n; pos += ms)
+        {
+            if (std::memcmp(upperTract.data() + pos, motif.data(), ms) == 0)
+            {
+                if (cur == 0)
+                {
+                    curStart = pos;
+                }
+                ++cur;
+                // The run may continue past an untrusted tract end only if the fewer than ms bases between them could
+                // be part of another copy of the motif: a suffix of the motif on the left, a prefix on the right
+                const int basesAfterRun = n - (pos + ms);
+                const bool touchesUntrustedLeft = !startsAtEdge && curStart < ms
+                    && upperTract.compare(0, curStart, motif, ms - curStart, curStart) == 0;
+                const bool touchesUntrustedRight = !endsAtEdge && basesAfterRun < ms
+                    && upperTract.compare(pos + ms, basesAfterRun, motif, 0, basesAfterRun) == 0;
+                const bool trunc = touchesUntrustedLeft || touchesUntrustedRight;
+                if (cur > best)
+                {
+                    best = cur;
+                    bestTrunc = trunc;
+                }
+                else if (cur == best)
+                {
+                    bestTrunc = bestTrunc || trunc;
+                }
+            }
+            else
+            {
+                cur = 0;
+            }
+        }
+    }
+    return { best, bestTrunc };
+}
+
 } // namespace motifcomposition
 
 using namespace motifcomposition;
@@ -1661,7 +1781,8 @@ vector<string> validateKnownMotifs(const vector<string>& knownMotifs, int motifS
 boost::optional<MotifComposition> computeMotifComposition(
     const MotifCompositionLocus& locus, int flankLength,
     const vector<const FullReadPair*>& readPairs, const boost::optional<RepeatGenotype>& genotype,
-    bool onlyLociWithNonRefMotifs, const vector<const FullReadPair*>& offtargetReadPairs)
+    bool onlyLociWithNonRefMotifs, const vector<const FullReadPair*>& offtargetReadPairs,
+    bool collectReadRunEvidence)
 {
     const string& catalogMotif = locus.catalogMotif;
     const int motifSize = catalogMotif.size();
@@ -1834,9 +1955,6 @@ boost::optional<MotifComposition> computeMotifComposition(
             // True for a read that overlaps the locus or is soft-clipped toward it; such a read is never an
             // in-repeat read, even if it holds no repeat bases.
             bool isPlacedAtLocus = false;
-            // Whether the read's alignment reaches into the left or the right flank
-            bool isAnchoredInLeftFlank = false;
-            bool isAnchoredInRightFlank = false;
 
             if (read->s.isMapped && read->s.chromId == locus.contigIndex && !read->s.cigar.empty())
             {
@@ -1854,6 +1972,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                     {
                         tractStart = alignment.readPositionAtStart;
                         tract.startsAtEdgeOfRepeatSequence = !alignment.startsWithEdgeInsertion;
+                        tract.startsWithEdgeInsertion = alignment.startsWithEdgeInsertion;
                         tract.startOffset
                             = computeOffsetFromReferenceFrame(alignment.referencePositionAtStart, locus, frameOffset);
                     }
@@ -1865,6 +1984,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                     {
                         tractEnd = alignment.readPositionAtEnd;
                         tract.endsAtEdgeOfRepeatSequence = !alignment.endsWithEdgeInsertion;
+                        tract.endsWithEdgeInsertion = alignment.endsWithEdgeInsertion;
                     }
                     else
                     {
@@ -1885,13 +2005,17 @@ boost::optional<MotifComposition> computeMotifComposition(
 
                     const bool isSpanning = alignment.flankBasesBefore >= kMotifCompositionMinFlankBases
                         && alignment.flankBasesAfter >= kMotifCompositionMinFlankBases;
-                    isAnchoredInLeftFlank = alignment.referenceStart < locusStart;
-                    isAnchoredInRightFlank = alignment.referenceEnd > locusEnd;
-                    const bool isInside = !isAnchoredInLeftFlank && !isAnchoredInRightFlank;
+                    tract.isAnchoredInLeftFlank = alignment.referenceStart < locusStart;
+                    tract.isAnchoredInRightFlank = alignment.referenceEnd > locusEnd;
+                    const bool isInside = !tract.isAnchoredInLeftFlank && !tract.isAnchoredInRightFlank;
                     tract.readType
                         = isSpanning ? ReadType::kSpanning : (isInside ? ReadType::kRepeat : ReadType::kFlanking);
                     tract.alleleLengthSupportedByThisRead
                         = isSpanning ? alignment.alleleLengthSupportedByThisRead : std::max(0, tractEnd - tractStart);
+                    tract.hasWholeMotifInsertionJustLeftOfTheRepeat
+                        = isSpanning && alignment.hasWholeMotifInsertionJustLeftOfTheRepeat;
+                    tract.hasWholeMotifInsertionJustRightOfTheRepeat
+                        = isSpanning && alignment.hasWholeMotifInsertionJustRightOfTheRepeat;
                 }
                 else if (
                     alignment.rightClipLength > 0 && alignment.referenceEnd <= locusStart
@@ -1900,7 +2024,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                     // Aligned part ends in the left flank within k bases of the locus and is followed by a soft
                     // clip: skip the clip bases that stand for the rest of the flank, so the tract starts at S.
                     isPlacedAtLocus = true;
-                    isAnchoredInLeftFlank = true;
+                    tract.isAnchoredInLeftFlank = true;
                     tractStart = readLength - alignment.rightClipLength
                         + static_cast<int>(locusStart - alignment.referenceEnd);
                     if (tractStart < readLength)
@@ -1921,7 +2045,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                 {
                     // The mirror image: aligned part starts in the right flank within k bases of E.
                     isPlacedAtLocus = true;
-                    isAnchoredInRightFlank = true;
+                    tract.isAnchoredInRightFlank = true;
                     tractEnd = alignment.leftClipLength - static_cast<int>(alignment.referenceStart - locusEnd);
                     if (tractEnd > 0)
                     {
@@ -1940,7 +2064,8 @@ boost::optional<MotifComposition> computeMotifComposition(
             {
                 // A tract can run past the locus into the flank: a soft clip that continues the repeat sequence's
                 // period, or flank bases the aligner placed on the locus (as in reads from an allele shorter than the
-                // reference repeat sequence). Cut it where the flank's anchor appears; the cut is not a trusted edge.
+                // reference repeat sequence). Cut it where the flank's anchor appears; the cut is not a trusted edge for
+                // new motifs.
                 if (rightAnchor && tractEnd > tractStart)
                 {
                     const int cutEnd = cutAtRightAnchor(bases, tractStart, tractEnd, *rightAnchor);
@@ -1948,6 +2073,8 @@ boost::optional<MotifComposition> computeMotifComposition(
                     {
                         tractEnd = cutEnd;
                         tract.endsAtEdgeOfRepeatSequence = false;
+                        tract.endsWithEdgeInsertion = false;
+                        tract.endsAtRightFlankAnchor = true;
                     }
                 }
                 if (leftAnchor && tractEnd > tractStart)
@@ -1957,6 +2084,8 @@ boost::optional<MotifComposition> computeMotifComposition(
                     {
                         tractStart = cutStart;
                         tract.startsAtEdgeOfRepeatSequence = false;
+                        tract.startsWithEdgeInsertion = false;
+                        tract.startsAtLeftFlankAnchor = true;
                         tract.startOffset = -1;
                     }
                 }
@@ -1980,7 +2109,7 @@ boost::optional<MotifComposition> computeMotifComposition(
                 // A spanning read's repeat sequence lies between the two flanks, so it is the allele's, whatever its
                 // repeat units
                 tract.isFromAnAdjacentRepeat = tract.readType != ReadType::kSpanning
-                    && isFromAnAdjacentRepeat(tract.bases, isAnchoredInLeftFlank, isAnchoredInRightFlank);
+                    && isFromAnAdjacentRepeat(tract.bases, tract.isAnchoredInLeftFlank, tract.isAnchoredInRightFlank);
                 tracts.push_back(std::move(tract));
                 continue;
             }
@@ -2338,6 +2467,7 @@ boost::optional<MotifComposition> computeMotifComposition(
     GroupTallies locusTallies(finalMotifs.size());
     GroupTallies allele1Tallies(finalMotifs.size());
     GroupTallies allele2Tallies(finalMotifs.size());
+    vector<int> alleleOfTract(collectReadRunEvidence ? tracts.size() : 0, 0);
     bool anyReadAssigned = false;
     const boost::optional<string> referenceEndPartialRepeatUnit = computeReferenceEndPartialRepeatUnit(finalMotifList);
     for (size_t tractIndex = 0; tractIndex != tracts.size(); ++tractIndex)
@@ -2347,7 +2477,7 @@ boost::optional<MotifComposition> computeMotifComposition(
         {
             continue;
         }
-        splitTract(
+        const int trailingPartialRepeatUnitLength = splitTract(
             tract.bases, tractsUpperCased[tractIndex], catalogMotif, finalMotifList, knownMotifRotations,
             startOffsetOf(tractIndex, finalMotifs), tract.startsAtEdgeOfRepeatSequence,
             tract.endsAtEdgeOfRepeatSequence, referenceEndPartialRepeatUnit,
@@ -2361,6 +2491,10 @@ boost::optional<MotifComposition> computeMotifComposition(
             allele = assignToAllele(
                 tract, genotype->shortAlleleSizeInUnits(), genotype->longAlleleSizeInUnits(), motifSize);
             anyReadAssigned = anyReadAssigned || allele != 0;
+        }
+        if (collectReadRunEvidence)
+        {
+            alleleOfTract[tractIndex] = allele;
         }
         GroupTallies* alleleTallies = allele == 1 ? &allele1Tallies : (allele == 2 ? &allele2Tallies : nullptr);
         if (spdlog::should_log(spdlog::level::debug))
@@ -2388,9 +2522,11 @@ boost::optional<MotifComposition> computeMotifComposition(
         }
 
         int previousMotif = -1;
+        const int tractLength = static_cast<int>(tract.bases.size());
         for (const SequenceSubstring& sequenceSubstring : sequenceSubstrings)
         {
             int motif = -1;
+            bool isLowQualityDrop = false;
             if (sequenceSubstring.type == SequenceSubstringType::kAcceptedMotif)
             {
                 motif = finalMotifIndex.at(
@@ -2400,10 +2536,33 @@ boost::optional<MotifComposition> computeMotifComposition(
                         tract.bases, sequenceSubstring.offsetWithinRepeatTract, distinguishingPositions[motif]))
                 {
                     motif = -1;
+                    isLowQualityDrop = true;
                 }
+            }
+            else
+            {
+                // Units that were not accepted only because of their low-quality bases are not a break either
+                isLowQualityDrop = isMadeOfMotifsAtTheirHighQualityBases(
+                    tract.bases, sequenceSubstring.offsetWithinRepeatTract, sequenceSubstring.length, finalMotifs);
             }
             if (motif == -1)
             {
+                // A trailing partial repeat unit at the end of a tract is normal at loci whose length is not a whole
+                // multiple of the motif length (or for reads ending mid-unit), not a break in a pure repeat run.
+                const bool isTrailingPartialRepeatUnit = sequenceSubstring.type == SequenceSubstringType::kGap
+                    && trailingPartialRepeatUnitLength > 0
+                    && sequenceSubstring.offsetWithinRepeatTract == tractLength - trailingPartialRepeatUnitLength
+                    && sequenceSubstring.length == trailingPartialRepeatUnitLength;
+                if (previousMotif != -1 && !isLowQualityDrop && !isTrailingPartialRepeatUnit)
+                {
+                    for (GroupTallies* tallies : { &locusTallies, alleleTallies })
+                    {
+                        if (tallies != nullptr)
+                        {
+                            ++tallies->pairsIntoGap[previousMotif];
+                        }
+                    }
+                }
                 previousMotif = -1;
                 continue;
             }
@@ -2481,6 +2640,131 @@ boost::optional<MotifComposition> computeMotifComposition(
         composition.hasAlleleBlocks = true;
         composition.allele1 = encodeCounts(allele1Tallies, motifIds);
         composition.allele2 = encodeCounts(allele2Tallies, motifIds);
+    }
+
+    if (collectReadRunEvidence)
+    {
+        // The groups of reads evidence is kept for: the whole locus (0) and, when the alleles have their own counts,
+        // each allele with a counted motif (1 and 2, numbered as in alleleOfTract)
+        const std::array<MotifCompositionCounts*, 3> groups
+            = { &composition.locus,
+                composition.hasAlleleBlocks && !composition.allele1.motifs.empty() ? &composition.allele1 : nullptr,
+                composition.hasAlleleBlocks && !composition.allele2.motifs.empty() ? &composition.allele2 : nullptr };
+        // The groups a tract's read belongs to: the locus, and its allele if it was assigned one
+        auto isInGroup = [&](size_t tractIndex, int group) { return group == 0 || group == alleleOfTract[tractIndex]; };
+        struct GroupReadCounts
+        {
+            int reads = 0;
+            int spanningReads = 0;
+            int readsWithBoundaryInsertions = 0;
+        };
+        std::array<GroupReadCounts, 3> readCountsByGroup;
+        // A tract edge is a trusted end of a pure run only where it is an edge of the repeat sequence (with or without a
+        // whole-motif insertion placed on it) next to a flank the read reaches into, or where the read shows the flank's
+        // anchor, and no whole-motif insertion sits just outside that edge
+        vector<bool> tractStartIsTrusted(tracts.size(), false);
+        vector<bool> tractEndIsTrusted(tracts.size(), false);
+        vector<bool> tractIsCompleteSpanning(tracts.size(), false);
+        for (size_t tractIndex = 0; tractIndex != tracts.size(); ++tractIndex)
+        {
+            const RepeatTract& tract = tracts[tractIndex];
+            if (tract.isFromAnAdjacentRepeat)
+            {
+                continue;
+            }
+            const bool hasBoundaryIns
+                = tract.hasWholeMotifInsertionJustLeftOfTheRepeat || tract.hasWholeMotifInsertionJustRightOfTheRepeat;
+            tractStartIsTrusted[tractIndex]
+                = (((tract.startsAtEdgeOfRepeatSequence || tract.startsWithEdgeInsertion) && tract.isAnchoredInLeftFlank)
+                   || tract.startsAtLeftFlankAnchor)
+                && !tract.hasWholeMotifInsertionJustLeftOfTheRepeat;
+            tractEndIsTrusted[tractIndex]
+                = (((tract.endsAtEdgeOfRepeatSequence || tract.endsWithEdgeInsertion) && tract.isAnchoredInRightFlank)
+                   || tract.endsAtRightFlankAnchor)
+                && !tract.hasWholeMotifInsertionJustRightOfTheRepeat;
+            // A flank's anchor in the read shows more flank bases than a spanning read needs, so a read cut at one spans
+            // the allele even when its alignment put some of those flank bases on the locus
+            const bool isCompleteSpanning
+                = (tract.readType == ReadType::kSpanning || tract.startsAtLeftFlankAnchor || tract.endsAtRightFlankAnchor)
+                && tractStartIsTrusted[tractIndex] && tractEndIsTrusted[tractIndex];
+            tractIsCompleteSpanning[tractIndex] = isCompleteSpanning;
+            for (int group = 0; group != 3; ++group)
+            {
+                if (isInGroup(tractIndex, group))
+                {
+                    ++readCountsByGroup[group].reads;
+                    readCountsByGroup[group].spanningReads += isCompleteSpanning;
+                    readCountsByGroup[group].readsWithBoundaryInsertions += hasBoundaryIns;
+                }
+            }
+        }
+        for (int group = 0; group != 3; ++group)
+        {
+            if (groups[group] != nullptr)
+            {
+                groups[group]->hasUnincorporatedBoundaryInsertions
+                    = readCountsByGroup[group].readsWithBoundaryInsertions >= 2;
+            }
+        }
+
+        for (size_t rank = 0; rank != composition.motifs.size(); ++rank)
+        {
+            const int motifId = static_cast<int>(rank + 1);
+            const string& motif = composition.motifs[rank];
+            std::array<MotifReadRunEvidence*, 3> evidenceByGroup {};
+            for (int group = 0; group != 3; ++group)
+            {
+                if (groups[group] != nullptr)
+                {
+                    evidenceByGroup[group] = &groups[group]->readRunEvidence[motifId];
+                    evidenceByGroup[group]->totalReadsInGroup = readCountsByGroup[group].reads;
+                    evidenceByGroup[group]->totalSpanningReadsInGroup = readCountsByGroup[group].spanningReads;
+                }
+            }
+            for (size_t tractIndex = 0; tractIndex != tracts.size(); ++tractIndex)
+            {
+                if (tracts[tractIndex].isFromAnAdjacentRepeat)
+                {
+                    continue;
+                }
+                const auto runAndTrunc = motifcomposition::findLongestPureRunInTract(
+                    tractsUpperCased[tractIndex], motif, tractStartIsTrusted[tractIndex], tractEndIsTrusted[tractIndex]);
+                if (runAndTrunc.first <= 0)
+                {
+                    continue;
+                }
+                for (int group = 0; group != 3; ++group)
+                {
+                    MotifReadRunEvidence* evidence = evidenceByGroup[group];
+                    if (evidence == nullptr || !isInGroup(tractIndex, group))
+                    {
+                        continue;
+                    }
+                    evidence->maxRunPerRead.push_back(runAndTrunc.first);
+                    if (tractIsCompleteSpanning[tractIndex])
+                    {
+                        evidence->spanningMaxRunPerRead.push_back(runAndTrunc.first);
+                    }
+                    if (runAndTrunc.second)
+                    {
+                        evidence->maxTruncatedRunPerRead.push_back(runAndTrunc.first);
+                    }
+                }
+            }
+            for (MotifReadRunEvidence* evidence : evidenceByGroup)
+            {
+                if (evidence != nullptr)
+                {
+                    std::sort(evidence->maxRunPerRead.begin(), evidence->maxRunPerRead.end(), std::greater<int>());
+                    std::sort(
+                        evidence->spanningMaxRunPerRead.begin(), evidence->spanningMaxRunPerRead.end(),
+                        std::greater<int>());
+                    std::sort(
+                        evidence->maxTruncatedRunPerRead.begin(), evidence->maxTruncatedRunPerRead.end(),
+                        std::greater<int>());
+                }
+            }
+        }
     }
     return composition;
 }

@@ -777,6 +777,27 @@ TEST(MotifComposition, InterruptionWithALowQualityDistinguishingBaseIsNotCounted
         makeCagLocus(), kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
     ASSERT_TRUE(composition);
     EXPECT_EQ(vector<string>({ "CAG" }), composition->motifs);
+    // A unit set apart from CAG only by a low-quality base does not break a run
+    EXPECT_TRUE(composition->locus.pairsIntoGap.empty());
+}
+
+TEST(MotifComposition, ConsecutiveUnitsWithOnlyLowQualityDifferencesDoNotBreakARun)
+{
+    ReadSet reads;
+    for (int index = 0; index != 10; ++index)
+    {
+        reads.pairs.push_back(makeSpanningRead("ref" + std::to_string(index), repeatMotif("CAG", 10)));
+    }
+    const string lowQualityUnits = "CAGCAGcaacaacaa" + repeatMotif("CAG", 5);
+    for (int index = 0; index != 6; ++index)
+    {
+        reads.pairs.push_back(makeSpanningRead("alt" + std::to_string(index), lowQualityUnits));
+    }
+    const auto composition = computeMotifComposition(
+        makeCagLocus(), kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(composition);
+    EXPECT_EQ(vector<string>({ "CAG" }), composition->motifs);
+    EXPECT_TRUE(composition->locus.pairsIntoGap.empty());
 }
 
 TEST(MotifComposition, HeterozygousAllelesGetTheirOwnCounts)
@@ -1157,10 +1178,15 @@ TEST(MotifComposition, FlankBasesAlignedOntoTheLocusAreCutAtTheFlankAnchor)
     locus.leftFlankSequence = kLeftFlank;
     locus.rightFlankSequence = repeatLikeRightFlank;
     auto composition = computeMotifComposition(
-        locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 6, 6 }), false);
+        locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 6, 6 }), false, {}, true);
     ASSERT_TRUE(composition);
     EXPECT_EQ(vector<string>({ "CAG" }), composition->motifs);
     EXPECT_EQ(std::make_pair(48, 8), composition->locus.motifs.at(1));
+    // The reads reach the right flank's anchor, so their 6-unit runs span the allele and are not cut off by a read end
+    const MotifReadRunEvidence& evidence = composition->locus.readRunEvidence.at(1);
+    EXPECT_EQ(vector<int>(8, 6), evidence.maxRunPerRead);
+    EXPECT_EQ(8, evidence.totalSpanningReadsInGroup);
+    EXPECT_TRUE(evidence.maxTruncatedRunPerRead.empty());
 
     // Without the flanks, the flank bases are split into repeat units and reported as new motifs.
     composition = computeMotifComposition(
@@ -1492,4 +1518,65 @@ TEST(MotifComposition, UnseenCatalogKnownMotifIsNotCounted)
 
     EXPECT_FALSE(computeMotifComposition(
         locus, kRegionExtensionLength, reads.pointers(), RepeatGenotype(3, { 10, 10 }), true));
+}
+
+TEST(MotifComposition, TrailingPartialRepeatUnitIsNotCountedAsPairsIntoGap)
+{
+    // A pure repeat locus whose length is not a whole multiple of the motif length (10 CAG + trailing "CA", 32 bp)
+    // must not count the trailing partial repeat unit as a break in pairsIntoGap.
+    MotifCompositionLocus locus = makeCagLocus();
+    locus.locusEnd = 132;
+    locus.referenceRepeatSequence = repeatMotif("CAG", 10) + "CA";
+
+    ReadSet pureReads;
+    for (int index = 0; index != 6; ++index)
+    {
+        FullReadPair pair;
+        pair.firstMate = makeMappedRead(
+            "pure" + std::to_string(index), MateNumber::kFirstMate,
+            kLeftFlank + locus.referenceRepeatSequence + kRightFlank, 80, { cigarOp(72, BAM_CMATCH) });
+        pureReads.pairs.push_back(std::move(pair));
+    }
+    const auto pureComp = computeMotifComposition(
+        locus, kRegionExtensionLength, pureReads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(pureComp);
+    EXPECT_EQ(vector<string>({ "CAG" }), pureComp->motifs);
+    EXPECT_TRUE(pureComp->locus.pairsIntoGap.empty());
+
+    // By contrast, an interior 2bp frame-shift interruption ("TT") inside the same locus IS counted in pairsIntoGap
+    // (once per read, for the CAG -> TT transition, while the trailing "CA" is still skipped).
+    ReadSet interruptedReads;
+    for (int index = 0; index != 6; ++index)
+    {
+        FullReadPair pair;
+        pair.firstMate = makeMappedRead(
+            "int" + std::to_string(index), MateNumber::kFirstMate,
+            kLeftFlank + repeatMotif("CAG", 4) + "TT" + repeatMotif("CAG", 6) + "CA" + kRightFlank, 80,
+            { cigarOp(32, BAM_CMATCH), cigarOp(2, BAM_CINS), cigarOp(40, BAM_CMATCH) });
+        interruptedReads.pairs.push_back(std::move(pair));
+    }
+    const auto interruptedComp = computeMotifComposition(
+        locus, kRegionExtensionLength, interruptedReads.pointers(), RepeatGenotype(3, { 10, 10 }), false);
+    ASSERT_TRUE(interruptedComp);
+    EXPECT_EQ(vector<string>({ "CAG" }), interruptedComp->motifs);
+    ASSERT_EQ(1u, interruptedComp->locus.pairsIntoGap.count(1));
+    EXPECT_EQ(6, interruptedComp->locus.pairsIntoGap.at(1));
+}
+
+TEST(MotifComposition, FindLongestPureRunInTractDetectsAnyFrameAndReadEndTruncation)
+{
+    // Pure run in frame 1 (offset 1) of a spanning tract -> not truncated
+    EXPECT_EQ(std::make_pair(4, false),
+              motifcomposition::findLongestPureRunInTract("XCAGCAGCAGCAGY", "CAG", true, true));
+    // Same run touching an unanchored right end -> truncated
+    EXPECT_EQ(std::make_pair(4, true),
+              motifcomposition::findLongestPureRunInTract("XCAGCAGCAGCAG", "CAG", true, false));
+    // Run separated from the unanchored right end by a non-matching unit -> not truncated
+    EXPECT_EQ(std::make_pair(4, false),
+              motifcomposition::findLongestPureRunInTract("XCAGCAGCAGCAGTGG", "CAG", true, false));
+    // A partial unit at an unanchored end continues the run only if it could be part of another copy of the motif
+    EXPECT_EQ(std::make_pair(2, false), motifcomposition::findLongestPureRunInTract("TGCCGCC", "GCC", false, true));
+    EXPECT_EQ(std::make_pair(2, true), motifcomposition::findLongestPureRunInTract("CGCCGCC", "GCC", false, true));
+    EXPECT_EQ(std::make_pair(2, false), motifcomposition::findLongestPureRunInTract("GCCGCCT", "GCC", true, false));
+    EXPECT_EQ(std::make_pair(2, true), motifcomposition::findLongestPureRunInTract("GCCGCCG", "GCC", true, false));
 }

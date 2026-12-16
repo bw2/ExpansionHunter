@@ -16,6 +16,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -23,6 +24,7 @@
 
 #include "graphalign/GraphAlignment.hh"
 #include "graphcore/Graph.hh"
+#include "locus/LongestPureSegments.hh"
 #include "reviewer/Aligns.hh"
 #include "reviewer/FragLenFilter.hh"
 #include "reviewer/GenotypePaths.hh"
@@ -62,9 +64,26 @@ struct AlleleConsensus
     int repeatLength; // Length in base pairs
     std::vector<std::optional<PositionVotes>> positions;
     int anchorReadCount = 0; // Number of anchor reads used
+    /// Interrupting indel equivalence interval -> number of reads carrying an insertion or deletion (whose length is
+    /// not a whole number of repeat units) that slides across [leftmostPos, rightmostPos] strictly inside the repeat.
+    std::map<InterruptingIndel, int> readsWithAnInterruptingIndel;
+    /// The first and last repeat positions at which each read (or mate) has a base, with the interrupting indels it
+    /// carries
+    struct ReadExtent
+    {
+        int firstPos;
+        int lastPos;
+        std::vector<InterruptingIndel> interruptingIndels;
+    };
+    std::vector<ReadExtent> readExtents;
 
     /// Returns the consensus sequence string with 'N' for unknown positions
     std::string toString() const;
+
+    /// Returns, in sorted order, the interrupting indels supported by at least minReads reads and by more than half of
+    /// the reads informative about the indel: those carrying it, and those without it that have bases at both
+    /// leftmostPos - 1 and rightmostPos or beyond (a read with a different indel there still spans the interval).
+    std::vector<InterruptingIndel> findInterruptingIndels(int minReads) const;
 
     /// Returns a string where each character is a digit (0-9) giving the number of reads that agree
     /// with the consensus base at that position (not total coverage). Counts >= 10 are capped to '9';
@@ -96,6 +115,9 @@ struct RepeatAlignedBases
     std::string sequence; // Bases from read that align to repeat
     std::vector<double> weights; // Quality weights for each base
     std::vector<int> repeatPositions; // Repeat coordinate for each base (handles deletions correctly)
+    // Interior interrupting insertions and deletions (length not a whole number of repeat units) represented as
+    // maximal sliding equivalence intervals strictly inside (0, repeatLength).
+    std::vector<InterruptingIndel> interruptingIndels;
     int repeatStartPos = 0; // Start position in repeat coordinates (0 = first base of repeat)
     bool valid = false; // Whether extraction was successful
 };

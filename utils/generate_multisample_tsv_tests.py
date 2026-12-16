@@ -321,6 +321,49 @@ class GenerateMultisampleTsvTests(unittest.TestCase):
         self.assertEqual(new_summary.allele_sequence_counts, old_summary.allele_sequence_counts)
         self.assertFalse(m.add_consensus_sequences(new_summary, [12, 13], [consensus]))
 
+    def test_homozygous_call_with_two_different_consensus_sequences_counts_both(self):
+        # Same-length sequence-heterozygous diploid call (e.g. from fast-path haplotype splitting):
+        # Genotype is 12/12 while the two haplotypes differ in sequence.
+        seq_a = "CAG" * 12
+        seq_b = "CAG" * 11 + "CAA"
+        summary = m.RepeatSummary("CAG", "chr1:100-130", track_outlier_sample_ids=False)
+        self.assertTrue(m.add_consensus_sequences(summary, [12, 12], [seq_a, seq_b]))
+        self.assertEqual(summary.allele_sequence_counts, {seq_a: 1, seq_b: 1})
+
+        # End-to-end JSON merge preserves both haplotype sequences alongside another sample
+        sample_split = {
+            "SampleParameters": {"SampleId": "S_SPLIT", "Sex": "Female"},
+            "LocusResults": {
+                "L1": {
+                    "LocusId": "L1",
+                    "Variants": {
+                        "L1": repeat_record(
+                            "L1", "chr1:100-130", "CAG", genotype="12/12",
+                            consensus_sequences=[seq_a, seq_b]),
+                    },
+                },
+            },
+        }
+        sample_hom = {
+            "SampleParameters": {"SampleId": "S_HOM", "Sex": "Female"},
+            "LocusResults": {
+                "L1": {
+                    "LocusId": "L1",
+                    "Variants": {
+                        "L1": repeat_record(
+                            "L1", "chr1:100-130", "CAG", genotype="12/12",
+                            consensus_sequences=[seq_a, seq_a]),
+                    },
+                },
+            },
+        }
+        output_prefix = self.run_main(
+            "out_split", "--add-consensus-sequence-column", "--skip-motif-composition-columns",
+            self.write_json("S_SPLIT", sample_split), self.write_json("S_HOM", sample_hom))
+        _, rows = self.read_output(output_prefix)
+        # seq_a: 1 from the split call and 2 from the homozygous one
+        self.assertEqual(rows["L1"]["AlleleSequences"], f"{seq_a}:3,{seq_b}:1")
+
     def test_input_without_consensus_sequences_gets_a_warning(self):
         output_prefix, printed = self.run_main_and_capture_output(
             "out", "--add-consensus-sequence-column", "--skip-motif-composition-columns",

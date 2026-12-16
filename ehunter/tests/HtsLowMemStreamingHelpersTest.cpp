@@ -231,6 +231,37 @@ TEST(ProcessRead, RepeatTractIgnoresANonWholeMotifInsertionAtTheLocusEdge)
     EXPECT_EQ(30, result.repeat_tract_length);
 }
 
+// A whole-motif insertion just outside the locus, with flank bases between it and the locus edge, is counted in the
+// vote but left out of the tract, so it is reported on its side of the tract. 8M3I52M at ref 90 puts a 3 bp insertion at
+// ref 98, before the locus [100, 130); 41M3I19M puts one at ref 131, after it.
+TEST(ProcessRead, WholeMotifInsertionsJustOutsideTheLocusAreReportedOnTheirSideOfTheTract)
+{
+    const std::string sequence(63, 'T');
+    FullRead readWithAnInsertionOnTheLeft = makeRead(
+        sequence, /*pos=*/90, { cigarOp(8, BAM_CMATCH), cigarOp(3, BAM_CINS), cigarOp(52, BAM_CMATCH) });
+    FastReadAnalysisResult result = processRead(readWithAnInsertionOnTheLeft, /*locus_start=*/100, /*locus_end=*/130, "CAG");
+    EXPECT_EQ(33, result.repeat_sequence_size_in_base_pairs);
+    EXPECT_EQ(30, result.repeat_tract_length);
+    EXPECT_EQ(3, result.whole_motif_inserted_bases_left_of_repeat_tract);
+    EXPECT_EQ(0, result.whole_motif_inserted_bases_right_of_repeat_tract);
+
+    FullRead readWithAnInsertionOnTheRight = makeRead(
+        sequence, /*pos=*/90, { cigarOp(41, BAM_CMATCH), cigarOp(3, BAM_CINS), cigarOp(19, BAM_CMATCH) });
+    result = processRead(readWithAnInsertionOnTheRight, /*locus_start=*/100, /*locus_end=*/130, "CAG");
+    EXPECT_EQ(33, result.repeat_sequence_size_in_base_pairs);
+    EXPECT_EQ(30, result.repeat_tract_length);
+    EXPECT_EQ(0, result.whole_motif_inserted_bases_left_of_repeat_tract);
+    EXPECT_EQ(3, result.whole_motif_inserted_bases_right_of_repeat_tract);
+
+    // An insertion at the locus edge lies inside the tract
+    FullRead readWithAnInsertionAtTheEdge = makeRead(
+        std::string(56, 'T'), /*pos=*/90, { cigarOp(40, BAM_CMATCH), cigarOp(6, BAM_CINS), cigarOp(10, BAM_CMATCH) });
+    result = processRead(readWithAnInsertionAtTheEdge, /*locus_start=*/100, /*locus_end=*/130, "CAG");
+    EXPECT_EQ(36, result.repeat_tract_length);
+    EXPECT_EQ(0, result.whole_motif_inserted_bases_left_of_repeat_tract);
+    EXPECT_EQ(0, result.whole_motif_inserted_bases_right_of_repeat_tract);
+}
+
 // A locus edge landing inside a deletion still yields a usable tract: the read has no base at the
 // deleted reference positions, and a deletion consumes no read bases, so the read position at the D
 // op is already the first base past the deletion. CIGAR 8M6D42M at ref 90 puts the 6 bp deletion over
@@ -564,4 +595,169 @@ TEST(LocusCache, AFragmentOfferedBelowTheCapIsNotAdmittedAgainPastIt)
     EXPECT_FALSE(locusCache.admitFragment("fragment0", false, locusCache.maxReadPairs()));
     EXPECT_TRUE(locusCache.admitFragment("fragment20", false, locusCache.maxReadPairs()));
     EXPECT_EQ(20u, locusCache.offeredCount());
+}
+
+TEST(FastPathHaplotypeSplit, SplitsCleanSequenceHeterozygousHomozygousSizeCall)
+{
+    const std::string seqA = "CAGCAGCAGCAGCAG";
+    const std::string seqB = "CAGCAGCAACAGCAG";
+    std::vector<FastPathSpanningTract> storage;
+    for (int i = 0; i < 6; ++i)
+    {
+        storage.push_back(FastPathSpanningTract { seqA.data(), static_cast<int>(seqA.size()), 5, 0, 0, (i % 2 == 1), 60 });
+        storage.push_back(FastPathSpanningTract { seqB.data(), static_cast<int>(seqB.size()), 5, 0, 0, (i % 2 == 1), 60 });
+    }
+    std::vector<const FastPathSpanningTract*> ptrs;
+    for (const auto& t : storage)
+    {
+        ptrs.push_back(&t);
+    }
+
+    std::vector<const FastPathSpanningTract*> c0;
+    std::vector<const FastPathSpanningTract*> c1;
+    ASSERT_TRUE(trySplitHomozygousFastPathTracts(ptrs, static_cast<int>(seqA.size()), c0, c1));
+    EXPECT_EQ(6u, c0.size());
+    EXPECT_EQ(6u, c1.size());
+    // One cluster holds the seqA tracts and the other the seqB tracts
+    auto holdsOnly = [](const std::vector<const FastPathSpanningTract*>& cluster, const std::string& seq)
+    {
+        return std::all_of(
+            cluster.begin(), cluster.end(), [&seq](const FastPathSpanningTract* tract) { return tract->bases == seq.data(); });
+    };
+    EXPECT_TRUE((holdsOnly(c0, seqA) && holdsOnly(c1, seqB)) || (holdsOnly(c0, seqB) && holdsOnly(c1, seqA)));
+}
+
+TEST(FastPathHaplotypeSplit, IgnoresLowQualityBasesWhenFindingHetColumns)
+{
+    // 6 seqA and 6 seqB tracts differ at column 8. 4 of them (2 of each) have a lowercase a at column 2, where the
+    // others have an uppercase G: counting those as A would make column 2 a het column, at which the 4 tracts join no
+    // cluster, leaving 8 of 12 tracts in the top 2 clusters (< 80%) and rejecting the split
+    const std::string seqA = "CAGCAGCAGCAGCAG";
+    const std::string seqB = "CAGCAGCAACAGCAG";
+    const std::string seqALowQ = "CAaCAGCAGCAGCAG";
+    const std::string seqBLowQ = "CAaCAGCAACAGCAG";
+    std::vector<FastPathSpanningTract> storage;
+    for (int i = 0; i < 6; ++i)
+    {
+        const bool hasLowQualityBase = i < 2;
+        storage.push_back(
+            FastPathSpanningTract { (hasLowQualityBase ? seqALowQ : seqA).data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+        storage.push_back(
+            FastPathSpanningTract { (hasLowQualityBase ? seqBLowQ : seqB).data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+    }
+    std::vector<const FastPathSpanningTract*> ptrs;
+    for (const auto& t : storage)
+    {
+        ptrs.push_back(&t);
+    }
+
+    std::vector<const FastPathSpanningTract*> c0;
+    std::vector<const FastPathSpanningTract*> c1;
+    ASSERT_TRUE(trySplitHomozygousFastPathTracts(ptrs, 15, c0, c1));
+    EXPECT_EQ(6u, c0.size());
+    EXPECT_EQ(6u, c1.size());
+}
+
+TEST(FastPathHaplotypeSplit, RejectsSingleStrandLowMapqLowQualityAndImpureClusters)
+{
+    const std::string seqA = "CAGCAGCAGCAGCAG";
+    const std::string seqB = "CAGCAGCAACAGCAG";
+    const std::string seqBLowQ = "CAGCAGCAaCAGCAG";
+    const std::string seqC = "CAGCAGCATCAGCAG";
+
+    auto makePtrs = [](const std::vector<FastPathSpanningTract>& storage)
+    {
+        std::vector<const FastPathSpanningTract*> ptrs;
+        for (const auto& t : storage)
+        {
+            ptrs.push_back(&t);
+        }
+        return ptrs;
+    };
+
+    // A cluster failing the strand or MAPQ check is rejected whether it ranks first (4 passing reads: a tie, which
+    // seqB's signature wins) or second (5 passing reads)
+    for (int passingReads : { 4, 5 })
+    {
+        // Single-stranded cluster -> rejected
+        {
+            std::vector<FastPathSpanningTract> s;
+            for (int i = 0; i < passingReads; ++i)
+            {
+                s.push_back(FastPathSpanningTract { seqA.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                s.push_back(FastPathSpanningTract { seqB.data(), 15, 5, 0, 0, false, 60 });
+            }
+            std::vector<const FastPathSpanningTract*> c0, c1;
+            EXPECT_FALSE(trySplitHomozygousFastPathTracts(makePtrs(s), 15, c0, c1)) << passingReads;
+        }
+
+        // Mean MAPQ < 20 on a cluster -> rejected
+        {
+            std::vector<FastPathSpanningTract> s;
+            for (int i = 0; i < passingReads; ++i)
+            {
+                s.push_back(FastPathSpanningTract { seqA.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                s.push_back(FastPathSpanningTract { seqB.data(), 15, 5, 0, 0, (i % 2 == 1), 10 });
+            }
+            std::vector<const FastPathSpanningTract*> c0, c1;
+            EXPECT_FALSE(trySplitHomozygousFastPathTracts(makePtrs(s), 15, c0, c1)) << passingReads;
+        }
+    }
+
+    // Low-quality lowercase variant bases join no cluster: 9 G and 3 A tracts make the column a het column, but the 4
+    // lowercase tracts join neither
+    // cluster, so the top 2 clusters hold 12 of 16 tracts (< 80%) -> rejected. Admitting them, as a cluster of their own
+    // (G 9 + a 4 = 13 of 16) or with the A tracts (G 9 + A 7 = 16 of 16), would pass every gate.
+    {
+        std::vector<FastPathSpanningTract> s;
+        for (int i = 0; i < 9; ++i)
+        {
+            s.push_back(FastPathSpanningTract { seqA.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            s.push_back(FastPathSpanningTract { seqB.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            s.push_back(FastPathSpanningTract { seqBLowQ.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+        }
+        std::vector<const FastPathSpanningTract*> c0, c1;
+        EXPECT_FALSE(trySplitHomozygousFastPathTracts(makePtrs(s), 15, c0, c1));
+    }
+
+    // Impure 3-way split (< 80% in top-2 clusters) -> rejected
+    {
+        std::vector<FastPathSpanningTract> s;
+        for (int i = 0; i < 4; ++i)
+        {
+            s.push_back(FastPathSpanningTract { seqA.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+            s.push_back(FastPathSpanningTract { seqB.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+            s.push_back(FastPathSpanningTract { seqC.data(), 15, 5, 0, 0, (i % 2 == 1), 60 });
+        }
+        std::vector<const FastPathSpanningTract*> c0, c1;
+        EXPECT_FALSE(trySplitHomozygousFastPathTracts(makePtrs(s), 15, c0, c1));
+    }
+}
+
+TEST(FastPathUnitsContinuingTheTractPeriod, StopAtTheFirstBaseThatBreaksThePeriod)
+{
+    // Inserted AAAAAGAAGAAG plus 2 flank bases before a 6-unit GAA tract: only the last 3 inserted units (and the 2
+    // bases after them) continue the period, so 3 of the 4 inserted units count
+    const std::string tract = "GAAGAAGAAGAAGAAGAA";
+    const std::string interrupted = "AAAAAGAAGAAG" + std::string("AA") + tract;
+    EXPECT_EQ(3, countUnitsContinuingTheTractPeriod(interrupted, 14, 14 + 18, 3, 4, true));
+    // A pure insertion continues the period throughout; the count is capped at the inserted units
+    const std::string pure = "GAAGAAGAAGAAGAAGAA" + tract;
+    EXPECT_EQ(4, countUnitsContinuingTheTractPeriod(pure, 18, 18 + 18, 3, 4, true));
+    // To the right: GAAGAAG then TT continue the period for 7 bases, 2 whole units
+    const std::string toTheRight = tract + "GAAGAAGTT";
+    EXPECT_EQ(2, countUnitsContinuingTheTractPeriod(toTheRight, 0, 18, 3, 3, false));
+    EXPECT_EQ(0, countUnitsContinuingTheTractPeriod(toTheRight, 0, 18, 3, 0, false));
 }

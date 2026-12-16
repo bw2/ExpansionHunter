@@ -359,6 +359,7 @@ add_executable(UnitTests
         tests/HtsLowMemStreamingHelpersTest.cpp
         tests/LocusSpecificationPlotTest.cpp
         tests/LocusStatsTest.cpp
+        tests/LongestPureSegmentsTest.cpp
         tests/MateExtractorMergeTest.cpp
         tests/MotifCompositionTest.cpp
         tests/ReadSupportCalculatorTest.cpp
