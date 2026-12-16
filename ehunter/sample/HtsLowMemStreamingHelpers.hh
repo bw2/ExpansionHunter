@@ -293,7 +293,7 @@ bool trySplitHomozygousFastPathTracts(
     std::vector<const FastPathSpanningTract*>& cluster0Tracts, std::vector<const FastPathSpanningTract*>& cluster1Tracts);
 
 bool processLocusFast(
-	const ProgramParameters& params, Reference& reference, LocusDescription& locusDescription,
+	const ProgramParameters& params, Reference& reference, const LocusDescription& locusDescription,
     const std::vector<std::shared_ptr<FullReadPair>>& readPairs, bool reservoirSampled, int typicalReadLength,
     IterativeJsonWriter& jsonWriter, IterativeVcfWriter& vcfWriter);
 

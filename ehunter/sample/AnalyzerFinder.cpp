@@ -217,25 +217,24 @@ AnalyzerFinder::AnalyzerFinder(vector<unique_ptr<LocusAnalyzer>>& locusAnalyzers
 
 // Used only by optimized-streaming mode, as a read filter. OfftargetRegions are left out for the reason given at
 // initializeGenomeMask in GenomeQueryCollection.cpp.
-AnalyzerFinder::AnalyzerFinder(const LocusDescriptionCatalog& locusDescriptions)
+AnalyzerFinder::AnalyzerFinder(const LocusDescriptionCatalog& locusDescriptions, size_t beginIdx, size_t endIdx)
 {
     using IntervalWithLocusTypeAndAnalyzer = Interval<std::size_t, AnalyzerBundle>;
 
     unordered_map<int32_t, vector<IntervalWithLocusTypeAndAnalyzer>> contigToIntervals;
 
-    const unsigned locusDescriptionCount(locusDescriptions.size());
-    for (unsigned locusIndex(0); locusIndex < locusDescriptionCount; ++locusIndex)
+    for (size_t locusIndex = beginIdx; locusIndex < endIdx; ++locusIndex)
     {
         const auto& locusDescription(locusDescriptions[locusIndex]);
         AnalyzerBundle bundle(RegionType::kTarget, locusIndex);
         contigToIntervals[locusDescription.locusContigIndex()].emplace_back(
-			locusDescription.locusAndFlanksStart(), locusDescription.locusAndFlanksEnd(), bundle);
+            locusDescription.locusAndFlanksStart(), locusDescription.locusAndFlanksEnd(), bundle);
     }
 
     for (auto& contigAndIntervals : contigToIntervals)
     {
         int32_t contigIndex = contigAndIntervals.first;
-        auto intervals = contigAndIntervals.second;
+        auto& intervals = contigAndIntervals.second;
 
         intervalTrees_.emplace(std::make_pair(contigIndex, AnalyzerIntervalTree(std::move(intervals))));
     }

@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,7 +53,85 @@ struct MateRegionToRecover {
     std::unordered_set<ReadId, boost::hash<ReadId>> mateReadIds;
 };
 
-using MateCache = std::unordered_map<ReadId, FullRead, boost::hash<ReadId>>;
+// Compact, flat-pool hash table storing cached mates without duplicate ReadIds, per-read heap
+// allocations, or std::unordered_map node overhead. Read sequences over {A,C,G,T,N,a,c,g,t,n}
+// are packed 4 bits/base (with lossless 8-bit fallback for any other IUPAC symbol), alignment
+// booleans are packed into a single byte, and all variable-length payloads live in contiguous
+// pools so both building and mergeShards stay cache-friendly and ~3x smaller than an
+// unordered_map<ReadId, FullRead>.
+class MateCache
+{
+public:
+    MateCache() = default;
+
+    size_t size() const { return entries_.size(); }
+    boost::optional<FullRead> tryGet(const ReadId& readId) const;
+    // Stores fullRead keyed by its read id. Returns false, leaving the existing entry unchanged, when that id is
+    // already present.
+    bool emplace(const FullRead& fullRead);
+
+    // Copies the shards built by the parallel prepass workers (each claiming whole contigs from a shared queue)
+    // into one immutable cache shared read-only by the genotyping workers. The shards must be key-disjoint,
+    // guaranteed when each read's single primary alignment is streamed by exactly one prepass worker, so a
+    // duplicate key across shards throws std::logic_error (kept as defense-in-depth against duplicate primary
+    // alignments). Runs on the main thread after all prepass threads have joined; each shard's storage is
+    // released as soon as it has been copied.
+    static std::shared_ptr<const MateCache> mergeShards(const std::vector<MateCache*>& shards);
+
+private:
+    static constexpr uint32_t kEmptyBucket = UINT32_MAX;
+
+    enum FlagBits : uint8_t
+    {
+        kFlagIsReversed = 1 << 0,
+        kFlagIsPaired = 1 << 1,
+        kFlagIsMapped = 1 << 2,
+        kFlagIsMateMapped = 1 << 3,
+        kFlagIsSupplementary = 1 << 4,
+        kFlagIsSecondary = 1 << 5,
+        kFlagIsDuplicate = 1 << 6,
+        kFlagIsQCFail = 1 << 7,
+    };
+
+    enum MetaBits : uint8_t
+    {
+        kMetaIsSecondMate = 1 << 0,
+        kMetaRawAsciiSeq = 1 << 1,
+    };
+
+    struct Entry
+    {
+        uint64_t hash;
+        uint64_t qnameOffset;
+        uint64_t seqOffset;
+        uint64_t cigarOffset;
+        int32_t chromId;
+        int32_t pos;
+        int32_t mapq;
+        int32_t mateChromId;
+        int32_t matePos;
+        uint32_t seqLen;
+        uint16_t qnameLen;
+        uint16_t cigarLen;
+        uint8_t flags;
+        uint8_t meta;
+    };
+
+    static uint64_t computeHash(const char* qname, size_t qnameLen, bool isSecondMate);
+    bool keyMatches(const Entry& entry, const char* qname, size_t qnameLen, bool isSecondMate) const;
+    // Linear probe from the hash's home slot. Returns the slot holding the matching entry, or the empty slot
+    // where it would be inserted. Requires a non-empty buckets_.
+    size_t findSlot(uint64_t hash, const char* qname, size_t qnameLen, bool isSecondMate) const;
+    uint32_t findEntryIndex(const ReadId& readId) const;
+    FullRead decodeEntry(const Entry& entry) const;
+    void rehash(size_t newBucketCount);
+
+    std::vector<Entry> entries_;
+    std::vector<uint32_t> buckets_;
+    std::vector<char> qnamePool_;
+    std::vector<uint8_t> seqPool_;
+    std::vector<uint32_t> cigarPool_;
+};
 
 class MateExtractor
 {
@@ -68,18 +147,10 @@ public:
 
     boost::optional<FullRead> extractMate(const ReadId& mateReadId, const GenomicRegion& genomicRegion);
     std::vector<FullRead> extractMates(const MateRegionToRecover& mateRegionToRecover);
-    void addMateToCache(const ReadId& readId, FullRead mate);
-    size_t mateCacheSize() const { return localCache_.size(); }
+    // The cache this extractor fills and looks mates up in, for the --threads 1 prepass to fill directly.
+    MateCache& localCache() { return localCache_; }
     uint64_t extractedMatesCounter() const { return extractedTotalCounter_; }
     uint64_t extractedMatesFromDiskCounter() const { return extractedFromDiskCounter_; }
-
-    // Splices the localCache_ shards of several per-thread builder MateExtractors into one immutable cache and
-    // returns it, so a chromosome-stride parallel prep pass can build private shards and then share the union
-    // read-only. The shards must be key-disjoint — guaranteed when each read's single primary alignment is
-    // streamed by exactly one stride worker — so a duplicate key across shards throws std::logic_error (kept
-    // live as defense-in-depth against duplicate primary alignments). Runs on the main thread AFTER all builder
-    // threads have joined; each shard's storage is released as it is spliced (so peak RAM is ~union, not 2x).
-    static std::shared_ptr<const MateCache> mergeAndFreeze(const std::vector<MateExtractor*>& shards);
 
 private:
     void openFile();

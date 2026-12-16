@@ -21,6 +21,7 @@
 
 #include "sample/MateExtractor.hh"
 
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 
@@ -36,6 +37,344 @@ using std::string;
 
 namespace htshelpers
 {
+
+namespace
+{
+// 4-bit lossless base packing for the 10 symbols produced by htshelpers::decodeRead on standard reads:
+// high-quality (upper-case) and low-quality (lower-case) A/C/G/T/N. Any other character triggers the
+// lossless raw-ASCII fallback flag on that entry.
+constexpr char kDecode4Bit[10] = { 'A', 'C', 'G', 'T', 'N', 'a', 'c', 'g', 't', 'n' };
+
+inline uint8_t encodeBase4Bit(unsigned char c)
+{
+    switch (c)
+    {
+    case 'A': return 0;
+    case 'C': return 1;
+    case 'G': return 2;
+    case 'T': return 3;
+    case 'N': return 4;
+    case 'a': return 5;
+    case 'c': return 6;
+    case 'g': return 7;
+    case 't': return 8;
+    case 'n': return 9;
+    default: return 0xFF;
+    }
+}
+
+size_t nextPowerOfTwo(size_t n)
+{
+    size_t p = 16;
+    while (p < n)
+    {
+        p <<= 1;
+    }
+    return p;
+}
+}  // namespace
+
+uint64_t MateCache::computeHash(const char* qname, size_t qnameLen, bool isSecondMate)
+{
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < qnameLen; ++i)
+    {
+        h ^= static_cast<uint8_t>(qname[i]);
+        h *= 1099511628211ULL;
+    }
+    h ^= static_cast<uint64_t>(isSecondMate ? 2U : 1U);
+    h *= 1099511628211ULL;
+    // Murmur3 64-bit avalanche finalizer for uniform low-bit distribution in power-of-2 tables
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    h *= 0xc4ceb9fe1a85ec53ULL;
+    h ^= h >> 33;
+    return h;
+}
+
+bool MateCache::keyMatches(const Entry& entry, const char* qname, size_t qnameLen, bool isSecondMate) const
+{
+    const bool entryIsSecond = (entry.meta & kMetaIsSecondMate) != 0;
+    if (entryIsSecond != isSecondMate || entry.qnameLen != qnameLen)
+    {
+        return false;
+    }
+    return std::memcmp(qnamePool_.data() + entry.qnameOffset, qname, qnameLen) == 0;
+}
+
+size_t MateCache::findSlot(uint64_t hash, const char* qname, size_t qnameLen, bool isSecondMate) const
+{
+    const size_t mask = buckets_.size() - 1;
+    size_t slot = static_cast<size_t>(hash) & mask;
+    while (buckets_[slot] != kEmptyBucket)
+    {
+        const Entry& entry = entries_[buckets_[slot]];
+        if (entry.hash == hash && keyMatches(entry, qname, qnameLen, isSecondMate))
+        {
+            break;
+        }
+        slot = (slot + 1) & mask;
+    }
+    return slot;
+}
+
+uint32_t MateCache::findEntryIndex(const ReadId& readId) const
+{
+    if (buckets_.empty())
+    {
+        return kEmptyBucket;
+    }
+    const std::string& frag = readId.fragmentId();
+    const bool isSecond = (readId.mateNumber() == MateNumber::kSecondMate);
+    return buckets_[findSlot(computeHash(frag.data(), frag.size(), isSecond), frag.data(), frag.size(), isSecond)];
+}
+
+FullRead MateCache::decodeEntry(const Entry& entry) const
+{
+    std::string frag(qnamePool_.data() + entry.qnameOffset, entry.qnameLen);
+    const MateNumber mateNum = (entry.meta & kMetaIsSecondMate) ? MateNumber::kSecondMate : MateNumber::kFirstMate;
+
+    std::string seq;
+    seq.resize(entry.seqLen);
+    const uint8_t* src = seqPool_.data() + entry.seqOffset;
+    if (entry.meta & kMetaRawAsciiSeq)
+    {
+        std::memcpy(&seq[0], src, entry.seqLen);
+    }
+    else
+    {
+        const uint32_t fullPairs = entry.seqLen >> 1;
+        for (uint32_t i = 0; i < fullPairs; ++i)
+        {
+            const uint8_t byte = src[i];
+            seq[2 * i] = kDecode4Bit[byte & 0x0F];
+            seq[2 * i + 1] = kDecode4Bit[(byte >> 4) & 0x0F];
+        }
+        if (entry.seqLen & 1U)
+        {
+            seq[entry.seqLen - 1] = kDecode4Bit[src[fullPairs] & 0x0F];
+        }
+    }
+
+    const bool isReversed = (entry.flags & kFlagIsReversed) != 0;
+    Read read(ReadId(std::move(frag), mateNum), std::move(seq), isReversed);
+
+    LinearAlignmentStats stats;
+    stats.chromId = entry.chromId;
+    stats.pos = entry.pos;
+    stats.mapq = entry.mapq;
+    stats.mateChromId = entry.mateChromId;
+    stats.matePos = entry.matePos;
+    stats.isPaired = (entry.flags & kFlagIsPaired) != 0;
+    stats.isMapped = (entry.flags & kFlagIsMapped) != 0;
+    stats.isMateMapped = (entry.flags & kFlagIsMateMapped) != 0;
+    stats.isSupplementaryAlignment = (entry.flags & kFlagIsSupplementary) != 0;
+    stats.isSecondaryAlignment = (entry.flags & kFlagIsSecondary) != 0;
+    stats.isFlaggedAsDuplicate = (entry.flags & kFlagIsDuplicate) != 0;
+    stats.isFlaggedAsFailingQualityChecks = (entry.flags & kFlagIsQCFail) != 0;
+    if (entry.cigarLen > 0)
+    {
+        const uint32_t* cigarSrc = cigarPool_.data() + entry.cigarOffset;
+        stats.cigar.assign(cigarSrc, cigarSrc + entry.cigarLen);
+    }
+
+    return FullRead(std::move(read), std::move(stats));
+}
+
+void MateCache::rehash(size_t newBucketCount)
+{
+    buckets_.assign(newBucketCount, kEmptyBucket);
+    const size_t mask = newBucketCount - 1;
+    for (uint32_t idx = 0; idx < static_cast<uint32_t>(entries_.size()); ++idx)
+    {
+        size_t slot = static_cast<size_t>(entries_[idx].hash) & mask;
+        while (buckets_[slot] != kEmptyBucket)
+        {
+            slot = (slot + 1) & mask;
+        }
+        buckets_[slot] = idx;
+    }
+}
+
+boost::optional<FullRead> MateCache::tryGet(const ReadId& readId) const
+{
+    const uint32_t idx = findEntryIndex(readId);
+    if (idx == kEmptyBucket)
+    {
+        return boost::none;
+    }
+    return decodeEntry(entries_[idx]);
+}
+
+bool MateCache::emplace(const FullRead& fullRead)
+{
+    if ((entries_.size() + 1) * 10 >= buckets_.size() * 7)
+    {
+        rehash(buckets_.empty() ? 16 : buckets_.size() * 2);
+    }
+
+    const ReadId& readId = fullRead.r.readId();
+    const std::string& frag = readId.fragmentId();
+    if (frag.size() > UINT16_MAX)
+    {
+        throw std::length_error("Fragment id exceeds MateCache maximum length");
+    }
+    if (fullRead.s.cigar.size() > UINT16_MAX)
+    {
+        throw std::length_error("CIGAR op count exceeds MateCache maximum length");
+    }
+
+    const bool isSecond = (readId.mateNumber() == MateNumber::kSecondMate);
+    const uint64_t h = computeHash(frag.data(), frag.size(), isSecond);
+    const size_t slot = findSlot(h, frag.data(), frag.size(), isSecond);
+    if (buckets_[slot] != kEmptyBucket)
+    {
+        return false;  // match std::unordered_map::emplace: do not overwrite existing entry
+    }
+
+    Entry entry{};
+    entry.hash = h;
+    entry.qnameOffset = qnamePool_.size();
+    entry.qnameLen = static_cast<uint16_t>(frag.size());
+    qnamePool_.insert(qnamePool_.end(), frag.data(), frag.data() + frag.size());
+
+    const std::string& seq = fullRead.r.sequence();
+    entry.seqOffset = seqPool_.size();
+    entry.seqLen = static_cast<uint32_t>(seq.size());
+    entry.meta = isSecond ? kMetaIsSecondMate : 0;
+
+    bool all4Bit = true;
+    for (char c : seq)
+    {
+        if (encodeBase4Bit(static_cast<unsigned char>(c)) == 0xFF)
+        {
+            all4Bit = false;
+            break;
+        }
+    }
+    if (all4Bit)
+    {
+        const size_t packedBytes = (seq.size() + 1) >> 1;
+        const size_t baseOffset = seqPool_.size();
+        seqPool_.resize(baseOffset + packedBytes);
+        uint8_t* dst = seqPool_.data() + baseOffset;
+        const size_t fullPairs = seq.size() >> 1;
+        for (size_t i = 0; i < fullPairs; ++i)
+        {
+            const uint8_t lo = encodeBase4Bit(static_cast<unsigned char>(seq[2 * i]));
+            const uint8_t hi = encodeBase4Bit(static_cast<unsigned char>(seq[2 * i + 1]));
+            dst[i] = static_cast<uint8_t>(lo | (hi << 4));
+        }
+        if (seq.size() & 1U)
+        {
+            dst[fullPairs] = encodeBase4Bit(static_cast<unsigned char>(seq.back()));
+        }
+    }
+    else
+    {
+        entry.meta |= kMetaRawAsciiSeq;
+        seqPool_.insert(seqPool_.end(), reinterpret_cast<const uint8_t*>(seq.data()),
+                        reinterpret_cast<const uint8_t*>(seq.data()) + seq.size());
+    }
+
+    entry.cigarOffset = cigarPool_.size();
+    entry.cigarLen = static_cast<uint16_t>(fullRead.s.cigar.size());
+    if (!fullRead.s.cigar.empty())
+    {
+        cigarPool_.insert(cigarPool_.end(), fullRead.s.cigar.begin(), fullRead.s.cigar.end());
+    }
+
+    entry.chromId = fullRead.s.chromId;
+    entry.pos = fullRead.s.pos;
+    entry.mapq = fullRead.s.mapq;
+    entry.mateChromId = fullRead.s.mateChromId;
+    entry.matePos = fullRead.s.matePos;
+
+    uint8_t flags = 0;
+    if (fullRead.r.isReversed()) flags |= kFlagIsReversed;
+    if (fullRead.s.isPaired) flags |= kFlagIsPaired;
+    if (fullRead.s.isMapped) flags |= kFlagIsMapped;
+    if (fullRead.s.isMateMapped) flags |= kFlagIsMateMapped;
+    if (fullRead.s.isSupplementaryAlignment) flags |= kFlagIsSupplementary;
+    if (fullRead.s.isSecondaryAlignment) flags |= kFlagIsSecondary;
+    if (fullRead.s.isFlaggedAsDuplicate) flags |= kFlagIsDuplicate;
+    if (fullRead.s.isFlaggedAsFailingQualityChecks) flags |= kFlagIsQCFail;
+    entry.flags = flags;
+
+    const uint32_t newIdx = static_cast<uint32_t>(entries_.size());
+    entries_.push_back(entry);
+    buckets_[slot] = newIdx;
+    return true;
+}
+
+std::shared_ptr<const MateCache> MateCache::mergeShards(const std::vector<MateCache*>& shards)
+{
+    size_t totalEntries = 0;
+    size_t totalQnameBytes = 0;
+    size_t totalSeqBytes = 0;
+    size_t totalCigarOps = 0;
+    for (const MateCache* shard : shards)
+    {
+        totalEntries += shard->entries_.size();
+        totalQnameBytes += shard->qnamePool_.size();
+        totalSeqBytes += shard->seqPool_.size();
+        totalCigarOps += shard->cigarPool_.size();
+    }
+
+    auto merged = std::make_shared<MateCache>();
+    if (totalEntries == 0)
+    {
+        return merged;
+    }
+
+    merged->entries_.reserve(totalEntries);
+    merged->qnamePool_.reserve(totalQnameBytes);
+    merged->seqPool_.reserve(totalSeqBytes);
+    merged->cigarPool_.reserve(totalCigarOps);
+
+    const size_t bucketCount = nextPowerOfTwo((totalEntries * 10) / 7 + 1);
+    merged->buckets_.assign(bucketCount, kEmptyBucket);
+
+    for (MateCache* shard : shards)
+    {
+        const uint64_t qnameBase = merged->qnamePool_.size();
+        const uint64_t seqBase = merged->seqPool_.size();
+        const uint64_t cigarBase = merged->cigarPool_.size();
+
+        merged->qnamePool_.insert(merged->qnamePool_.end(), shard->qnamePool_.begin(), shard->qnamePool_.end());
+        merged->seqPool_.insert(merged->seqPool_.end(), shard->seqPool_.begin(), shard->seqPool_.end());
+        merged->cigarPool_.insert(merged->cigarPool_.end(), shard->cigarPool_.begin(), shard->cigarPool_.end());
+
+        for (Entry entry : shard->entries_)
+        {
+            entry.qnameOffset += qnameBase;
+            entry.seqOffset += seqBase;
+            entry.cigarOffset += cigarBase;
+
+            const char* qname = merged->qnamePool_.data() + entry.qnameOffset;
+            const bool isSecond = (entry.meta & kMetaIsSecondMate) != 0;
+
+            const size_t slot = merged->findSlot(entry.hash, qname, entry.qnameLen, isSecond);
+            if (merged->buckets_[slot] != kEmptyBucket)
+            {
+                const int mateNumInt = isSecond ? static_cast<int>(MateNumber::kSecondMate)
+                                                : static_cast<int>(MateNumber::kFirstMate);
+                throw std::logic_error("Mate cache shards both contain mate with id "
+                    + std::string(qname, entry.qnameLen) + " (mate number " + std::to_string(mateNumInt) + ")");
+            }
+
+            const uint32_t newIdx = static_cast<uint32_t>(merged->entries_.size());
+            merged->entries_.push_back(entry);
+            merged->buckets_[slot] = newIdx;
+        }
+
+        // Release this shard's storage immediately to bound peak RAM during merge.
+        *shard = MateCache();
+    }
+
+    return merged;
+}
 
 
 MateExtractor::MateExtractor(const string& htsFilePath, const std::string& htsIndexPath, const std::string& htsReferencePath, const bool cacheMates, const int farAwayMateDistanceThreshold)
@@ -131,48 +470,17 @@ void MateExtractor::throwIfReadingRecordFailed(const int32_t samItrNextReturnCod
 }
 
 
-void MateExtractor::addMateToCache(const ReadId& mateReadId, FullRead mate) {
-    if (localCache_.count(mateReadId) > 0) {
-        throw std::logic_error("Mate cache already contains mate with id " + mateReadId.fragmentId());
-    }
-    localCache_.emplace(mateReadId, std::move(mate));
-}
-
-std::shared_ptr<const MateCache> MateExtractor::mergeAndFreeze(const std::vector<MateExtractor*>& shards) {
-    std::size_t totalSize = 0;
-    for (const MateExtractor* shard : shards) {
-        totalSize += shard->localCache_.size();
-    }
-
-    MateCache merged;
-    merged.reserve(totalSize);
-    for (MateExtractor* shard : shards) {
-        MateCache& shardCache = shard->localCache_;
-        for (auto it = shardCache.begin(); it != shardCache.end();) {
-            const auto next = std::next(it);
-            if (merged.find(it->first) != merged.end()) {
-                throw std::logic_error("Mate cache shards both contain mate with id " + it->first.fragmentId()
-                    + " (mate number " + std::to_string(static_cast<int>(it->first.mateNumber())) + ")");
-            }
-            merged.insert(shardCache.extract(it));  // node splice: no value copy / no rehash of values
-            it = next;
-        }
-        MateCache().swap(shardCache);  // release this shard's bucket storage now to bound peak RAM
-    }
-
-    return std::make_shared<const MateCache>(std::move(merged));
-}
-
 boost::optional<FullRead> MateExtractor::extractMate(const ReadId& mateReadId, const GenomicRegion& genomicRegion) {
     extractedTotalCounter_ += 1;
     if (sharedCache_) {
-        auto it = sharedCache_->find(mateReadId);
-        if (it != sharedCache_->end()) {
-            return it->second;
+        if (auto found = sharedCache_->tryGet(mateReadId)) {
+            return found;
         }
     }
-    if (cacheMates_ && localCache_.count(mateReadId) > 0) {
-        return localCache_.at(mateReadId);
+    if (cacheMates_) {
+        if (auto found = localCache_.tryGet(mateReadId)) {
+            return found;
+        }
     }
 
     hts_itr_t* htsRegionPtr_ = sam_itr_queryi(htsIndexPtr_, genomicRegion.contigIndex(), genomicRegion.start(), genomicRegion.end());
@@ -220,7 +528,7 @@ boost::optional<FullRead> MateExtractor::extractMate(const ReadId& mateReadId, c
                 // Cache every primary read in the queried window. The caller only invokes extractMate with a
                 // window centered on a far-away mate position, so these are effectively the far-away reads;
                 // this differs from extractMates, which gates caching on farAwayMateDistanceThreshold_.
-                localCache_.emplace(putativeFullMate.r.readId(), std::move(putativeFullMate));
+                localCache_.emplace(putativeFullMate);
             }
             if (foundRequestedMate) {
                 break;
@@ -244,9 +552,9 @@ std::vector<FullRead> MateExtractor::extractMates(const MateRegionToRecover& mat
     std::vector<FullRead> extractedMates;
 
     if (cacheMates_) {
-        for (ReadId mateReadId : mateRegionToRecover.mateReadIds) {
-            if (localCache_.count(mateReadId) > 0) {
-                extractedMates.push_back(localCache_.at(mateReadId));
+        for (const ReadId& mateReadId : mateRegionToRecover.mateReadIds) {
+            if (auto found = localCache_.tryGet(mateReadId)) {
+                extractedMates.push_back(std::move(*found));
                 mateReadIdsNotFoundYet.erase(mateReadId);
             }
         }
@@ -308,7 +616,7 @@ std::vector<FullRead> MateExtractor::extractMates(const MateRegionToRecover& mat
                     mateReadIdsNotFoundYet.erase(putativeFullMate.r.readId());
                 }
                 if (shouldCacheThisMate) {
-                    localCache_.emplace(putativeFullMate.r.readId(), std::move(putativeFullMate));
+                    localCache_.emplace(putativeFullMate);
                 }
                 if (foundRequestedMate && mateReadIdsNotFoundYet.size() == 0 && !cacheMates_) {
                     break;  // found all requested mates

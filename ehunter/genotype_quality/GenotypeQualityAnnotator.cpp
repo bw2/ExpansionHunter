@@ -8,7 +8,6 @@
 
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace ehunter
@@ -43,35 +42,30 @@ AllelePrediction predictAllele(
     const GenotypingRegime genotypingRegime = genotypingRegimeOf(quickGenotype, spanningAtCalled);
 
     // Assemble this allele's features in the C++ canonical order, then materialize the
-    // model's feature vector in the order the model itself declares (looked up by name),
+    // model's feature vector using the feature-name index map precomputed at model load,
     // so the model and binary never rely on a shared positional layout. A model that asks
     // for a feature this build does not produce is rejected rather than mis-evaluated.
     const std::vector<double> canonValues = assembleFeatures(ctx, alleleRank, eh, ciStart, ciEnd, aqm, genotypingRegime);
-    const std::vector<std::string>& canonNames = featureNamesForGenotypingRegime(genotypingRegime);
-    std::unordered_map<std::string, double> valueByName;
-    valueByName.reserve(canonNames.size());
-    for (std::size_t i = 0; i < canonNames.size(); ++i)
-    {
-        valueByName.emplace(canonNames[i], canonValues[i]);
-    }
+    const bool isQuick = (genotypingRegime == GenotypingRegime::Quick);
+    const std::vector<std::string>& modelNames = isQuick ? model.featureNamesQuick : model.featureNamesFull;
+    const std::vector<int>& canonIndices
+        = isQuick ? model.canonicalFeatureIndicesQuick : model.canonicalFeatureIndicesFull;
 
-    const std::vector<std::string>& modelNames
-        = (genotypingRegime == GenotypingRegime::Quick) ? model.featureNamesQuick : model.featureNamesFull;
     std::vector<double> x;
     x.reserve(modelNames.size());
-    for (const std::string& name : modelNames)
+    for (std::size_t i = 0; i < modelNames.size(); ++i)
     {
-        const auto it = valueByName.find(name);
-        if (it == valueByName.end())
+        const int idx = (i < canonIndices.size()) ? canonIndices[i] : -1;
+        if (idx < 0 || static_cast<std::size_t>(idx) >= canonValues.size())
         {
             throw std::runtime_error(
-                "genotype-quality model requires feature '" + name
+                "genotype-quality model requires feature '" + modelNames[i]
                 + "' that ExpansionHunter does not produce");
         }
-        x.push_back(it->second);
+        x.push_back(canonValues[static_cast<std::size_t>(idx)]);
     }
 
-    return model.predict(genotypingRegimeModelFor(model, genotypingRegime), x);
+    return model.predict(genotypingRegimeModelFor(model, genotypingRegime), x, /*skipQMedianIfConfident=*/true);
 }
 
 } // namespace gq

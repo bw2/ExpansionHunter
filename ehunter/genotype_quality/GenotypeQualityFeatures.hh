@@ -56,6 +56,9 @@ struct LocusFeatureContext
     // The variant's CountsOfInrepeatReads, summed into the full genotyping regimes' `inrepeat_total`
     // feature. nullptr = not supplied, mapped to NaN; production always supplies it, so it is test-only.
     const CountTable* inrepeatReads = nullptr;
+    // The other allele's called size in repeat units for diploid genotypes (used for het_gap = eh - other).
+    // -1 = hemizygous or not supplied (mapped to NaN).
+    int otherAlleleSize = -1;
 };
 
 // Number of DISTINCT called sizes in a genotype -- the model's `n_distinct_alleles` feature
@@ -71,12 +74,12 @@ GenotypingRegime genotypingRegimeOf(bool quickGenotype, int spanningAtCalled);
 
 // The canonical feature names this assembler produces, in the same order as the
 // values returned by assembleFeatures for the given genotypingRegime (features.py QUICK_FEATURES
-// for Quick, FULL_FEATURES for the full genotyping_regimes). The annotator zips these with the
-// assembled values to resolve a model's declared feature_names by name.
+// for Quick, FULL_FEATURES for the full genotyping_regimes). The model loader maps a model's declared
+// feature_names to indices into this list.
 const std::vector<std::string>& featureNamesForGenotypingRegime(GenotypingRegime genotypingRegime);
 
-// Builds the model feature vector for one allele, in features.py order
-// (QUICK_FEATURES = 27 entries for Quick, FULL_FEATURES = 30 for the full genotyping_regimes).
+// Builds the model feature vector for one allele, in features.py order (QUICK_FEATURES for Quick,
+// FULL_FEATURES for the full genotyping_regimes; featureNamesForGenotypingRegime names each entry).
 // `eh` is the called allele size in repeat units; `ciStart`/`ciEnd` its confidence
 // interval; `aqm` the matching per-allele quality metrics.
 std::vector<double> assembleFeatures(

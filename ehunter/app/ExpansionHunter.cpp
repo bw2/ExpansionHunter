@@ -100,10 +100,7 @@ static void filterLociByReadLength(LocusDescriptionCatalog& locusDescriptionCata
         return;
     }
 
-    LocusDescriptionCatalog keptLoci;
-    keptLoci.reserve(locusDescriptionCatalog.size());
-    for (auto& locusDescription : locusDescriptionCatalog)
-    {
+    const auto isTooLargeForReadLength = [typicalReadLength](const LocusDescription& locusDescription) {
         const int64_t referenceRegionWidth
             = locusDescription.locusWithoutFlanksEnd() - locusDescription.locusWithoutFlanksStart();
         if (referenceRegionWidth > 2 * static_cast<int64_t>(typicalReadLength))
@@ -112,7 +109,7 @@ static void filterLociByReadLength(LocusDescriptionCatalog& locusDescriptionCata
                 "Skipping locus {}: reference region width ({} bp) is more than 2x the read length ({} bp)",
                 locusDescription.locusId(), add_commas_at_thousands(static_cast<long>(referenceRegionWidth)),
                 typicalReadLength);
-            continue;
+            return true;
         }
 
         size_t largestMotifLength = 0;
@@ -131,8 +128,7 @@ static void filterLociByReadLength(LocusDescriptionCatalog& locusDescriptionCata
         {
             // Leave structurally-malformed loci for the normal decode path to report/skip rather than
             // dropping them here for an unrelated parse error.
-            keptLoci.push_back(std::move(locusDescription));
-            continue;
+            return false;
         }
 
         if (2 * static_cast<int64_t>(largestMotifLength) > typicalReadLength)
@@ -141,20 +137,28 @@ static void filterLociByReadLength(LocusDescriptionCatalog& locusDescriptionCata
                 "Skipping locus {}: repeat motif length ({} bp) is more than half the read length ({} bp)",
                 locusDescription.locusId(), add_commas_at_thousands(static_cast<unsigned long>(largestMotifLength)),
                 typicalReadLength);
-            continue;
+            return true;
         }
+        return false;
+    };
 
-        keptLoci.push_back(std::move(locusDescription));
+    const size_t originalSize = locusDescriptionCatalog.size();
+    locusDescriptionCatalog.erase(
+        std::remove_if(locusDescriptionCatalog.begin(), locusDescriptionCatalog.end(), isTooLargeForReadLength),
+        locusDescriptionCatalog.end());
+    const size_t numSkipped = originalSize - locusDescriptionCatalog.size();
+    // A small subset of a genome-wide catalog (--n-loci, --start-with, or many skipped loci) would otherwise hold
+    // the full catalog's allocation for the whole run.
+    if (locusDescriptionCatalog.capacity() > 2 * locusDescriptionCatalog.size())
+    {
+        locusDescriptionCatalog.shrink_to_fit();
     }
-
-    const size_t numSkipped = locusDescriptionCatalog.size() - keptLoci.size();
     if (numSkipped > 0)
     {
         spdlog::info("Skipped {} of {} loci whose motif or reference region is too large for the {} bp read length",
             add_commas_at_thousands(static_cast<unsigned long>(numSkipped)),
-            add_commas_at_thousands(static_cast<unsigned long>(locusDescriptionCatalog.size())), typicalReadLength);
+            add_commas_at_thousands(static_cast<unsigned long>(originalSize)), typicalReadLength);
     }
-    locusDescriptionCatalog = std::move(keptLoci);
 }
 
 template <typename T> static void writeToFile(std::string fileName, T streamable)

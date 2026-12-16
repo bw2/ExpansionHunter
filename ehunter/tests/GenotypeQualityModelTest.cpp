@@ -97,35 +97,38 @@ GenotypeQualityModel fixtureModel()
 
 } // namespace
 
+namespace
+{
+// One tree: the root splits feature 0 at 5.0 into leaves 0.2 (left) and -0.3 (right).
+CompactForest makeSingleSplitForest(bool missingLeft)
+{
+    CompactForest forest;
+    forest.nodes = {
+        CompactTreeNode{5.0, 1, 2, 0, missingLeft ? CompactTreeNode::kMissingLeftFlag : uint8_t(0)},
+        CompactTreeNode{0.2, 0, 0, 0, CompactTreeNode::kLeafFlag},
+        CompactTreeNode{-0.3, 0, 0, 0, CompactTreeNode::kLeafFlag},
+    };
+    forest.treeOffsets = {0};
+    return forest;
+}
+} // namespace
+
 TEST(GenotypeQualityModel, TreeRoutesOnThreshold)
 {
-    Tree tree;
-    tree.nodes = {
-        TreeNode{}, // root, filled below
-        TreeNode{}, TreeNode{},
-    };
-    tree.nodes[0] = TreeNode{false, 0.0, 0, 5.0, true, 1, 2};
-    tree.nodes[1] = TreeNode{true, 0.2, -1, 0.0, false, -1, -1};
-    tree.nodes[2] = TreeNode{true, -0.3, -1, 0.0, false, -1, -1};
-
-    EXPECT_DOUBLE_EQ(tree.eval({3.0, 0.0}), 0.2);  // 3 <= 5 -> left
-    EXPECT_DOUBLE_EQ(tree.eval({9.0, 0.0}), -0.3); // 9 > 5 -> right
-    EXPECT_DOUBLE_EQ(tree.eval({5.0, 0.0}), 0.2);  // boundary is <= -> left
+    const CompactForest forest = makeSingleSplitForest(true);
+    const std::vector<double> below = {3.0, 0.0};
+    const std::vector<double> above = {9.0, 0.0};
+    const std::vector<double> atThreshold = {5.0, 0.0};
+    EXPECT_DOUBLE_EQ(forest.evalTree(0, below.data()), 0.2);        // 3 <= 5 -> left
+    EXPECT_DOUBLE_EQ(forest.evalTree(0, above.data()), -0.3);       // 9 > 5 -> right
+    EXPECT_DOUBLE_EQ(forest.evalTree(0, atThreshold.data()), 0.2);  // boundary is <= -> left
 }
 
 TEST(GenotypeQualityModel, TreeRoutesNaNToMissingChild)
 {
-    Tree tree;
-    tree.nodes = {
-        TreeNode{false, 0.0, 0, 5.0, true, 1, 2}, // NaN -> left
-        TreeNode{true, 0.2, -1, 0.0, false, -1, -1},
-        TreeNode{true, -0.3, -1, 0.0, false, -1, -1},
-    };
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_DOUBLE_EQ(tree.eval({nan, 0.0}), 0.2);
-
-    tree.nodes[0].missingLeft = false; // NaN -> right
-    EXPECT_DOUBLE_EQ(tree.eval({nan, 0.0}), -0.3);
+    const std::vector<double> missing = {std::numeric_limits<double>::quiet_NaN(), 0.0};
+    EXPECT_DOUBLE_EQ(makeSingleSplitForest(true).evalTree(0, missing.data()), 0.2);    // NaN -> left
+    EXPECT_DOUBLE_EQ(makeSingleSplitForest(false).evalTree(0, missing.data()), -0.3);  // NaN -> right
 }
 
 TEST(GenotypeQualityModel, IsotonicClipsAndInterpolates)
@@ -195,7 +198,7 @@ TEST(GenotypeQualityModel, DirectionFallsBackToUniformWhenCalibratorsZero)
 TEST(GenotypeQualityModel, RejectsUnsupportedFormatVersion)
 {
     nlohmann::json j = nlohmann::json::parse(kFixtureModel);
-    j["format_version"] = 3;
+    j["format_version"] = 4;
     EXPECT_THROW(GenotypeQualityModel::fromJson(j), std::runtime_error);
 }
 
@@ -269,4 +272,102 @@ TEST(GenotypeQualityModel, LoadsFromGzippedJsonFile)
 TEST(GenotypeQualityModel, ThrowsOnMissingFile)
 {
     EXPECT_THROW(loadGenotypeQualityModel("/nonexistent/path/model.json.gz"), std::runtime_error);
+}
+
+TEST(GenotypeQualityModel, FormatV3CompactTreesLogitCalibrationAndStackedQMedian)
+{
+    // Compact v3 model:
+    // - quick direction has baseline [1.0, 0.0, 0.0], one tree adding [+0.5, -0.5, 0.0] when f0 <= 5,
+    //   and multinomial logit calibration z' = z @ W + b with W = diag(2, 1, 1) plus W[0][1] = 1 (asymmetric,
+    //   so a transposed W gives different probabilities), b = [0.1, -0.2, 0.3].
+    // - quick q_median has uses_direction_raw_proba = true and routes on feature 2 (raw pOk, which is
+    //   exp(1.5)/(exp(1.5)+exp(-0.5)+1) ~= 0.737 when f0 <= 5, and exp(1)/(exp(1)+2) ~= 0.576 when f0 > 5).
+    const char* kV3Model = R"JSON(
+    {
+      "format_version": 3,
+      "feature_names": { "quick": ["f0", "f1"], "full": ["f0", "f1"] },
+      "genotyping_regimes": {
+        "quick": {
+          "q_median": {
+            "baseline": 0.1,
+            "uses_direction_raw_proba": true,
+            "trees": [
+              [[2, 0.65, 1, 1, 2], [-0.4], [0.25]]
+            ]
+          },
+          "direction": {
+            "classes": ["OK", "TOO_LONG", "TOO_SHORT"],
+            "baseline": [1.0, 0.0, 0.0],
+            "trees": [
+              [
+                [[0, 5.0, 1, 1, 2], [0.5], [0.0]],
+                [[0, 5.0, 1, 1, 2], [-0.5], [0.0]],
+                [[0.0]]
+              ]
+            ],
+            "logit_calibration": {
+              "W": [[2.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+              "b": [0.1, -0.2, 0.3]
+            }
+          }
+        },
+        "full_spanning": {
+          "q_median": { "baseline": 0.0, "trees": [] },
+          "direction": {
+            "classes": ["OK", "TOO_LONG", "TOO_SHORT"],
+            "baseline": [0.0, 0.0, 0.0],
+            "trees": [],
+            "logit_calibration": {
+              "W": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+              "b": [0.0, 0.0, 0.0]
+            }
+          }
+        },
+        "full_nonspanning": {
+          "q_median": { "baseline": 0.0, "trees": [] },
+          "direction": {
+            "classes": ["OK", "TOO_LONG", "TOO_SHORT"],
+            "baseline": [0.0, 0.0, 0.0],
+            "trees": [],
+            "logit_calibration": {
+              "W": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+              "b": [0.0, 0.0, 0.0]
+            }
+          }
+        }
+      }
+    }
+    )JSON";
+
+    const GenotypeQualityModel inMemoryModel = GenotypeQualityModel::fromJson(nlohmann::json::parse(kV3Model));
+    const std::string path = std::string(testing::TempDir()) + "/gq_model_v3.json.gz";
+    {
+        gzFile out = gzopen(path.c_str(), "wb");
+        ASSERT_NE(out, nullptr);
+        gzwrite(out, kV3Model, static_cast<unsigned>(std::char_traits<char>::length(kV3Model)));
+        gzclose(out);
+    }
+    const GenotypeQualityModel fileModel = loadGenotypeQualityModel(path);
+
+    for (const GenotypeQualityModel* m : {&inMemoryModel, &fileModel})
+    {
+        EXPECT_EQ(m->formatVersion, 3);
+        EXPECT_TRUE(m->quick.qMedian.usesDirectionRawProba);
+        EXPECT_TRUE(m->quick.direction.logitCalibrator.enabled);
+
+        // f0 = 3 <= 5: raw logits = [1.5, -0.5, 0.0], raw pOk ~= 0.737 > 0.65 -> q leaf +0.25 -> t = 0.35
+        // calibrated logits = raw @ W + b = [2*1.5 + 0.1, 1*1.5 + 1*(-0.5) - 0.2, 0.0 + 0.3] = [3.1, 0.8, 0.3]
+        // (the off-diagonal W[0][1] makes a transposed W give a different first logit, 2.6)
+        const AllelePrediction lo = m->predict(m->quick, {3.0, 0.0});
+        const double e0 = std::exp(3.1), e1 = std::exp(0.8), e2 = std::exp(0.3);
+        const double denom = e0 + e1 + e2;
+        EXPECT_NEAR(lo.pOk, e0 / denom, 1e-12);
+        EXPECT_NEAR(lo.pTooLong, e1 / denom, 1e-12);
+        EXPECT_NEAR(lo.pTooShort, e2 / denom, 1e-12);
+        EXPECT_NEAR(lo.lengthCorrectionFactor, std::exp(0.35), 1e-12);
+
+        // f0 = 9 > 5: raw logits = [1.0, 0.0, 0.0], raw pOk ~= 0.576 <= 0.65 -> q leaf -0.4 -> t = -0.3
+        const AllelePrediction hi = m->predict(m->quick, {9.0, 0.0});
+        EXPECT_NEAR(hi.lengthCorrectionFactor, std::exp(-0.3), 1e-12);
+    }
 }

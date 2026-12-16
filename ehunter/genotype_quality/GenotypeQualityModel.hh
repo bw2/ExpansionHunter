@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,28 +26,34 @@ namespace ehunter
 namespace gq
 {
 
-// One node of a gradient-boosted tree, evaluated in raw (un-binned) feature
-// space. A leaf carries a value; an internal node routes on a single feature.
-struct TreeNode
+// One node of a gradient-boosted tree, evaluated in raw (un-binned) feature space: 16 bytes, with exact
+// float64 thresholds/values. A leaf carries a value; an internal node routes on a single feature, with
+// x[feature] <= threshold going left and NaN going left only when missingLeft (matching sklearn
+// HistGradientBoosting).
+struct CompactTreeNode
 {
-    bool isLeaf = false;
-    double value = 0.0; // leaf output
+    double valueOrThreshold = 0.0; // leaf value if isLeaf(), else split threshold
+    uint16_t left = 0;             // tree-local node index
+    uint16_t right = 0;            // tree-local node index
+    uint8_t feature = 0;           // feature index into the regime's feature vector
+    uint8_t flags = 0;             // bit 0: isLeaf, bit 1: missingLeft
 
-    int feature = -1;       // internal: feature index into the genotypingRegime's feature vector
-    double threshold = 0.0; // internal: x[feature] <= threshold goes left
-    bool missingLeft = false; // internal: NaN x[feature] routes left when true
-    int left = -1;
-    int right = -1;
+    static constexpr uint8_t kLeafFlag = 1u;
+    static constexpr uint8_t kMissingLeftFlag = 2u;
+
+    bool isLeaf() const { return (flags & kLeafFlag) != 0; }
+    bool missingLeft() const { return (flags & kMissingLeftFlag) != 0; }
 };
+static_assert(sizeof(CompactTreeNode) == 16, "CompactTreeNode must be 16 bytes");
 
-// A single regression/classification tree (root == nodes[0]).
-struct Tree
+// Flat contiguous storage of all trees in a single head (tree i's root is nodes[treeOffsets[i]]).
+struct CompactForest
 {
-    std::vector<TreeNode> nodes;
+    std::vector<CompactTreeNode> nodes;
+    std::vector<uint32_t> treeOffsets;
 
-    // Returns the leaf value reached for feature vector x. NaN feature values
-    // follow the node's missing-left flag (matching sklearn HistGradientBoosting).
-    double eval(const std::vector<double>& x) const;
+    // Returns the leaf value that tree treeIndex reaches for feature vector x.
+    double evalTree(std::size_t treeIndex, const double* x) const;
 };
 
 // The q head: a quantile (median) regressor predicting t = log(eh/true).
@@ -54,7 +61,10 @@ struct Tree
 struct QHead
 {
     double baseline = 0.0;
-    std::vector<Tree> trees;
+    CompactForest forest;
+    // When true (format_version >= 3), q_median expects the 3 raw direction softmax probabilities
+    // [rawOk, rawTooLong, rawTooShort] appended to the feature vector.
+    bool usesDirectionRawProba = false;
 
     double predictT(const std::vector<double>& x) const;
 };
@@ -70,18 +80,30 @@ struct Isotonic
     double apply(double v) const;
 };
 
+// Multinomial matrix-scaling logit calibrator: z' = raw_logits @ W + b, followed by softmax.
+struct LogitCalibrator
+{
+    bool enabled = false;
+    std::array<std::array<double, 3>, 3> W = {{{{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}}, {{0.0, 0.0, 1.0}}}};
+    std::array<double, 3> b = {{0.0, 0.0, 0.0}};
+
+    std::array<double, 3> apply(const std::array<double, 3>& rawLogits) const;
+};
+
 // The direction head: a 3-class boosted classifier (one tree triple per boosting
-// iteration) plus per-class isotonic calibrators. The model carries an explicit
+// iteration) plus a calibrator: per-class isotonic calibrators, or a multinomial logit
+// calibrator when the model has `logit_calibration`. The model carries an explicit
 // `classes` label array (e.g. ["OK","TOO_LONG","TOO_SHORT"]) that defines what each
 // position of baseline/trees/calibrators means; posOk/posTooLong/posTooShort are
 // resolved from those labels at load so the consumer never assumes a positional
-// order. predictProba returns the calibrated, simplex-renormalized probabilities in
-// the model's stored (label) order; predict() relabels them by the resolved indices.
+// order. predictProbaAndRaw returns the calibrated probabilities in the model's stored
+// (label) order; predict() relabels them by the resolved indices.
 struct DirectionHead
 {
     std::array<double, 3> baseline = {{0.0, 0.0, 0.0}};
-    std::vector<std::array<Tree, 3>> trees;
+    CompactForest forest; // 3 trees per boosting iteration: [iter*3 + class]
     std::array<Isotonic, 3> calibrators;
+    LogitCalibrator logitCalibrator;
 
     // Positions of the OK / TOO_LONG / TOO_SHORT classes within the parallel arrays
     // above, resolved from the model's explicit `classes` labels.
@@ -89,7 +111,10 @@ struct DirectionHead
     int posTooLong = 1;
     int posTooShort = 2;
 
-    std::array<double, 3> predictProba(const std::vector<double>& x) const;
+    std::array<double, 3> predictRawLogits(const std::vector<double>& x) const;
+    // Returns calibrated probabilities in stored class order and writes uncalibrated softmax
+    // probabilities (also in stored class order) to rawProbaOut.
+    std::array<double, 3> predictProbaAndRaw(const std::vector<double>& x, std::array<double, 3>& rawProbaOut) const;
 };
 
 // The model set for one genotyping genotypingRegime (fast / full_spanning / full_nonspanning).
@@ -123,15 +148,23 @@ struct GenotypeQualityModel
     std::string version;
     std::vector<std::string> featureNamesQuick;
     std::vector<std::string> featureNamesFull;
+    // Precomputed indices into featureNamesForGenotypingRegime() for each model feature (-1 if absent).
+    std::vector<int> canonicalFeatureIndicesQuick;
+    std::vector<int> canonicalFeatureIndicesFull;
     GenotypingRegimeModel quick;
     GenotypingRegimeModel fullSpanning;
     GenotypingRegimeModel fullNonspanning;
 
-    // Runs both heads for the given genotypingRegime and feature vector.
-    AllelePrediction predict(const GenotypingRegimeModel& genotypingRegime, const std::vector<double>& x) const;
+    // Runs both heads for the given genotypingRegime and feature vector. When skipQMedianIfConfident
+    // is true, skips qMedian and leaves lengthCorrectionFactor == 1.0 whenever the rounded 3-decimal
+    // pOk is >= 0.5. This is the rule the JSON output follows (predictAllele always sets the flag), since
+    // the q head is trained only on calls the model doubts.
+    AllelePrediction predict(
+        const GenotypingRegimeModel& genotypingRegime, const std::vector<double>& x,
+        bool skipQMedianIfConfident = false) const;
 
-    // Parses a model from its JSON representation (see the plan's schema). Throws
-    // std::runtime_error on a malformed/unsupported document.
+    // Parses a model from its JSON representation, with the same streaming parser the file loaders use.
+    // Throws std::runtime_error on a malformed/unsupported document.
     static GenotypeQualityModel fromJson(const nlohmann::json& j);
 };
 

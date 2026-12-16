@@ -29,18 +29,21 @@ namespace ehunter
 
 // Merge per-region temp VCF files (written by separate region workers, already position-sorted
 // within each file) into one final VCF in genomic region order. The header of regionTempPaths[0]
-// is kept; the duplicate headers of subsequent files are dropped. The final output is gzip-compressed
-// iff finalPath ends in "gz"; region temp files are read as plain (uncompressed) text.
-void mergeRegionVcfFiles(const std::string& finalPath, const std::vector<std::string>& regionTempPaths);
+// is kept; the duplicate headers of subsequent files are dropped. The final output is BGZF
+// (gzip-compatible) compressed iff finalPath ends in "gz" (using `compressionThreads` threads
+// when > 1); region temp files are read as plain (uncompressed) text.
+void mergeRegionVcfFiles(
+    const std::string& finalPath, const std::vector<std::string>& regionTempPaths, int compressionThreads = 1);
 
 // Merge per-region temp JSON files (written by separate region workers) into one final JSON in
-// genomic region order. The final output is gzip-compressed iff finalPath ends in "gz"; region temp
-// files are read as plain (uncompressed) text. The region files have no RunInfo record: runInfoJson is
-// written after SampleParameters. Each region file's own "RunStats" record (each worker's local
-// start/finish time) is discarded; runStatsJson is appended instead. Both are run-wide JSON objects
-// formatted by formatAsTopLevelValue and supplied by the caller.
+// genomic region order. The final output is BGZF (gzip-compatible) compressed iff finalPath ends
+// in "gz" (using `compressionThreads` threads when > 1); region temp files are read as plain
+// (uncompressed) text. The region files have no RunInfo record: runInfoJson is written after
+// SampleParameters. Each region file's own "RunStats" record (each worker's local start/finish
+// time) is discarded; runStatsJson is appended instead. Both are run-wide JSON objects formatted
+// by formatAsTopLevelValue and supplied by the caller.
 void mergeRegionJsonFiles(
     const std::string& finalPath, const std::vector<std::string>& regionTempPaths, const std::string& runInfoJson,
-    const std::string& runStatsJson);
+    const std::string& runStatsJson, int compressionThreads = 1);
 
 }

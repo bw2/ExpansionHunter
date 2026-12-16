@@ -25,16 +25,18 @@
 #include <string>
 #include <vector>
 
+#include <zlib.h>
+
+#include "htslib/hts.h"
+
 #include "gtest/gtest.h"
 
 #include "core/GenomicRegion.hh"
-#include "core/ReferenceContigInfo.hh"
 #include "io/StreamingOutputMerge.hh"
 
 namespace ehunter
 {
 // Free helpers defined (with external linkage, not header-declared) in HtsLowMemStreamingSampleAnalysis.cpp.
-std::vector<GenomicRegion> wholeContigRegionsForStride(const ReferenceContigInfo& contigInfo, int firstContig, int strideT);
 GenomicRegion clampedContigRegion(int32_t contigIndex, int64_t minStart, int64_t maxEnd, int64_t contigSize, int halo);
 }
 
@@ -42,12 +44,6 @@ using namespace ehunter;
 
 namespace
 {
-ReferenceContigInfo makeContigInfo()
-{
-    // 5 contigs of distinct sizes, ascending index order.
-    return ReferenceContigInfo({ { "chr1", 1000 }, { "chr2", 2000 }, { "chr3", 3000 }, { "chr4", 4000 }, { "chr5", 5000 } });
-}
-
 std::string readFile(const std::string& path)
 {
     std::ifstream in(path, std::ios::binary);
@@ -80,32 +76,6 @@ const std::string kMergedHeader = "{\n  \"SampleParameters\": {\n    \"SampleId\
     + kTestRunInfo + ",\n  \"LocusResults\": {";
 }  // namespace
 
-TEST(WholeContigRegionsForStride, StrideAssignmentAscendingWholeContig)
-{
-    const ReferenceContigInfo contigInfo = makeContigInfo();
-
-    // T=2, worker 0 owns contigs 0,2,4; worker 1 owns 1,3.
-    const std::vector<GenomicRegion> worker0 = wholeContigRegionsForStride(contigInfo, 0, 2);
-    ASSERT_EQ(worker0.size(), 3u);
-    EXPECT_EQ(worker0[0].contigIndex(), 0);
-    EXPECT_EQ(worker0[0].start(), 0);
-    EXPECT_EQ(worker0[0].end(), 1000);
-    EXPECT_EQ(worker0[1].contigIndex(), 2);
-    EXPECT_EQ(worker0[1].end(), 3000);
-    EXPECT_EQ(worker0[2].contigIndex(), 4);
-    EXPECT_EQ(worker0[2].end(), 5000);
-
-    const std::vector<GenomicRegion> worker1 = wholeContigRegionsForStride(contigInfo, 1, 2);
-    ASSERT_EQ(worker1.size(), 2u);
-    EXPECT_EQ(worker1[0].contigIndex(), 1);
-    EXPECT_EQ(worker1[1].contigIndex(), 3);
-
-    // T > numContigs: a worker whose firstContig is past the end owns nothing.
-    EXPECT_TRUE(wholeContigRegionsForStride(contigInfo, 7, 8).empty());
-    // T=1: one worker owns every contig.
-    EXPECT_EQ(wholeContigRegionsForStride(contigInfo, 0, 1).size(), 5u);
-}
-
 TEST(ClampedContigRegion, HaloClampedToContigBounds)
 {
     // Interior locus: full [minStart-halo, maxEnd+halo].
@@ -127,10 +97,10 @@ TEST(ClampedContigRegion, HaloClampedToContigBounds)
 
 TEST(MergeRegionJsonFiles, AscendingBodiesJoinedSkippingEmpty)
 {
-    const std::string f0 = "/tmp/eh_chrstride_json_0.json";
-    const std::string f1 = "/tmp/eh_chrstride_json_1.json";
-    const std::string f2 = "/tmp/eh_chrstride_json_2.json";
-    const std::string merged = "/tmp/eh_chrstride_json_merged.json";
+    const std::string f0 = "/tmp/eh_merge_json_0.json";
+    const std::string f1 = "/tmp/eh_merge_json_1.json";
+    const std::string f2 = "/tmp/eh_merge_json_2.json";
+    const std::string merged = "/tmp/eh_merge_json_merged.json";
 
     writeFile(f0, jsonRegionFile("\n    \"L0\": {\"a\": 0}"));
     writeFile(f1, jsonRegionFile(""));  // header-only / zero-record interior file
@@ -147,7 +117,7 @@ TEST(MergeRegionJsonFiles, AscendingBodiesJoinedSkippingEmpty)
     EXPECT_EQ(out, expected);
 
     // Path-vector order is load-bearing: a non-ascending order yields different bytes.
-    const std::string mergedSwapped = "/tmp/eh_chrstride_json_merged_swapped.json";
+    const std::string mergedSwapped = "/tmp/eh_merge_json_merged_swapped.json";
     mergeRegionJsonFiles(mergedSwapped, { f2, f1, f0 }, kTestRunInfo, kTestRunStats);
     EXPECT_NE(readFile(mergedSwapped), out);
 
@@ -156,9 +126,9 @@ TEST(MergeRegionJsonFiles, AscendingBodiesJoinedSkippingEmpty)
 
 TEST(MergeRegionJsonFiles, LeadingEmptyFileStillSuppliesSampleParameters)
 {
-    const std::string f0 = "/tmp/eh_chrstride_json_lead0.json";
-    const std::string f1 = "/tmp/eh_chrstride_json_lead1.json";
-    const std::string merged = "/tmp/eh_chrstride_json_lead_merged.json";
+    const std::string f0 = "/tmp/eh_merge_json_lead0.json";
+    const std::string f1 = "/tmp/eh_merge_json_lead1.json";
+    const std::string merged = "/tmp/eh_merge_json_lead_merged.json";
 
     writeFile(f0, jsonRegionFile(""));  // empty body first
     writeFile(f1, jsonRegionFile("\n    \"L1\": {\"a\": 1}"));
@@ -177,8 +147,8 @@ TEST(MergeRegionJsonFiles, LeadingEmptyFileStillSuppliesSampleParameters)
 
 TEST(MergeRegionJsonFiles, SingleFileBodyKeptRunStatsReplaced)
 {
-    const std::string f0 = "/tmp/eh_chrstride_json_single.json";
-    const std::string merged = "/tmp/eh_chrstride_json_single_merged.json";
+    const std::string f0 = "/tmp/eh_merge_json_single.json";
+    const std::string merged = "/tmp/eh_merge_json_single_merged.json";
     writeFile(f0, jsonRegionFile("\n    \"L0\": {\"a\": 0}"));
     mergeRegionJsonFiles(merged, { f0 }, kTestRunInfo, kTestRunStats);
 
@@ -193,10 +163,10 @@ TEST(MergeRegionJsonFiles, SingleFileBodyKeptRunStatsReplaced)
 
 TEST(MergeRegionVcfFiles, FirstFileVerbatimRestRecordsOnly)
 {
-    const std::string v0 = "/tmp/eh_chrstride_vcf_0.vcf";
-    const std::string v1 = "/tmp/eh_chrstride_vcf_1.vcf";
-    const std::string v2 = "/tmp/eh_chrstride_vcf_2.vcf";
-    const std::string merged = "/tmp/eh_chrstride_vcf_merged.vcf";
+    const std::string v0 = "/tmp/eh_merge_vcf_0.vcf";
+    const std::string v1 = "/tmp/eh_merge_vcf_1.vcf";
+    const std::string v2 = "/tmp/eh_merge_vcf_2.vcf";
+    const std::string merged = "/tmp/eh_merge_vcf_merged.vcf";
 
     writeFile(v0, "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\nchr1\t10\tL0\n");
     writeFile(v1, "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\n");  // header-only (zero records)
@@ -211,4 +181,41 @@ TEST(MergeRegionVcfFiles, FirstFileVerbatimRestRecordsOnly)
     EXPECT_EQ(out, expected);
 
     for (const std::string& p : { v0, v1, v2, merged }) { std::remove(p.c_str()); }
+}
+
+TEST(MergeRegionFiles, ParallelBgzfOutputDecompressesIdenticallyToPlain)
+{
+    const std::string v0 = "/tmp/eh_bgzf_vcf_0.vcf";
+    const std::string v1 = "/tmp/eh_bgzf_vcf_1.vcf";
+    const std::string mergedPlain = "/tmp/eh_bgzf_vcf_merged.vcf";
+    const std::string mergedGz = "/tmp/eh_bgzf_vcf_merged.vcf.gz";
+
+    writeFile(v0, "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\nchr1\t10\tL0\nchr1\t20\tL1\n");
+    writeFile(v1, "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\nchr2\t30\tL2\n");
+
+    mergeRegionVcfFiles(mergedPlain, { v0, v1 }, 1);
+    mergeRegionVcfFiles(mergedGz, { v0, v1 }, 4);
+
+    // gzread passes plain input through unchanged, so first check that the file really is BGZF.
+    htsFile* hts = hts_open(mergedGz.c_str(), "r");
+    ASSERT_NE(hts, nullptr);
+    EXPECT_EQ(hts_get_format(hts)->compression, bgzf);
+    hts_close(hts);
+
+    // Decompress with standard zlib gzopen to verify standard gzip compatibility of BGZF output.
+    gzFile gz = gzopen(mergedGz.c_str(), "rb");
+    ASSERT_NE(gz, nullptr);
+    std::string decompressed;
+    char buf[4096];
+    int n = 0;
+    while ((n = gzread(gz, buf, sizeof(buf))) > 0)
+    {
+        decompressed.append(buf, static_cast<size_t>(n));
+    }
+    EXPECT_EQ(n, 0);
+    EXPECT_EQ(gzclose(gz), Z_OK);
+
+    EXPECT_EQ(decompressed, readFile(mergedPlain));
+
+    for (const std::string& p : { v0, v1, mergedPlain, mergedGz }) { std::remove(p.c_str()); }
 }

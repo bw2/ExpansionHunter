@@ -30,8 +30,10 @@
 #include <string>
 #include <vector>
 
-#include <boost/iostreams/filter/gzip.hpp>
-#include <boost/iostreams/filtering_stream.hpp>
+extern "C"
+{
+#include "htslib/bgzf.h"
+}
 
 namespace ehunter
 {
@@ -39,39 +41,70 @@ namespace ehunter
 namespace
 {
 
-// Push a gzip compressor onto the stream iff the path ends in "gz", matching the mechanism used by
-// IterativeJsonWriter/IterativeVcfWriter.
-void openMergedOutput(const std::string& finalPath, std::ofstream& outFile, boost::iostreams::filtering_ostream& outStream)
+// Sink writing through one htslib BGZF handle: multi-threaded BGZF (RFC 1952 gzip-compatible) blocks when
+// finalPath ends in "gz", and plain uncompressed bytes (mode "wu") otherwise.
+class MergedOutputSink
 {
-    outFile.open(finalPath, std::ios::out | std::ios::binary);
-    if (!outFile)
+public:
+    MergedOutputSink(const std::string& finalPath, int compressionThreads)
+        : finalPath_(finalPath)
     {
-        throw std::runtime_error("Failed to open file: " + finalPath);
+        const bool isGzip = finalPath.size() > 2 && finalPath.substr(finalPath.size() - 2) == "gz";
+        bgzf_ = bgzf_open(finalPath.c_str(), isGzip ? "w" : "wu");
+        if (!bgzf_)
+        {
+            throw std::runtime_error("Failed to open file: " + finalPath);
+        }
+        const int threads = std::min(std::max(1, compressionThreads), 12);
+        if (isGzip && threads > 1 && bgzf_mt(bgzf_, threads, 256) != 0)
+        {
+            bgzf_close(bgzf_);
+            bgzf_ = nullptr;
+            throw std::runtime_error("Failed to initialize BGZF thread pool for: " + finalPath);
+        }
     }
 
-    if (finalPath.size() > 2 && finalPath.substr(finalPath.size() - 2) == "gz")
+    ~MergedOutputSink()
     {
-        outStream.push(boost::iostreams::gzip_compressor());
+        if (bgzf_)
+        {
+            bgzf_close(bgzf_);
+            bgzf_ = nullptr;
+        }
     }
-    outStream.push(outFile);
-}
 
-// Flush the merged output and fail loudly if any of the writing went wrong. Without this a full disk or a
-// write error would leave a truncated final output that the caller reports as a successful run -- and, under
-// --resume, would take the checkpoint files needed to recover with it.
-void closeMergedOutput(
-    const std::string& finalPath, std::ofstream& outFile, boost::iostreams::filtering_ostream& outStream)
-{
-    outStream.flush();
-    outStream.reset();
-    outFile.flush();
-    const bool failed = !outFile;
-    outFile.close();
-    if (failed || !outFile)
+    void write(const char* data, std::size_t len)
     {
-        throw std::runtime_error("Failed to write " + finalPath + " (" + std::strerror(errno) + ")");
+        if (len == 0)
+        {
+            return;
+        }
+        const ssize_t written = bgzf_write(bgzf_, data, len);
+        if (written < 0 || static_cast<std::size_t>(written) != len)
+        {
+            throw std::runtime_error("Failed to write " + finalPath_ + " (" + std::strerror(errno) + ")");
+        }
     }
-}
+
+    void write(const std::string& s) { write(s.data(), s.size()); }
+
+    void close()
+    {
+        if (bgzf_)
+        {
+            const int rc = bgzf_close(bgzf_);
+            bgzf_ = nullptr;
+            if (rc != 0)
+            {
+                throw std::runtime_error("Failed to write " + finalPath_ + " (" + std::strerror(errno) + ")");
+            }
+        }
+    }
+
+private:
+    std::string finalPath_;
+    BGZF* bgzf_ = nullptr;
+};
 
 // Read the first `count` bytes of an already-open file, from its current position.
 std::string readBytes(std::ifstream& inFile, std::size_t count)
@@ -83,9 +116,9 @@ std::string readBytes(std::ifstream& inFile, std::size_t count)
     return buffer;
 }
 
-// Copy bytes [begin, end) of `inFile` to `outStream` in bounded chunks, so a multi-gigabyte region file
+// Copy bytes [begin, end) of `inFile` to `sink` in bounded chunks, so a multi-gigabyte region file
 // never has to be held in memory at once.
-void copyRange(std::ifstream& inFile, std::streamoff begin, std::streamoff end, std::ostream& outStream)
+void copyRange(std::ifstream& inFile, std::streamoff begin, std::streamoff end, MergedOutputSink& sink)
 {
     const std::size_t kChunkSize = 1 << 20;
     std::vector<char> chunk(kChunkSize);
@@ -102,18 +135,17 @@ void copyRange(std::ifstream& inFile, std::streamoff begin, std::streamoff end, 
         {
             break;
         }
-        outStream.write(chunk.data(), got);
+        sink.write(chunk.data(), static_cast<std::size_t>(got));
         remaining -= got;
     }
 }
 
 }  // namespace
 
-void mergeRegionVcfFiles(const std::string& finalPath, const std::vector<std::string>& regionTempPaths)
+void mergeRegionVcfFiles(
+    const std::string& finalPath, const std::vector<std::string>& regionTempPaths, int compressionThreads)
 {
-    std::ofstream outFile;
-    boost::iostreams::filtering_ostream outStream;
-    openMergedOutput(finalPath, outFile, outStream);
+    MergedOutputSink sink(finalPath, compressionThreads);
 
     for (size_t fileIndex = 0; fileIndex != regionTempPaths.size(); ++fileIndex)
     {
@@ -123,25 +155,45 @@ void mergeRegionVcfFiles(const std::string& finalPath, const std::vector<std::st
             throw std::runtime_error("Failed to open file: " + regionTempPaths[fileIndex]);
         }
 
-        // The first region file contributes its header and data lines; subsequent files contribute
-        // only their data lines (lines not starting with '#'), dropping the duplicate header.
-        const bool isFirstFile = (fileIndex == 0);
-        std::string line;
-        while (std::getline(inFile, line))
+        inFile.seekg(0, std::ios::end);
+        const std::streamoff fileSize = inFile.tellg();
+        inFile.seekg(0);
+
+        if (fileIndex == 0)
         {
-            if (isFirstFile || line.empty() || line.front() != '#')
+            // First file contributes its header and all data lines verbatim in 1 MB chunks.
+            copyRange(inFile, 0, fileSize, sink);
+            continue;
+        }
+
+        // Subsequent files: skip leading '#' header lines, then bulk-copy all data lines in 1 MB chunks.
+        std::streamoff bodyStart = fileSize;
+        std::string line;
+        while (true)
+        {
+            const std::streamoff linePos = inFile.tellg();
+            if (!std::getline(inFile, line))
             {
-                outStream << line << "\n";
+                break;
             }
+            if (line.empty() || line.front() != '#')
+            {
+                bodyStart = linePos;
+                break;
+            }
+        }
+        if (bodyStart < fileSize)
+        {
+            copyRange(inFile, bodyStart, fileSize, sink);
         }
     }
 
-    closeMergedOutput(finalPath, outFile, outStream);
+    sink.close();
 }
 
 void mergeRegionJsonFiles(
     const std::string& finalPath, const std::vector<std::string>& regionTempPaths, const std::string& runInfoJson,
-    const std::string& runStatsJson)
+    const std::string& runStatsJson, int compressionThreads)
 {
     // This merge depends on IterativeJsonWriter's exact wrapper format (single source of truth:
     // io/IterativeJsonWriter.cpp). Each region file (written without RunInfo) is:
@@ -154,9 +206,7 @@ void mergeRegionJsonFiles(
     static const std::string kBodyStartMarker = "\"LocusResults\": {";
     static const std::string kBodyEndMarker = "\n  },\n  \"RunStats\"";
 
-    std::ofstream outFile;
-    boost::iostreams::filtering_ostream outStream;
-    openMergedOutput(finalPath, outFile, outStream);
+    MergedOutputSink sink(finalPath, compressionThreads);
 
     // The header and the footer sit at known ends of the file, so each region file is located by reading
     // only those two ends and then streamed through in chunks. A region file holds a whole contig's records,
@@ -201,24 +251,29 @@ void mergeRegionJsonFiles(
         // between it and the marker.
         if (fileIndex == 0)
         {
-            outStream << header.substr(0, markerPos) << "\"RunInfo\": " << runInfoJson << ",\n  "
-                      << kBodyStartMarker;
+            sink.write(header.data(), markerPos);
+            sink.write("\"RunInfo\": ");
+            sink.write(runInfoJson);
+            sink.write(",\n  ");
+            sink.write(kBodyStartMarker);
         }
 
         if (bodyEnd > bodyStart)
         {
             if (wroteAnyBody)
             {
-                outStream << ", ";
+                sink.write(", ");
             }
-            copyRange(inFile, bodyStart, bodyEnd, outStream);
+            copyRange(inFile, bodyStart, bodyEnd, sink);
             wroteAnyBody = true;
         }
     }
 
-    outStream << "\n  },\n  \"RunStats\": " << runStatsJson << "\n}\n";
+    sink.write("\n  },\n  \"RunStats\": ");
+    sink.write(runStatsJson);
+    sink.write("\n}\n");
 
-    closeMergedOutput(finalPath, outFile, outStream);
+    sink.close();
 }
 
 }

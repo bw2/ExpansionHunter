@@ -82,7 +82,7 @@ class AnalyzerFinder
 public:
     AnalyzerFinder(std::vector<std::unique_ptr<locus::LocusAnalyzer>>& locusAnalyzers);
 
-    AnalyzerFinder(const LocusDescriptionCatalog& locusDescriptions);
+    AnalyzerFinder(const LocusDescriptionCatalog& locusDescriptions, size_t beginIdx, size_t endIdx);
 
     // Retrieves analyzers appropriate for the given read pair
     std::vector<AnalyzerBundle> query(

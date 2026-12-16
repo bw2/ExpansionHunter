@@ -32,6 +32,7 @@ struct GenomeQueryCollection
 {
     GenomeQueryCollection(std::vector<std::unique_ptr<locus::LocusAnalyzer>>& locusAnalyzers);
     GenomeQueryCollection(const LocusDescriptionCatalog& locusDescriptions);
+    GenomeQueryCollection(const LocusDescriptionCatalog& locusDescriptions, size_t beginIdx, size_t endIdx);
 
     AnalyzerFinder analyzerFinder; // Analyzers searchable by targeted region
     GenomeMask targetRegionMask; // Marks targeted regions to enable fast read screening

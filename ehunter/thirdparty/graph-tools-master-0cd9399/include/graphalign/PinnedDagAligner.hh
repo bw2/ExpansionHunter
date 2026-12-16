@@ -23,6 +23,7 @@
 #include <list>
 #include <map>
 #include <string>
+#include <type_traits>
 
 #include <boost/throw_exception.hpp>
 
@@ -72,6 +73,11 @@ class PinnedDagAligner
     typedef std::vector<Edge> Edges;
     typedef graphalign::dagAligner::Cigar Cigar;
     BaseMatchingDagAligner<true, false> aligner_;
+    graphalign::dagAligner::BaseMatchingPenaltyMatrix penaltyMatrix_;
+    int32_t matchScore_;
+    int32_t mismatchScore_;
+    int32_t gapOpenScore_;
+    int32_t gapExtendScore_;
 
     // Reusable scratch for prefixAlign/suffixAlign (called sequentially, never nested). Cleared at the
     // start of each call; heap capacity persists across the many alignments handled by one per-locus
@@ -211,6 +217,11 @@ public:
     explicit PinnedDagAligner(
         const int32_t matchScore, const int32_t mismatchScore, const int32_t gapOpenScore, const int32_t gapExtendScore)
         : aligner_(matchScore, mismatchScore, gapOpenScore, gapExtendScore)
+        , penaltyMatrix_(matchScore, mismatchScore)
+        , matchScore_(matchScore)
+        , mismatchScore_(mismatchScore)
+        , gapOpenScore_(gapOpenScore)
+        , gapExtendScore_(gapExtendScore)
     {
     }
 
@@ -231,8 +242,8 @@ public:
         originalIds.clear();
 
         bfsDiscoverEdges(
-            *seedPath.graphRawPtr(), seedPath.nodeIds().back(), seedPath.endPosition(), extensionLen, nodeIds, edges,
-            target, originalIds);
+            *seedPath.graphRawPtr(), seedPath.nodeIds().back(), seedPath.endPosition(), extensionLen,
+            queryPiece.begin(), queryPiece.end(), nodeIds, edges, target, originalIds);
         edges.push_back(Edge(target.length(), target.length()));
 
         std::list<PathAndAlignment> ret;
@@ -284,7 +295,8 @@ public:
         bfsDiscoverEdges(
             rg, seedPath.nodeIds().front(),
             // endPosition is on the base that belongs to the path...
-            ConstReversePath(seedPath).endPosition(), extensionLen, nodeIds, edges, target, originalIds);
+            ConstReversePath(seedPath).endPosition(), extensionLen,
+            queryPiece.rbegin(), queryPiece.rend(), nodeIds, edges, target, originalIds);
         edges.push_back(Edge(target.length(), target.length()));
 
         std::list<PathAndAlignment> ret;
@@ -552,11 +564,144 @@ private:
         return index;
     }
 
+    // Compute an exact upper bound on how many bases of any sink node (a node with no outgoing edges
+    // in the unrolled DAG, such as a 1,000 bp locus flank) can ever be consumed by an optimal (or tied-
+    // optimal) global-query / semi-global-target alignment.
+    // Proof:
+    //  1. Walk one valid path starting at an entry node in the DAG and score the query gaplessly along
+    //     it (with trailing insertions if the path ends before qLen bases). Because this corresponds to
+    //     a valid alignment in the DP matrix, its score `sLower` satisfies `sLower <= bestScore`.
+    //  2. Any alignment ending at the k-th base (k = qLen + d, d >= 1) of a sink node must traverse all
+    //     k bases linearly, so at most qLen of them can match/mismatch (total <= qLen * matchScore_) and
+    //     at least d of them must be deletions (penalty <= gapOpenScore_ + d * gapExtendScore_).
+    //  3. Therefore, any base k = qLen + d with `qLen * matchScore_ + gapOpenScore_ + d * gapExtendScore_ < sLower`
+    //     has strictly sub-optimal score and can never be part of or tied with an optimal path.
+    template <typename GraphT, typename QueryIt>
+    std::size_t computeMaxSinkNodeLen(
+        const GraphT& graph, const std::size_t startNodeOffset, const std::vector<MappedId>& nodeIds,
+        const std::vector<NodeId>& originalIds, const IdEdges& idEdges, const std::vector<uint8_t>& hasOutgoing,
+        QueryIt queryBegin, QueryIt queryEnd) const
+    {
+        const std::size_t qLen = static_cast<std::size_t>(std::distance(queryBegin, queryEnd));
+        if (qLen == 0 || nodeIds.empty() || matchScore_ <= 0 || mismatchScore_ > matchScore_
+            || gapOpenScore_ > 0 || gapExtendScore_ >= 0)
+        {
+            return std::numeric_limits<std::size_t>::max();
+        }
+
+        // ReverseGraph::nodeSeq returns a reversed copy by value, so keep one copy per distinct node rather than
+        // re-reversing a whole flank at every step of the walk below. Graph::nodeSeq returns a reference.
+        std::map<NodeId, std::string> reversedSeqs;
+        auto nodeSeq = [&](NodeId nodeId) -> const std::string& {
+            if constexpr (std::is_reference_v<decltype(graph.nodeSeq(nodeId))>)
+            {
+                return graph.nodeSeq(nodeId);
+            }
+            else
+            {
+                auto it = reversedSeqs.find(nodeId);
+                if (it == reversedSeqs.end())
+                {
+                    it = reversedSeqs.emplace(nodeId, graph.nodeSeq(nodeId)).first;
+                }
+                return it->second;
+            }
+        };
+
+        // Only worth computing if at least one sink node actually exceeds qLen bases.
+        bool hasLongSink = false;
+        for (std::size_t idx = 0; idx < nodeIds.size(); ++idx)
+        {
+            const MappedId mappedId = nodeIds[idx];
+            if (!hasOutgoing[mappedId])
+            {
+                // A first node fully consumed by the seed has startNodeOffset == its length, so partLen is 0.
+                const std::size_t offset = (idx == 0) ? startNodeOffset : 0;
+                const std::size_t partLen = nodeSeq(originalIds[mappedId]).length() - offset;
+                if (partLen > qLen)
+                {
+                    hasLongSink = true;
+                    break;
+                }
+            }
+        }
+        if (!hasLongSink)
+        {
+            return std::numeric_limits<std::size_t>::max();
+        }
+
+        // Translate query once into BaseCode for fast O(qLen) scoring matching BaseMatchingPenaltyMatrix.
+        std::vector<graphtools::codes::BaseCode> qCodes;
+        qCodes.reserve(qLen);
+        graphalign::dagAligner::BaseMatchingPenaltyMatrix::translateQuery(queryBegin, queryEnd, std::back_inserter(qCodes));
+
+        auto scoreSegment = [&](const std::string& seq, std::size_t seqOff, std::size_t qOff, std::size_t len) -> int {
+            int s = 0;
+            for (std::size_t i = 0; i < len; ++i)
+            {
+                const auto rc = graphtools::codes::kReferenceBaseEncodingTable[static_cast<unsigned char>(seq[seqOff + i])];
+                s += penaltyMatrix_(qCodes[qOff + i], rc);
+            }
+            return s;
+        };
+
+        // Walk greedily along a valid DAG path of up to qLen bases to get a tight lower bound `sLower`.
+        // When the seed consumed the whole first node, startNodeOffset equals its length, so the walk takes no
+        // bases from it and moves straight on to its best successor.
+        MappedId curNode = nodeIds[0];
+        std::size_t curOffset = startNodeOffset;
+        int pathScore = 0;
+        std::size_t qPos = 0;
+        while (qPos < qLen)
+        {
+            const std::string& seq = nodeSeq(originalIds[curNode]);
+            const std::size_t avail = seq.length() - curOffset;
+            const std::size_t take = std::min(qLen - qPos, avail);
+            pathScore += scoreSegment(seq, curOffset, qPos, take);
+            qPos += take;
+            if (qPos >= qLen)
+            {
+                break;
+            }
+            if (!hasOutgoing[curNode])
+            {
+                // Finish remaining query bases via insertion at the end of this sink node.
+                const std::size_t rem = qLen - qPos;
+                pathScore += gapOpenScore_ + static_cast<int>(rem) * gapExtendScore_;
+                break;
+            }
+            int bestSuccScore = std::numeric_limits<int>::min();
+            MappedId bestSucc = -1;
+            for (const IdEdge& e : idEdges)
+            {
+                if (e.first == curNode)
+                {
+                    const std::string& nextSeq = nodeSeq(originalIds[e.second]);
+                    const std::size_t lookahead = std::min<std::size_t>({ qLen - qPos, nextSeq.length(), 16 });
+                    const int sc = scoreSegment(nextSeq, 0, qPos, lookahead);
+                    if (sc > bestSuccScore)
+                    {
+                        bestSuccScore = sc;
+                        bestSucc = e.second;
+                    }
+                }
+            }
+            curNode = bestSucc;
+            curOffset = 0;
+        }
+
+        // Solve qLen * M + O + d * E >= pathScore for max d (strict < is unreachable).
+        const int numerator = static_cast<int>(qLen) * matchScore_ + gapOpenScore_ - pathScore;
+        const int dMax = (numerator >= 0) ? (numerator / (-gapExtendScore_)) : 0;
+        return qLen + static_cast<std::size_t>(dMax);
+    }
+
     template <typename GraphT>
     static std::string buildTargetSequence(
         const GraphT& graph, const std::size_t startNodeOffset, const std::vector<MappedId>& nodeIds,
         const std::vector<NodeId>& originalIds, const std::map<NodeId, int>& nodeStartSeqOffset,
-        const std::vector<std::size_t>& idEdgesIndex, const IdEdges& idEdges, std::vector<Edge>& edges)
+        const std::vector<std::size_t>& idEdgesIndex, const IdEdges& idEdges,
+        const std::vector<uint8_t>& hasOutgoing, const std::size_t maxSinkNodeLen, std::vector<Edge>& edges)
     {
         std::string target;
         std::vector<int> mappedIdEndOffset(nodeIds.size(), 0);
@@ -569,10 +714,14 @@ private:
             const std::string& nodeSeq = graph.nodeSeq(originalId);
             if (!startOffset || -1 != nodeStartSeqOffset.at(originalId))
             {
-                const std::size_t nodePartLen = nodeSeq.length() - startOffset;
+                std::size_t nodePartLen = nodeSeq.length() - startOffset;
                 if (!nodePartLen)
                 {
                     throw std::logic_error("Empty node in expanded subgraph and it is not the first one");
+                }
+                if (!hasOutgoing[mappedId] && nodePartLen > maxSinkNodeLen)
+                {
+                    nodePartLen = maxSinkNodeLen;
                 }
 
                 for (std::size_t predOffset = idEdgesIndex[mappedId]; idEdgesIndex[mappedId + 1] != predOffset;
@@ -585,7 +734,7 @@ private:
                     Edge edge(mappedIdEndOffset.at(idEdges[predOffset].first), target.length());
                     edges.push_back(edge);
                 }
-                target += nodeSeq.substr(startOffset, nodePartLen);
+                target.append(nodeSeq, startOffset, nodePartLen);
             }
             mappedIdEndOffset[mappedId] = target.length() - 1;
             startOffset = 0;
@@ -599,11 +748,12 @@ private:
      * the process
      *                  by assuming that sequence starts at the node start
      */
-    template <typename GraphT>
-    static void bfsDiscoverEdges(
+    template <typename GraphT, typename QueryIt>
+    void bfsDiscoverEdges(
         const GraphT& graph, const NodeId startNodeId, const std::size_t startNodeOffset, const std::size_t seqLen,
+        QueryIt queryBegin, QueryIt queryEnd,
         std::vector<MappedId>& nodeIds, std::vector<Edge>& edges, std::string& target,
-        std::vector<NodeId>& originalIds)
+        std::vector<NodeId>& originalIds) const
     {
         // length of shortest path to the first node character
         const std::map<NodeId, int> nodeStartSeqOffset = extractSubgraph(graph, startNodeId, startNodeOffset, seqLen);
@@ -633,9 +783,19 @@ private:
             throw std::logic_error("First expansion of start node must be the first node");
         }
 
+        std::vector<uint8_t> hasOutgoing(originalIds.size(), 0);
+        for (const IdEdge& e : idEdges)
+        {
+            hasOutgoing[e.first] = 1;
+        }
+
+        const std::size_t maxSinkNodeLen = computeMaxSinkNodeLen(
+            graph, startNodeOffset, nodeIds, originalIds, idEdges, hasOutgoing, queryBegin, queryEnd);
+
         // extract target sequence in the proper order
         target = buildTargetSequence(
-            graph, startNodeOffset, nodeIds, originalIds, nodeStartSeqOffset, idEdgesIndex, idEdges, edges);
+            graph, startNodeOffset, nodeIds, originalIds, nodeStartSeqOffset, idEdgesIndex, idEdges,
+            hasOutgoing, maxSinkNodeLen, edges);
 
         if (-1 == nodeStartSeqOffset.at(startNodeId))
         {

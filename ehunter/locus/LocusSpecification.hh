@@ -23,9 +23,11 @@
 
 #pragma once
 
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include <optional>
@@ -196,50 +198,73 @@ public:
         std::vector<std::string> knownMotifs = {}
     );
 
+    LocusDescription(const LocusDescription& other);
+    LocusDescription& operator=(const LocusDescription& other);
+    LocusDescription(LocusDescription&& other) noexcept = default;
+    LocusDescription& operator=(LocusDescription&& other) noexcept = default;
+    ~LocusDescription() = default;
+
     // Getters
     const std::string& locusId() const { return locusId_; }
-    ChromType chromType() const { return chromType_; }
+    ChromType chromType() const { return static_cast<ChromType>(chromType_); }
     const std::string& locusStructure() const { return locusStructure_; }
     int32_t locusContigIndex() const { return locusContigIndex_; }
     int64_t locusAndFlanksStart() const { return locusAndFlanksStart_; }
     int64_t locusAndFlanksEnd() const { return locusAndFlanksEnd_; }
     int64_t locusWithoutFlanksStart() const { return locusWithoutFlanksStart_; }
     int64_t locusWithoutFlanksEnd() const { return locusWithoutFlanksEnd_; }
-    bool useRFC1MotifAnalysis() const { return useRFC1MotifAnalysis_; }
-    const std::vector<std::string>& variantIds() const { return variantIds_; }
-    const std::vector<GenomicRegion>& referenceRegions() const { return referenceRegions_; }
-    const std::vector<GenomicRegion>& targetRegions() const { return targetRegions_; }
-    const std::vector<GenomicRegion>& offtargetRegions() const { return offtargetRegions_; }
-    const std::vector<VariantTypeFromUser>& variantTypesFromUser() const { return variantTypesFromUser_; }
-    const std::optional<double>& errorRate() const { return errorRate_; }
-    const std::optional<double>& likelihoodRatioThreshold() const { return likelihoodRatioThreshold_; }
-    const std::optional<double>& minLocusCoverage() const { return minLocusCoverage_; }
-    const std::vector<PlotReadVisualization>& plotConditions() const { return plotConditions_; }
-    bool hasPlotConditions() const { return !plotConditions_.empty(); }
-    const std::optional<nlohmann::json>& extraFields() const { return extraFields_; }
-    const std::vector<std::string>& knownMotifs() const { return knownMotifs_; }
+    bool useRFC1MotifAnalysis() const { return (flags_ & kUseRFC1MotifAnalysis) != 0; }
+
+    size_t numReferenceRegions() const;
+    GenomicRegion referenceRegion(size_t index) const;
+    const std::string& variantId(size_t index) const;
+
+    std::vector<GenomicRegion> referenceRegions() const;
+    const std::vector<GenomicRegion>& targetRegions() const;
+    const std::vector<GenomicRegion>& offtargetRegions() const;
+    const std::vector<VariantTypeFromUser>& variantTypesFromUser() const;
+    const std::optional<double>& errorRate() const;
+    const std::optional<double>& likelihoodRatioThreshold() const;
+    const std::optional<double>& minLocusCoverage() const;
+    const std::vector<PlotReadVisualization>& plotConditions() const;
+    const std::optional<nlohmann::json>& extraFields() const;
+    const std::vector<std::string>& knownMotifs() const;
 
 private:
+    struct ExtendedFields
+    {
+        std::vector<std::string> variantIds;
+        std::vector<GenomicRegion> referenceRegions;
+        std::vector<GenomicRegion> targetRegions;
+        std::vector<GenomicRegion> offtargetRegions;
+        std::vector<VariantTypeFromUser> variantTypesFromUser;
+        std::optional<double> errorRate;
+        std::optional<double> likelihoodRatioThreshold;
+        std::optional<double> minLocusCoverage;
+        std::vector<PlotReadVisualization> plotConditions;
+        std::optional<nlohmann::json> extraFields;
+        std::vector<std::string> knownMotifs;
+    };
+
+    enum Flags : uint8_t
+    {
+        kUseRFC1MotifAnalysis = 1 << 0,
+        kHasSingleDefaultVariantId = 1 << 1,
+        kHasSingleDefaultRefRegion = 1 << 2,
+        kHasSingleVariantType = 1 << 3,
+    };
+
     std::string locusId_;
-    ChromType chromType_;
     std::string locusStructure_;
-    int32_t locusContigIndex_;
     int64_t locusAndFlanksStart_;
     int64_t locusAndFlanksEnd_;
     int64_t locusWithoutFlanksStart_;
     int64_t locusWithoutFlanksEnd_;
-    bool useRFC1MotifAnalysis_;
-    std::vector<std::string> variantIds_;
-    std::vector<GenomicRegion> referenceRegions_;
-    std::vector<GenomicRegion> targetRegions_;
-    std::vector<GenomicRegion> offtargetRegions_;
-    std::vector<VariantTypeFromUser> variantTypesFromUser_;
-    std::optional<double> errorRate_;
-    std::optional<double> likelihoodRatioThreshold_;
-    std::optional<double> minLocusCoverage_;
-    std::vector<PlotReadVisualization> plotConditions_;
-    std::optional<nlohmann::json> extraFields_;
-    std::vector<std::string> knownMotifs_;
+    int32_t locusContigIndex_;
+    uint8_t chromType_;
+    uint8_t singleVariantType_;
+    uint8_t flags_;
+    std::unique_ptr<ExtendedFields> extended_;
 };
 
 std::ostream& operator<<(std::ostream& out, const LocusDescription& locusDescription);

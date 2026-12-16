@@ -22,6 +22,7 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include "sample/HtsStreamingSampleAnalysis.hh"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -372,7 +373,7 @@ LocusOutput genotypeLocusWithOfftargetRegions(const ProgramParameters& params, R
 
 
 // ---------------------------------------------------------------------------------------------------------
-// Chromosome-stride parallel helpers (shared by the --threads 1 direct-write path and the --threads >1
+// Per-contig parallel helpers (shared by the --threads 1 direct-write path and the --threads >1
 // per-contig path; see htsLowMemStreamingSampleAnalysis below).
 // ---------------------------------------------------------------------------------------------------------
 
@@ -386,19 +387,46 @@ GenomicRegion clampedContigRegion(int32_t contigIndex, int64_t minStart, int64_t
     return GenomicRegion(contigIndex, begin, end);
 }
 
-// Whole-contig regions owned by stride worker `firstContig` under stride `strideT`: the contigs
-// c = firstContig, firstContig+strideT, ... < numContigs, each as [0, contigSize), in ascending index order
-// (satisfies the region streamer's sorted/non-overlapping precondition). Used by the parallel prepass, whose
-// stride scans EVERY contig (cross-contig mates make every contig a potential mate home).
-std::vector<GenomicRegion> wholeContigRegionsForStride(const ReferenceContigInfo& contigInfo, int firstContig, int strideT)
+// Runs workerCount threads that share a queue of items 0..itemCount-1. Each thread calls worker(w, claimNext)
+// once, so it can set up per-worker resources and reuse them across the items it claims; claimNext(item) sets
+// item to the next unclaimed one and returns false when none is left. The first worker failure is rethrown
+// after every thread has joined.
+template <typename Worker>
+void runWorkQueue(int workerCount, size_t itemCount, const std::string& phaseName, Worker worker)
 {
-    std::vector<GenomicRegion> regions;
-    const int numContigs = contigInfo.numContigs();
-    for (int c = firstContig; c < numContigs; c += strideT)
+    std::atomic<size_t> nextItem(0);
+    const auto claimNext = [&nextItem, itemCount](size_t& item) {
+        item = nextItem.fetch_add(1, std::memory_order_relaxed);
+        return item < itemCount;
+    };
+    std::vector<std::exception_ptr> exceptions(workerCount);
+    std::vector<std::thread> threads;
+    threads.reserve(workerCount);
+    for (int w = 0; w < workerCount; ++w)
     {
-        regions.emplace_back(static_cast<int32_t>(c), 0, contigInfo.getContigSize(c));
+        threads.emplace_back([&, w]() {
+            try
+            {
+                worker(w, claimNext);
+            }
+            catch (...)
+            {
+                exceptions[w] = std::current_exception();
+            }
+        });
     }
-    return regions;
+    for (std::thread& thread : threads)
+    {
+        thread.join();
+    }
+    for (int w = 0; w < workerCount; ++w)
+    {
+        if (exceptions[w])
+        {
+            spdlog::error("{} worker {} failed", phaseName, w);
+            std::rethrow_exception(exceptions[w]);
+        }
+    }
 }
 
 // One per loci-bearing contig: the [catalogBegin, catalogEnd) range of the position-sorted catalog holding
@@ -459,44 +487,28 @@ int probeTypicalReadLength(const InputPaths& inputPaths)
 
 
 // Scans the read file for read pairs whose mates are far away (different contig, or >= the threshold apart)
-// and that are near a catalog locus, caching them in `mateExtractor`'s localCache_. With an empty
-// `streamerRegions` it streams the WHOLE file (used at --threads 1). With a non-empty `streamerRegions` it
-// index-seeks only those regions (used by each chromosome-stride prepass worker over its owned whole
-// contigs), so several workers can build disjoint private shards concurrently. The caller logs the cache
-// size (per-call counts would interleave across workers).
+// and that are near a catalog locus, caching them in `mateCache`. `readStreamer` is either a whole-file
+// streamer (at --threads 1) or a region-mode streamer the caller has pointed at one whole contig, so several
+// prepass workers, each claiming contigs from a shared queue, can build disjoint private shards concurrently.
+// Region-mode streamers use a single decompression thread, to avoid T-way bgzf oversubscription across
+// concurrent workers. The caller logs the cache size (per-call counts would interleave across workers).
 void prepareCache(
-    const ProgramParameters& params, Reference& reference, const GenomeQueryCollection& genomeQuery,
-    htshelpers::MateExtractor& mateExtractor, const int farAwayMateDistanceThreshold, const int typicalReadLength,
-    const std::vector<GenomicRegion>& streamerRegions)
+    Reference& reference, const GenomeQueryCollection& genomeQuery, htshelpers::MateCache& mateCache,
+    const int farAwayMateDistanceThreshold, const int typicalReadLength, htshelpers::HtsFileStreamer& readStreamer)
 {
-    const InputPaths& inputPaths = params.inputPaths();
-
     // keep track of the previous chromosome id to make sure that the read input file has the same chromosome ordering
     // as the reference fasta
     int previousReadContigId = -1;
 
-    // Whole-file mode (streamerRegions empty) uses all decompression threads and validates the read file's
-    // contig order against the reference FASTA globally. In chromosome-stride mode (non-empty regions) each
-    // worker index-seeks only its owned whole contigs with a single decompression thread (to avoid T-way bgzf
-    // oversubscription across concurrent workers); there the contig-order check only asserts the worker's own
-    // stride is ascending — the global FASTA-vs-BAM order is not revalidated in the parallel prepass.
-    const unsigned streamerDecompressionThreads = streamerRegions.empty() ? std::min(params.threadCount, 12) : 1u;
-    std::unique_ptr<htshelpers::HtsFileStreamer> readStreamer = streamerRegions.empty()
-        ? std::make_unique<htshelpers::HtsFileStreamer>(
-              inputPaths.htsFile(), inputPaths.reference(), streamerDecompressionThreads)
-        : std::make_unique<htshelpers::HtsFileStreamer>(
-              inputPaths.htsFile(), inputPaths.reference(), inputPaths.htsIndexFile(), streamerRegions,
-              streamerDecompressionThreads);
-
-    while (readStreamer->tryReadingNextPrimaryAlignment() && readStreamer->isStreamingAlignedReads())
+    while (readStreamer.tryReadingNextPrimaryAlignment() && readStreamer.isStreamingAlignedReads())
     {
         //skip unpaired reads
-        if (!readStreamer->currentIsPaired()) {
+        if (!readStreamer.currentIsPaired()) {
             continue;
         }
 
-        const int32_t readContigId = readStreamer->currentReadContigId();
-        const int64_t readStart = readStreamer->currentReadPosition();
+        const int32_t readContigId = readStreamer.currentReadContigId();
+        const int64_t readStart = readStreamer.currentReadPosition();
         int64_t readEnd = readStart + typicalReadLength;
 
         // handle readStreamer transitioning from one chromosome to the next
@@ -513,8 +525,12 @@ void prepareCache(
             previousReadContigId = readContigId;
         }
 
-        const int32_t mateContigId = readStreamer->currentMateContigId();
-        const int64_t mateStart = readStreamer->currentMatePosition();
+        const int32_t mateContigId = readStreamer.currentMateContigId();
+        if (mateContigId < 0) {
+            // Mate is unplaced/unmapped and will never be streamed as an aligned read to look up this read.
+            continue;
+        }
+        const int64_t mateStart = readStreamer.currentMatePosition();
         int64_t mateEnd = mateStart + typicalReadLength;
 
         // since prepareCache only caches reads with far-away mates, skip reads with nearby mates
@@ -523,10 +539,12 @@ void prepareCache(
             continue;
         }
 
-        //if read & mate don't overlap any locus, skip this read pair
-        const bool isReadNearTargetRegion = genomeQuery.targetRegionMask.query(readContigId, readStart);
-        const bool isMateNearTargetRegion = genomeQuery.targetRegionMask.query(mateContigId, mateStart);
-        if (!isReadNearTargetRegion && !isMateNearTargetRegion) {
+        // Only cache this read if its mate can actually look it up in doTheAnalysis: doTheAnalysis skips
+        // any far-away read whose [start, end] is outside targetRegionMask, so a read whose mate has
+        // neither mateStart nor mateEnd near any target region will never be requested from MateCache.
+        const bool isMateNearTargetRegion = genomeQuery.targetRegionMask.query(mateContigId, mateStart)
+            || genomeQuery.targetRegionMask.query(mateContigId, mateEnd);
+        if (!isMateNearTargetRegion) {
             continue;
         }
 
@@ -534,14 +552,12 @@ void prepareCache(
             continue;
         }
 
-        // the read and/or the the mate are near a locus and are not close to each other, so cache the read in the mateExtractor
-
-        FullRead fullRead = decodeRead(*readStreamer);
-        // Copy the ReadId out before the std::move below: passing both `fullRead.r.readId()` and
-        // `std::move(fullRead)` as function args is use-after-move in C++17 (parameter init order is
-        // indeterminate, and unlike std::pair's mem-init-list there is no ordering guarantee here).
-        ReadId mateReadId = fullRead.r.readId();
-        mateExtractor.addMateToCache(mateReadId, std::move(fullRead));
+        // The mate is near a locus and far away from this read, so cache this read.
+        const FullRead fullRead = decodeRead(readStreamer);
+        if (!mateCache.emplace(fullRead))
+        {
+            throw std::logic_error("Mate cache already contains mate with id " + fullRead.r.readId().fragmentId());
+        }
     }
 }
 
@@ -590,14 +606,14 @@ void logGenotypingSummary(const ProgramParameters& params, const GenotypingCount
 // The "Processed N loci ..." summary is logged here only in whole-file mode (showProgress, i.e. --threads 1);
 // at --threads >1 the per-contig calls stay silent and the orchestrator logs one aggregate summary.
 void doTheAnalysis(
-    const ProgramParameters& params, Reference& reference, LocusDescriptionCatalog& locusDescriptionCatalog,
+    const ProgramParameters& params, Reference& reference, const LocusDescriptionCatalog& locusDescriptionCatalog,
+    size_t catalogBegin, size_t catalogEnd,
     const GenomeQueryCollection& genomeQuery, htshelpers::MateExtractor& mateExtractor,
     BamletWriterPtr bamletWriter, const int farAwayMateDistanceThreshold, const int typicalReadLength,
-    IterativeJsonWriter& jsonWriter, IterativeVcfWriter& vcfWriter,
-    const std::vector<GenomicRegion>& streamerRegions, GenotypingCounts& counts,
-    ResumeCheckpointWriter* checkpoint)
+    IterativeJsonWriter& jsonWriter, IterativeVcfWriter& vcfWriter, GenotypingCounts& counts,
+    ResumeCheckpointWriter* checkpoint, htshelpers::HtsFileStreamer& readStreamer, const bool showProgress)
 {
-    if (locusDescriptionCatalog.empty()) {
+    if (catalogBegin >= catalogEnd) {
         return;
     }
 
@@ -610,44 +626,37 @@ void doTheAnalysis(
     int skippedCount = 0;
     int zeroCoverageCount = 0;
 
-    // Constructed below only in whole-file mode (showProgress). With a non-empty streamerRegions multiple
-    // per-contig chromosome-stride workers run this function concurrently and a progress_display writes its
-    // layout to std::cout on construction, so one per worker would garble the terminal. Left null when
-    // showProgress is false.
+    // Constructed below only when showProgress (the --threads 1 whole-file sweep). Otherwise several per-contig
+    // genotyping workers run this function concurrently, each with a region-mode readStreamer restricted to one
+    // contig's slice, and a progress_display writes its layout to std::cout on construction, so one per worker
+    // would garble the terminal.
     std::unique_ptr<boost::timer::progress_display> progressBar;
-
-    const int threadCount = params.threadCount;
-    const unsigned htsDecompressionThreads(std::min(threadCount, 12));
 
     const InputPaths& inputPaths = params.inputPaths();
 
     // jsonWriter and vcfWriter are injected by the caller. Each sweep finalizes its own writer via the
     // jsonWriter.close()/vcfWriter.close() calls at the end of this function.
 
-    // When streamerRegions is non-empty the read stream is restricted to those regions (one per-contig
-    // chromosome-stride genotyping worker); gating the progress bar on whole-file mode avoids garbled
-    // interleaved output across concurrent sweeps.
-    const bool showProgress = streamerRegions.empty();
     if (showProgress) {
-        progressBar = std::make_unique<boost::timer::progress_display>(locusDescriptionCatalog.size());
+        progressBar = std::make_unique<boost::timer::progress_display>(catalogEnd - catalogBegin);
     }
 
     // nextLocusDescriptionIndex points to the first locusDescription in the locusDescriptionCatalog whose
     // reference regions + flanks are entirely to the right of the current read
-    unsigned nextLocusDescriptionIndex = 0;
-    LocusDescription* nextLocusDescription = &locusDescriptionCatalog[nextLocusDescriptionIndex];
+    size_t nextLocusDescriptionIndex = catalogBegin;
+    const LocusDescription* nextLocusDescription = &locusDescriptionCatalog[nextLocusDescriptionIndex];
 
     // list of active locus indices. An active locus L is any locus from the catalog for which the current read overlaps:
     // (L.locusAndFlanksStart - farAwayMateDistanceThreshold, L.locusAndFlanksEnd + farAwayMateDistanceThreshold)
-    std::list<unsigned> locusIndicesCollectingReads;
+    std::list<size_t> locusIndicesCollectingReads;
 
     // list of locus indices that are entirely to the left of the current read position, meaning that all relevant reads
     // have been added to their locusCaches, and so they are ready to be analyzed. As reads are parsed, locusIndices
     // move from the locusIndicesCollectingReads list to this list.
-    std::list<unsigned> locusIndicesReadyForAnalysis;
+    std::list<size_t> locusIndicesReadyForAnalysis;
 
     // map of locusIndex to LocusCache object which stores all the read pairs needed to analyze a locus
-    unordered_map<int, shared_ptr<LocusCache> > locusCachesMap;
+    unordered_map<size_t, shared_ptr<LocusCache> > locusCachesMap;
 
     // unpaired read cache
     UnpairedReadsCache unpairedReadsCache;
@@ -791,35 +800,26 @@ void doTheAnalysis(
     };
 
     if (showProgress) {
-        spdlog::info("Starting to process {} loci", add_commas_at_thousands(locusDescriptionCatalog.size()));
+        spdlog::info("Starting to process {} loci", add_commas_at_thousands(catalogEnd - catalogBegin));
     }
-    // In whole-file mode use all decompression threads; in region-restricted mode use a single one to avoid
-    // worker-count x htsDecompressionThreads bgzf thread oversubscription across concurrent stride workers.
-    const unsigned streamerDecompressionThreads = streamerRegions.empty() ? htsDecompressionThreads : 1u;
-    std::unique_ptr<htshelpers::HtsFileStreamer> readStreamer = streamerRegions.empty()
-        ? std::make_unique<htshelpers::HtsFileStreamer>(
-              inputPaths.htsFile(), inputPaths.reference(), streamerDecompressionThreads)
-        : std::make_unique<htshelpers::HtsFileStreamer>(
-              inputPaths.htsFile(), inputPaths.reference(), inputPaths.htsIndexFile(), streamerRegions,
-              streamerDecompressionThreads);
-    while (readStreamer->tryReadingNextPrimaryAlignment() && readStreamer->isStreamingAlignedReads())
+    while (readStreamer.tryReadingNextPrimaryAlignment() && readStreamer.isStreamingAlignedReads())
     {
 
         //skip unpaired reads
-        if (!readStreamer->currentIsPaired()) {
+        if (!readStreamer.currentIsPaired()) {
             continue;
         }
 
-        const int32_t readContigId = readStreamer->currentReadContigId();
-        const int64_t readStart = readStreamer->currentReadPosition();
+        const int32_t readContigId = readStreamer.currentReadContigId();
+        const int64_t readStart = readStreamer.currentReadPosition();
         int64_t readEnd = readStart + typicalReadLength;
 
         // When the mate is unmapped, htslib reports mtid=-1/mpos=-1; fall back to the read's own
         // coordinates (as seeking mode does) so the mate is treated as nearby and we never attempt a
         // region jump to an invalid contig, which would throw in extractMate.
-        const bool isMateMapped = readStreamer->currentMateContigId() >= 0;
-        const int32_t mateContigId = isMateMapped ? readStreamer->currentMateContigId() : readContigId;
-        const int64_t mateStart = isMateMapped ? readStreamer->currentMatePosition() : readStart;
+        const bool isMateMapped = readStreamer.currentMateContigId() >= 0;
+        const int32_t mateContigId = isMateMapped ? readStreamer.currentMateContigId() : readContigId;
+        const int64_t mateStart = isMateMapped ? readStreamer.currentMatePosition() : readStart;
         int64_t mateEnd = mateStart + typicalReadLength;
 
         const bool isMateFarAway = readContigId != mateContigId || std::abs(readStart - mateStart) >= farAwayMateDistanceThreshold;
@@ -890,7 +890,7 @@ void doTheAnalysis(
         //bool activeLociAdded = false;
         // Increment nextLocusDescriptionIndex until nextLocusDescription window is to the right of the current read.
         // Append locusIndices to the locusIndicesCollectingReads list if their window overlaps the current read start/end.
-        while (nextLocusDescriptionIndex < locusDescriptionCatalog.size() && isAToTheLeftOfB(
+        while (nextLocusDescriptionIndex < catalogEnd && isAToTheLeftOfB(
                nextLocusDescription->locusContigIndex(), nextLocusDescription->locusAndFlanksStart(), readContigId, readEnd, true))
         {
             // if the current read is contained within the nextLocusDescription window or overlaps its right edge, add
@@ -915,27 +915,24 @@ void doTheAnalysis(
             //std::cout << "Incrementing nextLocusDescriptionIndex from " << nextLocusDescriptionIndex << " to " << nextLocusDescriptionIndex + 1 << std::endl;
             ++nextLocusDescriptionIndex;
             if (showProgress) { ++(*progressBar); }
-            if (nextLocusDescriptionIndex >= locusDescriptionCatalog.size()) {
+            if (nextLocusDescriptionIndex >= catalogEnd) {
                 break;
             }
             nextLocusDescription = &locusDescriptionCatalog[nextLocusDescriptionIndex];
         }
 
-        // For a far-away pair whose ONLY in-locus end is the upstream one, that upstream end (streamed
-        // first in coordinate order) already prefetched its mate via mateExtractor and pushed the pair
-        // into every active locus cache. The downstream end then arrives later and would prefetch and
-        // re-push the same pair, so we skip it. We must NOT skip when the downstream end is itself near
-        // a target region: in that case its locus only becomes active once the stream reaches the
-        // downstream position, so the upstream end could not have pushed the pair there, and skipping
-        // would silently drop the pair for that locus. (Pairs whose two ends are both in one locus are
-        // de-duplicated below via LocusCache::seenFragmentIds.)
-        if (isMateFarAway && !isAToTheLeftOfB(readContigId, readStart, mateContigId, mateStart, false)
-            && !isReadNearTargetRegion) {
+        // A far-away pair whose current read is outside targetRegionMask at both readStart and readEnd need not
+        // start a MateExtractor lookup here: a read inside a locus window always has an end in the mask, so if
+        // the pair belongs to a locus, its in-locus mate collects it, whether the stream has already passed that
+        // mate or reaches it later. Skipping avoids a futile lookup and matches prepareCache's mate-near-target
+        // admission filter.
+        if (isMateFarAway && !isReadNearTargetRegion
+            && !genomeQuery.targetRegionMask.query(readContigId, readEnd)) {
             continue;
         }
 
         // fully parse the current read
-        FullRead fullRead = decodeRead(*readStreamer);
+        FullRead fullRead = decodeRead(readStreamer);
 
         // A read whose mate is unmapped (htslib reports mtid<0) has no mate record to pair with: the
         // unmapped mate either never appears in the coordinate-sorted stream or arrives with contig -1,
@@ -1086,7 +1083,7 @@ void doTheAnalysis(
         }
 
 		// if all loci have been processed, break out of the loop
-		if (nextLocusDescriptionIndex >= locusDescriptionCatalog.size() && locusIndicesCollectingReads.empty() && locusIndicesReadyForAnalysis.empty()) {
+		if (nextLocusDescriptionIndex >= catalogEnd && locusIndicesCollectingReads.empty() && locusIndicesReadyForAnalysis.empty()) {
             // done processing the locusDescriptionCatalog
             break;
         }
@@ -1096,7 +1093,7 @@ void doTheAnalysis(
 
         processReadyLoci();
 
-        if (nextLocusDescriptionIndex >= locusDescriptionCatalog.size() && locusIndicesCollectingReads.empty() && locusIndicesReadyForAnalysis.empty()) {
+        if (nextLocusDescriptionIndex >= catalogEnd && locusIndicesCollectingReads.empty() && locusIndicesReadyForAnalysis.empty()) {
             // done processing the locusDescriptionCatalog
             break;
         }
@@ -1108,7 +1105,7 @@ void doTheAnalysis(
         locusIndicesReadyForAnalysis.push_back(locusIndex);
     }
     locusIndicesCollectingReads.clear();
-    while (nextLocusDescriptionIndex < locusDescriptionCatalog.size()) {
+    while (nextLocusDescriptionIndex < catalogEnd) {
         locusIndicesReadyForAnalysis.push_back(nextLocusDescriptionIndex);
         ++nextLocusDescriptionIndex;
         if (showProgress) { ++(*progressBar); }
@@ -1222,7 +1219,7 @@ void htsLowMemStreamingSampleAnalysis(
     const bool nothingLeftToGenotype = locusDescriptionCatalog.empty();
 
     //initialize the genomeQuery object
-    GenomeQueryCollection genomeQuery(locusDescriptionCatalog);
+    auto genomeQuery = std::make_unique<GenomeQueryCollection>(locusDescriptionCatalog);
 
     // initialize the mateExtractor for caching far-away mates
     //
@@ -1249,24 +1246,34 @@ void htsLowMemStreamingSampleAnalysis(
 
     // --threads 1: serial whole-file far-away-mate prepass, then the original whole-file single-pass analysis
     // writing straight to the final JSON/VCF — no temp files, no merge, no region restriction, no cache freeze.
-    // This IS the golden serial baseline that every higher thread count must reproduce byte-for-byte.
+    // This IS the golden serial baseline whose records every higher thread count must reproduce byte-for-byte.
     // --resume checkpoints through the per-contig temp files, so --threads 1 --resume takes the per-contig
     // path below instead, with a single worker.
     if (threadCount == 1 && !programParams.resume())
     {
         htshelpers::MateExtractor mateExtractor(
             inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference(), true, farAwayMateDistanceThreshold);
+        // Whole-file streamers use all decompression threads, and the prepass validates the read file's contig
+        // order against the reference FASTA globally.
+        const unsigned htsDecompressionThreads = std::min(threadCount, 12);
         spdlog::info("Caching read pairs with distant mates");
-        prepareCache(programParams, reference, genomeQuery, mateExtractor, farAwayMateDistanceThreshold,
-                     typicalReadLength, {});
-        spdlog::info("Added {} reads to the mate cache", add_commas_at_thousands(mateExtractor.mateCacheSize()));
+        {
+            htshelpers::HtsFileStreamer prepassStreamer(
+                inputPaths.htsFile(), inputPaths.reference(), htsDecompressionThreads);
+            prepareCache(reference, *genomeQuery, mateExtractor.localCache(), farAwayMateDistanceThreshold,
+                typicalReadLength, prepassStreamer);
+        }
+        spdlog::info(
+            "Added {} reads to the mate cache", add_commas_at_thousands(mateExtractor.localCache().size()));
 
         IterativeJsonWriter jsonWriter(programParams.sample(), reference.contigInfo(), programParams.outputPaths().json(), programParams.copyCatalogFields(), programParams.genotypeQualityModel().get(), startedEpoch, runInfoJson);
         IterativeVcfWriter vcfWriter(
             programParams.sample().id(), reference, vcfHeaderContigs, programParams.outputPaths().vcf());
         GenotypingCounts counts;  // filled by doTheAnalysis; the summary is logged here, always, after it returns
-        doTheAnalysis(programParams, reference, locusDescriptionCatalog, genomeQuery, mateExtractor, bamletWriter,
-                      farAwayMateDistanceThreshold, typicalReadLength, jsonWriter, vcfWriter, {}, counts, nullptr);
+        htshelpers::HtsFileStreamer readStreamer(inputPaths.htsFile(), inputPaths.reference(), htsDecompressionThreads);
+        doTheAnalysis(programParams, reference, locusDescriptionCatalog, 0, locusDescriptionCatalog.size(),
+                      *genomeQuery, mateExtractor, bamletWriter, farAwayMateDistanceThreshold, typicalReadLength,
+                      jsonWriter, vcfWriter, counts, nullptr, readStreamer, /*showProgress=*/true);
         logGenotypingSummary(programParams, counts);
         return;
     }
@@ -1274,72 +1281,66 @@ void htsLowMemStreamingSampleAnalysis(
     const ReferenceContigInfo& contigInfo = reference.contigInfo();
     const int numContigs = std::max(1, contigInfo.numContigs());
 
-    // PARALLEL PREPASS (--threads > 1, or --resume): T workers each scan their owned whole contigs (chromosome stride
-    // c % T == w; the prepass stride scans EVERY contig because a cross-contig mate makes any contig a
-    // potential mate home) via the index, inserting far-away mates into a PRIVATE per-worker shard cache —
-    // no shared writes, no locks. The shards are key-disjoint (each read's single primary alignment is
-    // streamed by exactly one worker), so after every worker joins they are spliced into one immutable cache
-    // on the main thread by mergeAndFreeze (which throws on the never-expected duplicate key).
+    // PARALLEL PREPASS (--threads > 1, or --resume): T workers claim whole contigs one at a time from a shared
+    // longest-first queue (the prepass scans EVERY contig because a cross-contig mate makes any contig a
+    // potential mate home) and read each via the index, inserting far-away mates into a PRIVATE per-worker
+    // shard cache — no shared writes, no locks. The shards are key-disjoint (each read's single primary alignment is
+    // streamed by exactly one worker), so after every worker joins they are copied into one immutable cache
+    // on the main thread by MateCache::mergeShards (which throws on the never-expected duplicate key).
     // A resumed run with nothing left to genotype skips the prepass: there are no loci for it to find
     // mates for, and its whole-file scan is the most expensive part of an otherwise empty run.
     const int prepassWorkerCount = nothingLeftToGenotype ? 0 : std::min(threadCount, numContigs);
-    std::vector<std::unique_ptr<htshelpers::MateExtractor>> prepassShards;
-    prepassShards.reserve(prepassWorkerCount);
-    for (int w = 0; w < prepassWorkerCount; ++w)
-    {
-        prepassShards.push_back(std::make_unique<htshelpers::MateExtractor>(
-            inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference(), true, farAwayMateDistanceThreshold));
-    }
+    std::vector<htshelpers::MateCache> prepassShards(prepassWorkerCount);
     if (prepassWorkerCount > 0)
     {
         spdlog::info("Caching read pairs with distant mates");
-        std::vector<std::exception_ptr> prepassExceptions(prepassWorkerCount);
-        std::vector<std::thread> prepassWorkers;
-        prepassWorkers.reserve(prepassWorkerCount);
-        for (int w = 0; w < prepassWorkerCount; ++w)
+        // Dispatch contigs dynamically in descending contig-length order (longest-processing-time-first)
+        // so large contigs (chr1, chr2, ...) start immediately and small contigs fill the tail cleanly.
+        std::vector<int32_t> prepassContigOrder(contigInfo.numContigs());
+        for (int32_t c = 0; c < contigInfo.numContigs(); ++c)
         {
-            prepassWorkers.emplace_back([&, w]() {
-                try
-                {
-                    prepareCache(programParams, reference, genomeQuery, *prepassShards[w],
-                        farAwayMateDistanceThreshold, typicalReadLength,
-                        wholeContigRegionsForStride(contigInfo, w, threadCount));
-                }
-                catch (...)
-                {
-                    prepassExceptions[w] = std::current_exception();
-                }
+            prepassContigOrder[c] = c;
+        }
+        std::sort(prepassContigOrder.begin(), prepassContigOrder.end(),
+            [&contigInfo](int32_t a, int32_t b) {
+                const int64_t sizeA = contigInfo.getContigSize(a);
+                const int64_t sizeB = contigInfo.getContigSize(b);
+                return sizeA != sizeB ? sizeA > sizeB : a < b;
             });
-        }
-        for (std::thread& worker : prepassWorkers)
-        {
-            worker.join();
-        }
-        for (int w = 0; w < prepassWorkerCount; ++w)
-        {
-            if (prepassExceptions[w])
+
+        runWorkQueue(prepassWorkerCount, prepassContigOrder.size(), "Prepass", [&](int w, const auto& claimNext) {
+            htshelpers::HtsFileStreamer workerStreamer(
+                inputPaths.htsFile(), inputPaths.reference(), inputPaths.htsIndexFile(), 1u);
+            size_t idx = 0;
+            while (claimNext(idx))
             {
-                spdlog::error("Chromosome-stride prepass worker {} failed", w);
-                std::rethrow_exception(prepassExceptions[w]);
+                const int32_t c = prepassContigOrder[idx];
+                workerStreamer.setRegion(GenomicRegion(c, 0, contigInfo.getContigSize(c)));
+                prepareCache(reference, *genomeQuery, prepassShards[w], farAwayMateDistanceThreshold,
+                    typicalReadLength, workerStreamer);
             }
-        }
+        });
     }
 
-    // Freeze: splice the disjoint shards into one immutable cache on the main thread (happens-after every
+    // Prepass is complete; free the full-catalog interval trees and genome mask before spawning genotyping workers.
+    genomeQuery.reset();
+
+    // Freeze: copy the disjoint shards into one immutable cache on the main thread (happens-after every
     // prepass join via std::thread::join), then publish it read-only to the genotyping workers by value.
-    std::vector<htshelpers::MateExtractor*> shardPtrs;
+    std::vector<htshelpers::MateCache*> shardPtrs;
     shardPtrs.reserve(prepassShards.size());
-    for (const std::unique_ptr<htshelpers::MateExtractor>& shard : prepassShards)
+    for (htshelpers::MateCache& shard : prepassShards)
     {
-        shardPtrs.push_back(shard.get());
+        shardPtrs.push_back(&shard);
     }
-    std::shared_ptr<const htshelpers::MateCache> frozenCache = htshelpers::MateExtractor::mergeAndFreeze(shardPtrs);
+    std::shared_ptr<const htshelpers::MateCache> frozenCache = htshelpers::MateCache::mergeShards(shardPtrs);
     spdlog::info("Added {} reads to the mate cache", add_commas_at_thousands(frozenCache->size()));
 
     // PARALLEL GENOTYPING (--threads > 1, or --resume): split the position-sorted catalog into one slice per
-    // loci-bearing contig, genotype each on a chromosome-stride worker (its own FastaReference / MateExtractor
+    // loci-bearing contig, genotype each on a queue-fed worker (its own FastaReference / MateExtractor
     // over the frozen cache / region-restricted streamer) into a per-contig temp JSON+VCF, then merge the temps
-    // in ascending-contig-index order. Output is byte-identical to the threadCount==1 direct-write path: each
+    // in ascending-contig-index order. The records are byte-identical to the threadCount==1 direct-write path
+    // (with -z only after decompression: the merge writes BGZF blocks where --threads 1 writes one gzip stream): each
     // contig's loci go into one temp file in the order doTheAnalysis finishes them, the same order the
     // single whole-file sweep uses, and the temps are concatenated in contig (== coordinate) order. That order
     // is not strictly by position within a contig: a locus is finished once the reads move past its flank
@@ -1403,70 +1404,65 @@ void htsLowMemStreamingSampleAnalysis(
         }
     } tempFileRemover{ jsonPaths, vcfPaths, !programParams.resume() };
 
-    // Genotype the per-contig slices on chromosome-stride worker threads: worker w owns the contigs whose
-    // index ≡ w (mod threadCount), so each loci-bearing contig is processed by exactly one worker, and each
-    // worker writes only its own contigs' temp files (distinct paths → no file contention). Spawn at most
-    // min(threadCount, numContigs) workers; a worker that owns no loci-bearing contig simply does nothing.
-    // Each worker owns a private FastaReference + MateExtractor (the frozen cache is shared read-only by
-    // value; localCache_ and the htsFile/bam1_t seek buffers are per-worker mutable and MUST NOT be shared).
-    const int workerCount = std::min(threadCount, std::max(1, contigInfo.numContigs()));
-    std::vector<std::exception_ptr> workerExceptions(workerCount);
-    std::vector<GenotypingCounts> workerCounts(workerCount);  // per-worker tallies, summed after join
-    std::vector<std::thread> workers;
-    workers.reserve(workerCount);
-    for (int w = 0; w < workerCount; ++w)
+    // Genotype the per-contig slices on a dynamic work queue ordered by descending locus count, then contig
+    // length, then contig index: each slice is claimed by exactly one worker via an atomic index and writes only
+    // its own contig's temp files (distinct paths → no file contention). Final merge walks mergeContigIndices in
+    // ascending contig order, so the merged records are in the same order as with --threads 1 regardless of
+    // slice completion order. Each worker reuses a single FastaReference,
+    // MateExtractor (over the shared read-only frozenCache), and region-mode HtsFileStreamer across its slices.
+    std::vector<size_t> orderedSliceIndices(slices.size());
+    for (size_t i = 0; i < slices.size(); ++i)
     {
-        workers.emplace_back([&, w]() {
-            try
+        orderedSliceIndices[i] = i;
+    }
+    std::sort(orderedSliceIndices.begin(), orderedSliceIndices.end(),
+        [&slices, &contigInfo](size_t a, size_t b) {
+            const size_t lociA = slices[a].catalogEnd - slices[a].catalogBegin;
+            const size_t lociB = slices[b].catalogEnd - slices[b].catalogBegin;
+            if (lociA != lociB)
             {
-                for (const ContigGenotypingSlice& slice : slices)
-                {
-                    if (slice.contigIndex % threadCount != w)
-                    {
-                        continue;  // owned by another stride worker
-                    }
-                    LocusDescriptionCatalog subsetCatalog(locusDescriptionCatalog.begin() + slice.catalogBegin,
-                        locusDescriptionCatalog.begin() + slice.catalogEnd);
-                    GenomeQueryCollection subsetGenomeQuery(subsetCatalog);
-                    FastaReference workerReference(inputPaths.reference(), contigInfo);
-                    htshelpers::MateExtractor workerMateExtractor(inputPaths.htsFile(), inputPaths.htsIndexFile(),
-                        inputPaths.reference(), true, frozenCache, farAwayMateDistanceThreshold);
-                    // resumedContigs is const from here on, so this concurrent read needs no synchronization.
-                    const auto resumedContig = resumedContigs.find(slice.contigIndex);
-                    const bool appendToResumedContig = resumedContig != resumedContigs.end();
-                    IterativeJsonWriter jsonWriter(programParams.sample(), workerReference.contigInfo(),
-                        contigTempJsonPath(outputPrefix, slice.contigIndex), programParams.copyCatalogFields(),
-                        programParams.genotypeQualityModel().get(), startedEpoch, "",
-                        appendToResumedContig ? JsonOutputMode::kAppendAfterHeader : JsonOutputMode::kTruncate,
-                        appendToResumedContig && resumedContig->second.hasJsonRecords);
-                    IterativeVcfWriter vcfWriter(programParams.sample().id(), workerReference, vcfHeaderContigs,
-                        contigTempVcfPath(outputPrefix, slice.contigIndex),
-                        appendToResumedContig ? VcfOutputMode::kAppendAfterHeader : VcfOutputMode::kTruncate);
-                    const std::vector<GenomicRegion> streamerRegions{ slice.region };
-                    doTheAnalysis(programParams, workerReference, subsetCatalog, subsetGenomeQuery,
-                        workerMateExtractor, bamletWriter, farAwayMateDistanceThreshold, typicalReadLength,
-                        jsonWriter, vcfWriter, streamerRegions, workerCounts[w], checkpointWriter.get());
-                }
+                return lociA > lociB;
             }
-            catch (...)
-            {
-                workerExceptions[w] = std::current_exception();
-            }
+            const int64_t sizeA = contigInfo.getContigSize(slices[a].contigIndex);
+            const int64_t sizeB = contigInfo.getContigSize(slices[b].contigIndex);
+            return sizeA != sizeB ? sizeA > sizeB : slices[a].contigIndex < slices[b].contigIndex;
         });
-    }
-    for (std::thread& worker : workers)
-    {
-        worker.join();
-    }
-    // Rethrow the first worker failure (after all joins) so no merge runs on partial output.
-    for (int w = 0; w < workerCount; ++w)
-    {
-        if (workerExceptions[w])
+
+    const int workerCount = std::min(threadCount, static_cast<int>(slices.size()));
+    std::vector<GenotypingCounts> workerCounts(workerCount);  // per-worker tallies, summed after join
+    // A worker failure is rethrown after all joins, so no merge runs on partial output.
+    runWorkQueue(workerCount, orderedSliceIndices.size(), "Genotyping", [&](int w, const auto& claimNext) {
+        FastaReference workerReference(inputPaths.reference(), contigInfo);
+        htshelpers::MateExtractor workerMateExtractor(inputPaths.htsFile(), inputPaths.htsIndexFile(),
+            inputPaths.reference(), true, frozenCache, farAwayMateDistanceThreshold);
+        htshelpers::HtsFileStreamer workerStreamer(
+            inputPaths.htsFile(), inputPaths.reference(), inputPaths.htsIndexFile(), 1u);
+
+        size_t qIdx = 0;
+        while (claimNext(qIdx))
         {
-            spdlog::error("Chromosome-stride genotyping worker {} failed", w);
-            std::rethrow_exception(workerExceptions[w]);
+            const ContigGenotypingSlice& slice = slices[orderedSliceIndices[qIdx]];
+            GenomeQueryCollection subsetGenomeQuery(
+                locusDescriptionCatalog, slice.catalogBegin, slice.catalogEnd);
+            // resumedContigs is const from here on, so this concurrent read needs no synchronization.
+            const auto resumedContig = resumedContigs.find(slice.contigIndex);
+            const bool appendToResumedContig = resumedContig != resumedContigs.end();
+            IterativeJsonWriter jsonWriter(programParams.sample(), workerReference.contigInfo(),
+                contigTempJsonPath(outputPrefix, slice.contigIndex), programParams.copyCatalogFields(),
+                programParams.genotypeQualityModel().get(), startedEpoch, "",
+                appendToResumedContig ? JsonOutputMode::kAppendAfterHeader : JsonOutputMode::kTruncate,
+                appendToResumedContig && resumedContig->second.hasJsonRecords);
+            IterativeVcfWriter vcfWriter(programParams.sample().id(), workerReference, vcfHeaderContigs,
+                contigTempVcfPath(outputPrefix, slice.contigIndex),
+                appendToResumedContig ? VcfOutputMode::kAppendAfterHeader : VcfOutputMode::kTruncate);
+            workerStreamer.setRegion(slice.region);
+            doTheAnalysis(programParams, workerReference, locusDescriptionCatalog,
+                slice.catalogBegin, slice.catalogEnd, subsetGenomeQuery,
+                workerMateExtractor, bamletWriter, farAwayMateDistanceThreshold, typicalReadLength,
+                jsonWriter, vcfWriter, workerCounts[w], checkpointWriter.get(), workerStreamer,
+                /*showProgress=*/false);
         }
-    }
+    });
 
     // A contig whose loci were all finished before the interruption has a temp file kept from the
     // interrupted run but no genotyping slice, so no worker opened and closed it. Close it here (appending
@@ -1497,8 +1493,8 @@ void htsLowMemStreamingSampleAnalysis(
     // RunStats is built only now, once all genotyping has finished, so its Completed time is the true end of the
     // run rather than one worker's local finish time.
     mergeRegionJsonFiles(programParams.outputPaths().json(), jsonPaths, runInfoJson,
-        formatAsTopLevelValue(buildRunStatsRecord(startedEpoch, true)));
-    mergeRegionVcfFiles(programParams.outputPaths().vcf(), vcfPaths);
+        formatAsTopLevelValue(buildRunStatsRecord(startedEpoch, true)), threadCount);
+    mergeRegionVcfFiles(programParams.outputPaths().vcf(), vcfPaths, threadCount);
     if (programParams.resume())
     {
         // The final output is complete, so the checkpoint can go: the processed-loci list first, then the

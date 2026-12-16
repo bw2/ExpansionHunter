@@ -50,14 +50,16 @@ void initializeGenomeMask(GenomeMask& genomeMask, vector<unique_ptr<locus::Locus
 
 // Used only by optimized-streaming mode, which gives a locus only the read pairs with a read inside the locus and its
 // flanks. OfftargetRegions are left out: loci that use them collect their reads the way seeking mode does.
-void initializeGenomeMask(GenomeMask& genomeMask, const LocusDescriptionCatalog& locusDescriptions)
+void initializeGenomeMask(
+    GenomeMask& genomeMask, const LocusDescriptionCatalog& locusDescriptions, size_t beginIdx, size_t endIdx)
 {
-    for (const auto& locusDescription : locusDescriptions)
+    for (size_t i = beginIdx; i < endIdx; ++i)
     {
-       genomeMask.addRegion(
-               locusDescription.locusContigIndex(),
-               locusDescription.locusAndFlanksStart(),
-               locusDescription.locusAndFlanksEnd());
+        const auto& locusDescription = locusDescriptions[i];
+        genomeMask.addRegion(
+            locusDescription.locusContigIndex(),
+            locusDescription.locusAndFlanksStart(),
+            locusDescription.locusAndFlanksEnd());
     }
 }
 }
@@ -69,9 +71,15 @@ GenomeQueryCollection::GenomeQueryCollection(vector<unique_ptr<LocusAnalyzer>>& 
 }
 
 GenomeQueryCollection::GenomeQueryCollection(const LocusDescriptionCatalog& locusDescriptions)
-    : analyzerFinder(locusDescriptions)
+    : GenomeQueryCollection(locusDescriptions, 0, locusDescriptions.size())
 {
-    initializeGenomeMask(targetRegionMask, locusDescriptions);
+}
+
+GenomeQueryCollection::GenomeQueryCollection(
+    const LocusDescriptionCatalog& locusDescriptions, size_t beginIdx, size_t endIdx)
+    : analyzerFinder(locusDescriptions, beginIdx, endIdx)
+{
+    initializeGenomeMask(targetRegionMask, locusDescriptions, beginIdx, endIdx);
 }
 
 }

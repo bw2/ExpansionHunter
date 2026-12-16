@@ -23,6 +23,10 @@
 #include <algorithm>
 #include <iostream>
 
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #include "Details.hh"
 
 namespace graphalign
@@ -43,7 +47,6 @@ namespace dagAligner
         const Score gapExt_;
 
         PaddedAlignMatrix<step> v_;
-        PaddedAlignMatrix<step> g_;
         PaddedAlignMatrix<step> f_;
         PaddedAlignMatrix<step> e_;
 
@@ -166,48 +169,41 @@ namespace dagAligner
                 {
                     continue;
                 }
-                alignmentPenalties_[tc].resize((qLen + step - 1) / step * step, 0);
-                for (int q = 0; q < qLen; q += step)
+                alignmentPenalties_[tc].resize(qLen);
+                for (int q = 0; q < qLen; ++q)
                 {
-                    computeAlignPenalties(q, tc, &alignmentPenalties_[tc].front() + q);
+                    alignmentPenalties_[tc][q] = penaltyMatrix_(query_[q], tc);
                 }
             }
 
-            v_.reset(qLen, tLen);
-            g_.reset(qLen, tLen);
-            f_.reset(qLen, tLen);
-            e_.reset(qLen, tLen);
+            v_.resizeNoFill(qLen, tLen);
+            f_.resizeNoFill(qLen, tLen);
+            e_.resizeNoFill(qLen, tLen);
 
-            // top left must be 0 and never change
-            if (v_.at(-1, -1))
-            {
-                throw std::logic_error("Incorrectly initialized v_");
-            }
-            if (g_.at(-1, -1))
-            {
-                throw std::logic_error("Incorrectly initialized g_");
-            }
-            if (f_.at(-1, -1))
-            {
-                throw std::logic_error("Incorrectly initialized f_");
-            }
-            if (e_.at(-1, -1))
-            {
-                throw std::logic_error("Incorrectly initialized e_");
-            }
+            // Top-left sentinel must be 0.
+            v_.at(-1, -1) = 0;
+            f_.at(-1, -1) = 0;
+            e_.at(-1, -1) = 0;
 
-            // first column penalises for deletion
+            // First column (q == -1) penalizes for deletion when penalizeMove is true.
+            // e_.at(-1, t) must be SCORE_MIN for t >= 0 because isDeletion(-1, t, p) reads e_.at(-1, p).
+            const Score gapOpenExt = static_cast<Score>(gapOpen_ + gapExt_);
             for (int t = 0; t < tLen; ++t)
             {
+                e_.at(-1, t) = SCORE_MIN;
                 if (penalizeMove)
                 {
+                    Score vt = SCORE_MIN;
+                    Score ft = SCORE_MIN;
                     for (EdgeMap::OffsetEdges::const_iterator prevNodeIndexIt = edgeMap.prevNodesBegin(t);
                          prevNodeIndexIt != edgeMap.prevNodesEnd(t); ++prevNodeIndexIt)
                     {
                         const int p = *prevNodeIndexIt;
-                        v_.at(-1, t) = std::max(v_.at(-1, t), Score(v_.at(-1, p) + gapOpen_ + gapExt_));
-                        f_.at(-1, t) = std::max(v_.at(-1, t), Score(f_.at(-1, p) + gapOpen_ + gapExt_));
+                        vt = std::max(vt, static_cast<Score>(v_.at(-1, p) + gapOpenExt));
+                        ft = std::max(vt, static_cast<Score>(f_.at(-1, p) + gapOpenExt));
                     }
+                    v_.at(-1, t) = vt;
+                    f_.at(-1, t) = ft;
                 }
                 else
                 {
@@ -216,146 +212,194 @@ namespace dagAligner
                 }
             }
 
-            // first row penalizes for insertion
-            for (int q = 0; q < queryLen(); ++q)
+            // First row (t == -1) penalizes for insertion.
+            Score rowVal = 0;
+            Score* vRowNeg1 = v_.row(0, -1);
+            Score* eRowNeg1 = e_.row(0, -1);
+            for (int q = 0; q < qLen; ++q)
             {
-                v_.at(q, -1) = v_.at(q - 1, -1) + gapOpen_ + gapExt_;
-                e_.at(q, -1) = e_.at(q - 1, -1) + gapOpen_ + gapExt_;
+                rowVal = static_cast<Score>(rowVal + gapOpenExt);
+                vRowNeg1[q] = rowVal;
+                eRowNeg1[q] = rowVal;
             }
         }
 
         // __attribute((noinline))
         void fill(const EdgeMap& edgeMap)
         {
-            const int qLen = query_.size();
-            const int tLen = target_.size();
+            const int qLen = static_cast<int>(query_.size());
+            const int tLen = static_cast<int>(target_.size());
+            const Score gapExt = gapExt_;
+            const Score gapOpenExt = static_cast<Score>(gapOpen_ + gapExt_);
+#if defined(__ARM_NEON) || defined(__aarch64__)
+            const bool useNeonPrefixF = (gapOpen_ <= 0 && gapExt_ <= 0 && gapExt_ >= -4096 && gapOpen_ >= -4096);
+            const int16x8_t vGapExt = vdupq_n_s16(gapExt);
+            const int16x8_t vGapOpenExt = vdupq_n_s16(gapOpenExt);
+            const int16x8_t vGapExt2 = vdupq_n_s16(static_cast<Score>(gapExt * 2));
+            const int16x8_t vGapExt4 = vdupq_n_s16(static_cast<Score>(gapExt * 4));
+            const int16x8_t vNegInf = vdupq_n_s16(SCORE_MIN);
+#endif
 
             for (int t = 0; t < tLen; ++t)
             {
                 const typename PenaltyMatrix::TargetChar tc = target_[t];
-                const Score* const penalties = &alignmentPenalties_[tc].front();
-                for (EdgeMap::OffsetEdges::const_iterator prevNodeIndexIt = edgeMap.prevNodesBegin(t);
-                     edgeMap.prevNodesEnd(t) != prevNodeIndexIt; ++prevNodeIndexIt)
+                const Score* __restrict__ const penalties = alignmentPenalties_[tc].data();
+                Score* __restrict__ const eDst = e_.row(0, t);
+                Score* __restrict__ const vDst = v_.row(0, t);
+
+                EdgeMap::OffsetEdges::const_iterator prevIt = edgeMap.prevNodesBegin(t);
+                const EdgeMap::OffsetEdges::const_iterator prevEnd = edgeMap.prevNodesEnd(t);
+
+                if (prevIt == prevEnd)
                 {
-                    const int p = *prevNodeIndexIt;
-                    for (int q = 0; q < qLen; q += step)
+                    for (int q = 0; q < qLen; ++q)
                     {
-                        recomputeForDeletion(q, t, p);
-                        recomputeForAlign(q, t, p, penalties + q);
+                        eDst[q] = SCORE_MIN;
+                        vDst[q] = SCORE_MIN;
+                    }
+                    recomputeForInsertionScalar(qLen, t);
+                    continue;
+                }
+
+                const int p0 = *prevIt;
+                ++prevIt;
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+                if (prevIt == prevEnd && useNeonPrefixF)
+                {
+                    // Single-predecessor fused NEON pass: computes E, G, V_in, Kogge-Stone prefix F, and V_out
+                    // in one sequential pass with zero g_ matrix and zero V_in store-reload traffic.
+                    const Score* __restrict__ const ep = e_.row(0, p0);
+                    const Score* __restrict__ const vp = v_.row(0, p0);
+                    const Score* __restrict__ const vpLeft = v_.row(-1, p0);
+                    Score* __restrict__ const fDst = f_.row(0, t);
+
+                    Score fPrev = f_.at(-1, t);
+                    Score vPrevScalar = v_.at(-1, t);
+                    int16x8_t vPrevVec = vdupq_n_s16(vPrevScalar);
+
+                    int q = 0;
+                    for (; q + 8 <= qLen; q += 8)
+                    {
+                        const int16x8_t epVec = vld1q_s16(ep + q);
+                        const int16x8_t vpVec = vld1q_s16(vp + q);
+                        const int16x8_t vpLeftVec = vld1q_s16(vpLeft + q);
+                        const int16x8_t penVec = vld1q_s16(penalties + q);
+
+                        const int16x8_t eVal = vmaxq_s16(vaddq_s16(epVec, vGapExt), vaddq_s16(vpVec, vGapOpenExt));
+                        vst1q_s16(eDst + q, eVal);
+
+                        const int16x8_t gVal = vaddq_s16(vpLeftVec, penVec);
+                        const int16x8_t vIn = vmaxq_s16(gVal, eVal);
+
+                        // Horizontal insertion recurrence (exact since gapOpen_ <= 0):
+                        // f[k] = max(v_in[k-1] + gapOpenExt, f[k-1] + gapExt)
+                        const int16x8_t vInLeft = vextq_s16(vPrevVec, vIn, 7);
+                        int16x8_t fVec = vqaddq_s16(vInLeft, vGapOpenExt);
+                        const Score carry0 = static_cast<Score>(fPrev + gapExt);
+                        const Score lane0 = vgetq_lane_s16(fVec, 0);
+                        if (carry0 > lane0)
+                        {
+                            fVec = vsetq_lane_s16(carry0, fVec, 0);
+                        }
+
+                        fVec = vmaxq_s16(fVec, vqaddq_s16(vextq_s16(vNegInf, fVec, 7), vGapExt));
+                        fVec = vmaxq_s16(fVec, vqaddq_s16(vextq_s16(vNegInf, fVec, 6), vGapExt2));
+                        fVec = vmaxq_s16(fVec, vqaddq_s16(vextq_s16(vNegInf, fVec, 4), vGapExt4));
+                        vst1q_s16(fDst + q, fVec);
+
+                        const int16x8_t vOut = vmaxq_s16(vIn, fVec);
+                        vst1q_s16(vDst + q, vOut);
+
+                        vPrevVec = vOut;
+                        fPrev = vgetq_lane_s16(fVec, 7);
+                    }
+                    vPrevScalar = vgetq_lane_s16(vPrevVec, 7);
+
+                    for (; q < qLen; ++q)
+                    {
+                        const Score eExt = static_cast<Score>(ep[q] + gapExt);
+                        const Score eOpen = static_cast<Score>(vp[q] + gapOpenExt);
+                        const Score eVal = eExt > eOpen ? eExt : eOpen;
+                        eDst[q] = eVal;
+
+                        const Score gVal = static_cast<Score>(vpLeft[q] + penalties[q]);
+                        const Score vIn = gVal > eVal ? gVal : eVal;
+
+                        const Score fExt = static_cast<Score>(fPrev + gapExt);
+                        const Score fOpen = static_cast<Score>(vPrevScalar + gapOpenExt);
+                        fPrev = fExt > fOpen ? fExt : fOpen;
+                        fDst[q] = fPrev;
+
+                        vPrevScalar = vIn > fPrev ? vIn : fPrev;
+                        vDst[q] = vPrevScalar;
+                    }
+                    continue;
+                }
+#endif
+
+                // First predecessor: direct write into eDst and vDst (no g_ matrix, no prior load).
+                {
+                    const Score* __restrict__ const ep = e_.row(0, p0);
+                    const Score* __restrict__ const vp = v_.row(0, p0);
+                    const Score* __restrict__ const vpLeft = v_.row(-1, p0);
+                    for (int q = 0; q < qLen; ++q)
+                    {
+                        const Score eExt = static_cast<Score>(ep[q] + gapExt);
+                        const Score eOpen = static_cast<Score>(vp[q] + gapOpenExt);
+                        const Score eVal = eExt > eOpen ? eExt : eOpen;
+                        eDst[q] = eVal;
+                        const Score gVal = static_cast<Score>(vpLeft[q] + penalties[q]);
+                        vDst[q] = gVal > eVal ? gVal : eVal;
                     }
                 }
 
-                for (int q = 0; q < qLen; q += step)
+                // Additional predecessors (rare DAG join rows).
+                for (; prevIt != prevEnd; ++prevIt)
                 {
-                    consolidate(q, t);
+                    const int p = *prevIt;
+                    const Score* __restrict__ const ep = e_.row(0, p);
+                    const Score* __restrict__ const vp = v_.row(0, p);
+                    const Score* __restrict__ const vpLeft = v_.row(-1, p);
+                    for (int q = 0; q < qLen; ++q)
+                    {
+                        const Score eExt = static_cast<Score>(ep[q] + gapExt);
+                        const Score eOpen = static_cast<Score>(vp[q] + gapOpenExt);
+                        const Score eNew = eExt > eOpen ? eExt : eOpen;
+                        const Score eBest = eNew > eDst[q] ? eNew : eDst[q];
+                        eDst[q] = eBest;
+                        const Score gNew = static_cast<Score>(vpLeft[q] + penalties[q]);
+                        const Score vBest = gNew > eBest ? gNew : eBest;
+                        if (vBest > vDst[q])
+                        {
+                            vDst[q] = vBest;
+                        }
+                    }
                 }
-                recomputeForInsertion(qLen, t);
+
+                recomputeForInsertionScalar(qLen, t);
             }
         }
 
-        // __attribute((noinline))
-        void computeAlignPenalties(int q, typename PenaltyMatrix::TargetChar tc, Score penalties[step])
+        // Register-carried scalar insertion recurrence (used on multi-predecessor join rows or non-NEON builds).
+        void recomputeForInsertionScalar(int qLen, int t)
         {
-            const typename PenaltyMatrix::QueryChar* query = &query_[q];
-            // Only the lanes that correspond to real query bases may be read. init() over-allocates
-            // query_ to a whole number of lanes but leaves its SIZE at the true query length, so when
-            // the query length is not a multiple of `step` the final block's trailing lanes lie past
-            // the vector's size: allocated, but not constructed. Reading them is undefined behaviour
-            // (indeterminate values) and trips AddressSanitizer's container-overflow check, which makes
-            // the whole graph-realignment path unrunnable under ASan.
-            const int lanesInQuery = std::min(step, static_cast<int>(query_.size()) - q);
-            for (int i = 0; i < lanesInQuery; ++i)
-            {
-                penalties[i] = penaltyMatrix_(query[i], tc);
-            }
-            // The remaining lanes are padding columns of the padded matrix. fill() writes them, but
-            // nothing ever propagates them back into a real column (padding sits above the last real
-            // query offset, and both the insertion and deletion recurrences only ever move away from
-            // it), so any defined value works and the alignment result is unchanged.
-            for (int i = lanesInQuery; i < step; ++i)
-            {
-                penalties[i] = 0;
-            }
-        }
+            Score* __restrict__ const v = v_.row(0, t);
+            Score* __restrict__ const f = f_.row(0, t);
+            const Score gapExt = gapExt_;
+            const Score gapOpenExt = static_cast<Score>(gapOpen_ + gapExt_);
+            Score fPrev = f_.at(-1, t);
+            Score vPrev = v_.at(-1, t);
 
-        // __attribute((noinline))
-        void recomputeForAlign(int q, int t, int p, const Score penalties[step])
-        {
-            Score tmp[step];
-            Score* v = v_.row(q - 1, p);
-            for (int i = 0; i < step; ++i)
-            {
-                tmp[i] = v[i] + penalties[i];
-            }
-
-            Score* g = g_.row(q, t);
-            for (int i = 0; i < step; ++i)
-            {
-                g[i] = g[i] > tmp[i] ? g[i] : tmp[i];
-            }
-        }
-
-        // __attribute((noinline))
-        void recomputeForDeletion(int q, int t, int p)
-        {
-            Score* ep = e_.row(q, p);
-            Score tmpEp[step];
-            for (int i = 0; i < step; ++i)
-            {
-                tmpEp[i] = ep[i] + gapExt_;
-            }
-
-            Score* vp = v_.row(q, p);
-            Score tmpVp[step];
-            for (int i = 0; i < step; ++i)
-            {
-                tmpVp[i] = vp[i] + gapOpen_ + gapExt_;
-            }
-
-            Score tmp[step];
-            for (int i = 0; i < step; ++i)
-            {
-                tmp[i] = tmpEp[i] > tmpVp[i] ? tmpEp[i] : tmpVp[i];
-            }
-
-            Score* e = e_.row(q, t);
-            for (int i = 0; i < step; ++i)
-            {
-                e[i] = e[i] > tmp[i] ? e[i] : tmp[i];
-            }
-        }
-
-        // __attribute((noinline))
-        void recomputeForInsertion(int qLen, int t)
-        {
-            Score* v = v_.row(0, t);
-            Score* f = f_.row(0, t);
-            Score* fp = f_.row(-1, t);
-            Score* vp = v_.row(-1, t);
-
-            // cannot be vectorized since insertion is computed horisontally
             for (int i = 0; i < qLen; ++i)
             {
-                f[i] = std::max<Score>(f[i], std::max<Score>((fp[i] + gapExt_), (vp[i] + gapOpen_ + gapExt_)));
-                v[i] = std::max(v[i], f[i]);
-            }
-        }
-
-        // __attribute((noinline))
-        void consolidate(int q, int t)
-        {
-            Score tmp[step];
-            Score* e = e_.row(q, t);
-            Score* g = g_.row(q, t);
-            for (int i = 0; i < step; ++i)
-            {
-                tmp[i] = g[i] > e[i] ? g[i] : e[i];
-            }
-
-            Score* v = v_.row(q, t);
-            for (int i = 0; i < step; ++i)
-            {
-                v[i] = v[i] > tmp[i] ? v[i] : tmp[i];
+                const Score fExt = static_cast<Score>(fPrev + gapExt);
+                const Score fOpen = static_cast<Score>(vPrev + gapOpenExt);
+                fPrev = fExt > fOpen ? fExt : fOpen;
+                f[i] = fPrev;
+                const Score vCur = v[i];
+                vPrev = vCur > fPrev ? vCur : fPrev;
+                v[i] = vPrev;
             }
         }
 

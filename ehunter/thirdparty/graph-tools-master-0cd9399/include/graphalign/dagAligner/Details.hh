@@ -211,6 +211,13 @@ namespace dagAligner
             std::fill(matrix_.begin() + 1, matrix_.end(), SCORE_MIN);
         }
 
+        void resizeNoFill(std::size_t qLen, std::size_t tLen)
+        {
+            // + 1 for gap row and gap column
+            rowLen_ = qLen + 1;
+            matrix_.resize(paddedRowLen() * (tLen + 1));
+        }
+
         int paddedRowLen() const { return 1 + (rowLen_ - 1 + pad - 1) / pad * pad; }
         int rowLen() const { return rowLen_; }
         Score at(int q, int t) const { return *(cellOneOne() + t * paddedRowLen() + q); }

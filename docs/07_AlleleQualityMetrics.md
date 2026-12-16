@@ -200,11 +200,11 @@ These four fields are added to each allele object:
 | Field | Meaning |
 |-------|---------|
 | `PredictedLengthCorrectionFactor` | Estimated `called_size / true_size` where `pOk < 0.5`; 1 elsewhere. |
-| `pOk` | Probability the call is close to the true size. |
+| `pOk` | Probability the call is close to the true size (for a diploid homozygous call's single entry, the shorter truth allele; see below). |
 | `pTooShort` | Probability the call under-estimates the true size. |
 | `pTooLong` | Probability the call over-estimates the true size. |
 
-`pOk + pTooShort + pTooLong` sum to 1 (up to rounding).
+`pOk + pTooShort + pTooLong` sum to 1 (up to rounding). On a diploid homozygous call, ExpansionHunter emits a single `AlleleQualityMetrics` entry, whereas heterozygous calls have two entries with per-allele predictions. The embedded model was trained to compare that single entry with the shorter of the two truth alleles only, so it does not flag a missed longer allele: a `10/10` call on a `10/50` sample was a correct (OK) training example, with no length correction. A high `pOk` on a homozygous call therefore does not mean that neither truth allele was missed.
 
 These four fields are not generated for `RareRepeat` variants at loci that specify `OfftargetRegions` in the catalog,
 the only variants whose genotypes count in-repeat read pairs from those regions. The model was trained without such

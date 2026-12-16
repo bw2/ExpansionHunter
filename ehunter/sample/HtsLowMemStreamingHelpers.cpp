@@ -794,7 +794,7 @@ bool trySplitHomozygousFastPathTracts(
 
 
 bool processLocusFast(
-    const ProgramParameters& params, Reference& reference, LocusDescription& locusDescription,
+    const ProgramParameters& params, Reference& reference, const LocusDescription& locusDescription,
     const std::vector<std::shared_ptr<FullReadPair>>& readPairs, bool reservoirSampled, int typicalReadLength,
     IterativeJsonWriter& jsonWriter, IterativeVcfWriter& vcfWriter) {
 
@@ -824,7 +824,7 @@ bool processLocusFast(
         return false;
     }
 
-    if (locusDescription.referenceRegions().size() != 1) {
+    if (locusDescription.numReferenceRegions() != 1) {
         // fast processing is only implemented for loci with a single repeat region
         return false;
     }
@@ -837,7 +837,7 @@ bool processLocusFast(
         // fast processing only handles repeat variants; SmallVariant loci must go through full genotyping
         return false;
     }
-    const auto& locusReferenceRegion = locusDescription.referenceRegions().front();
+    const GenomicRegion locusReferenceRegion = locusDescription.referenceRegion(0);
     const auto repeatNodeId = locusSpec.variantSpecs().front().nodes().front();
     const string& locusMotif = locusSpec.regionGraph().nodeSeq(repeatNodeId);
     const int locusMotifSize = locusMotif.size();
@@ -1111,7 +1111,7 @@ bool processLocusFast(
     const LocusStats& locusStats = locusStatsCalculator.estimate(params.sample().sex());
     LocusFindings locusFindings(locusStats);
 
-    const auto& variantId = locusDescription.variantIds().front(); // Access the first and only variant ID
+    const std::string& variantId = locusDescription.variantId(0); // Access the first and only variant ID
 
 	const CountTable countsOfSpanningReads = countReadsByRepeatSizeInUnits(allele_size_spanning_read_votes, locusMotifSize);
 	// one-flank-anchored reads; see read loop above
@@ -1587,7 +1587,7 @@ bool writeZeroCoverageRecord(
         // extendFlanks=false. The flankless graph build is unsupported for multi-region loci (interruptions
         // or multiple repeats) and corrupts the blueprint there, so those fall back to the flank-extending
         // decode (a small reference read), which matches seeking exactly.
-        const bool extendFlanks = locusDescription.referenceRegions().size() != 1;
+        const bool extendFlanks = locusDescription.numReferenceRegions() != 1;
         LocusSpecification locusSpec
             = decodeLocusSpecification(locusDescription, reference, params.heuristics(), extendFlanks);
 

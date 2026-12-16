@@ -340,10 +340,10 @@ LocusSpecification decodeLocusSpecification(
         {
             if (doesFeatureDefineVariant(feature.type))
             {
-                const GenomicRegion& referenceRegion = locusDescription.referenceRegions().at(variantIndex);
+                const GenomicRegion referenceRegion = locusDescription.referenceRegion(variantIndex);
 
                 VariantTypeFromUser variantDescription = locusDescription.variantTypesFromUser().at(variantIndex);
-                const string& variantId = locusDescription.variantIds().at(variantIndex);
+                const string& variantId = locusDescription.variantId(variantIndex);
                 VariantType variantType = determineVariantType(feature.type);
                 VariantSubtype variantSubtype
                     = determineVariantSubtype(feature.type, variantDescription, referenceRegion);

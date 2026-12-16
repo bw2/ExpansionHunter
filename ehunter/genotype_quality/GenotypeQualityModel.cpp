@@ -8,9 +8,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <istream>
+#include <limits>
+#include <sstream>
 #include <stdexcept>
+#include <streambuf>
+#include <unordered_map>
 
+#include <boost/iostreams/device/array.hpp>
+#include <boost/iostreams/filter/gzip.hpp>
+#include <boost/iostreams/filtering_stream.hpp>
 #include <zlib.h>
+
+#include "genotype_quality/GenotypeQualityFeatures.hh"
 
 // Basename of the embedded model file, injected by CMake (see ehunter/CMakeLists.txt). Fallback keeps
 // the file compilable in builds that don't define it.
@@ -38,33 +48,49 @@ static std::string modelVersionFromPath(const std::string& path)
     return name;
 }
 
-double Tree::eval(const std::vector<double>& x) const
+// Softmax of three logits, shifted by their max for numerical stability.
+static std::array<double, 3> softmax3(const std::array<double, 3>& z)
 {
-    int n = 0;
-    // Bounded by node count; a leaf terminates. Malformed (cyclic) trees are
-    // rejected at load time, so this cannot loop forever on a valid model.
-    while (!nodes[n].isLeaf)
+    const double m = std::max({z[0], z[1], z[2]});
+    std::array<double, 3> p;
+    double sum = 0.0;
+    for (int c = 0; c < 3; ++c)
     {
-        const TreeNode& node = nodes[n];
-        const double xv = x[node.feature];
-        if (std::isnan(xv))
-        {
-            n = node.missingLeft ? node.left : node.right;
-        }
-        else
-        {
-            n = (xv <= node.threshold) ? node.left : node.right;
-        }
+        p[c] = std::exp(z[c] - m);
+        sum += p[c];
     }
-    return nodes[n].value;
+    for (int c = 0; c < 3; ++c)
+    {
+        p[c] /= sum;
+    }
+    return p;
+}
+
+double CompactForest::evalTree(std::size_t treeIndex, const double* x) const
+{
+    const CompactTreeNode* base = nodes.data() + treeOffsets[treeIndex];
+    uint16_t n = 0;
+    for (;;)
+    {
+        const CompactTreeNode& node = base[n];
+        if (node.isLeaf())
+        {
+            return node.valueOrThreshold;
+        }
+        const double xv = x[node.feature];
+        const bool goLeft = std::isnan(xv) ? node.missingLeft() : (xv <= node.valueOrThreshold);
+        n = goLeft ? node.left : node.right;
+    }
 }
 
 double QHead::predictT(const std::vector<double>& x) const
 {
     double t = baseline;
-    for (const Tree& tree : trees)
+    const double* xp = x.data();
+    const std::size_t nTrees = forest.treeOffsets.size();
+    for (std::size_t i = 0; i < nTrees; ++i)
     {
-        t += tree.eval(x);
+        t += forest.evalTree(i, xp);
     }
     return t;
 }
@@ -96,29 +122,39 @@ double Isotonic::apply(double v) const
     return y[lo] + frac * (y[hi] - y[lo]);
 }
 
-std::array<double, 3> DirectionHead::predictProba(const std::vector<double>& x) const
+std::array<double, 3> LogitCalibrator::apply(const std::array<double, 3>& rawLogits) const
+{
+    std::array<double, 3> z = b;
+    for (int c = 0; c < 3; ++c)
+    {
+        z[c] += rawLogits[0] * W[0][c] + rawLogits[1] * W[1][c] + rawLogits[2] * W[2][c];
+    }
+    return softmax3(z);
+}
+
+std::array<double, 3> DirectionHead::predictRawLogits(const std::vector<double>& x) const
 {
     std::array<double, 3> raw = baseline;
-    for (const std::array<Tree, 3>& triple : trees)
+    const double* xp = x.data();
+    const std::size_t nTrees = forest.treeOffsets.size();
+    for (std::size_t i = 0; i < nTrees; i += 3)
     {
-        for (int c = 0; c < 3; ++c)
-        {
-            raw[c] += triple[c].eval(x);
-        }
+        raw[0] += forest.evalTree(i, xp);
+        raw[1] += forest.evalTree(i + 1, xp);
+        raw[2] += forest.evalTree(i + 2, xp);
     }
+    return raw;
+}
 
-    // Softmax (shift by max for numerical stability).
-    const double m = std::max({raw[0], raw[1], raw[2]});
-    std::array<double, 3> p;
-    double sum = 0.0;
-    for (int c = 0; c < 3; ++c)
+std::array<double, 3> DirectionHead::predictProbaAndRaw(
+    const std::vector<double>& x, std::array<double, 3>& rawProbaOut) const
+{
+    const std::array<double, 3> raw = predictRawLogits(x);
+    rawProbaOut = softmax3(raw);
+
+    if (logitCalibrator.enabled)
     {
-        p[c] = std::exp(raw[c] - m);
-        sum += p[c];
-    }
-    for (int c = 0; c < 3; ++c)
-    {
-        p[c] /= sum;
+        return logitCalibrator.apply(raw);
     }
 
     // Per-class isotonic calibration, then renormalize onto the simplex (matching
@@ -127,7 +163,7 @@ std::array<double, 3> DirectionHead::predictProba(const std::vector<double>& x) 
     double calSum = 0.0;
     for (int c = 0; c < 3; ++c)
     {
-        cal[c] = std::min(1.0, std::max(0.0, calibrators[c].apply(p[c])));
+        cal[c] = std::min(1.0, std::max(0.0, calibrators[c].apply(rawProbaOut[c])));
         calSum += cal[c];
     }
     std::array<double, 3> out;
@@ -145,91 +181,41 @@ std::array<double, 3> DirectionHead::predictProba(const std::vector<double>& x) 
     return out;
 }
 
-AllelePrediction GenotypeQualityModel::predict(const GenotypingRegimeModel& genotypingRegime, const std::vector<double>& x) const
+AllelePrediction GenotypeQualityModel::predict(
+    const GenotypingRegimeModel& genotypingRegime, const std::vector<double>& x,
+    bool skipQMedianIfConfident) const
 {
     AllelePrediction prediction;
-    prediction.lengthCorrectionFactor = std::exp(genotypingRegime.qMedian.predictT(x));
-    const std::array<double, 3> proba = genotypingRegime.direction.predictProba(x);
+    std::array<double, 3> rawProba;
+    const std::array<double, 3> proba = genotypingRegime.direction.predictProbaAndRaw(x, rawProba);
     // proba is in the model's stored class order; relabel by the resolved positions.
-    prediction.pOk = proba[genotypingRegime.direction.posOk];
-    prediction.pTooLong = proba[genotypingRegime.direction.posTooLong];
-    prediction.pTooShort = proba[genotypingRegime.direction.posTooShort];
+    const int posOk = genotypingRegime.direction.posOk;
+    const int posTooLong = genotypingRegime.direction.posTooLong;
+    const int posTooShort = genotypingRegime.direction.posTooShort;
+    prediction.pOk = proba[posOk];
+    prediction.pTooLong = proba[posTooLong];
+    prediction.pTooShort = proba[posTooShort];
+    if (skipQMedianIfConfident && (std::round(prediction.pOk * 1000.0) / 1000.0) >= 0.5)
+    {
+        prediction.lengthCorrectionFactor = 1.0;
+    }
+    else if (genotypingRegime.qMedian.usesDirectionRawProba)
+    {
+        std::vector<double> stacked(x);
+        stacked.push_back(rawProba[posOk]);
+        stacked.push_back(rawProba[posTooLong]);
+        stacked.push_back(rawProba[posTooShort]);
+        prediction.lengthCorrectionFactor = std::exp(genotypingRegime.qMedian.predictT(stacked));
+    }
+    else
+    {
+        prediction.lengthCorrectionFactor = std::exp(genotypingRegime.qMedian.predictT(x));
+    }
     return prediction;
 }
 
 namespace
 {
-
-Tree parseTree(const nlohmann::json& jt)
-{
-    Tree tree;
-    const nlohmann::json& jnodes = jt.at("nodes");
-    tree.nodes.reserve(jnodes.size());
-    for (const nlohmann::json& jn : jnodes)
-    {
-        TreeNode node;
-        if (jn.value("leaf", false))
-        {
-            node.isLeaf = true;
-            node.value = jn.at("value").get<double>();
-        }
-        else
-        {
-            node.isLeaf = false;
-            node.feature = jn.at("feature").get<int>();
-            node.threshold = jn.at("threshold").get<double>();
-            node.missingLeft = jn.at("missing_left").get<bool>();
-            node.left = jn.at("left").get<int>();
-            node.right = jn.at("right").get<int>();
-        }
-        tree.nodes.push_back(node);
-    }
-    if (tree.nodes.empty())
-    {
-        throw std::runtime_error("genotype-quality model: tree with no nodes");
-    }
-    // Validate child indices and acyclicity (children strictly greater than parent
-    // is not required by sklearn, so just bound-check and reject self/empty cycles
-    // by ensuring every internal node points to in-range distinct children).
-    const int count = static_cast<int>(tree.nodes.size());
-    for (int i = 0; i < count; ++i)
-    {
-        const TreeNode& node = tree.nodes[i];
-        if (node.isLeaf)
-        {
-            continue;
-        }
-        if (node.left < 0 || node.left >= count || node.right < 0 || node.right >= count
-            || node.left == i || node.right == i)
-        {
-            throw std::runtime_error("genotype-quality model: tree child index out of range");
-        }
-    }
-    return tree;
-}
-
-QHead parseQHead(const nlohmann::json& jq)
-{
-    QHead head;
-    head.baseline = jq.at("baseline").get<double>();
-    for (const nlohmann::json& jt : jq.at("trees"))
-    {
-        head.trees.push_back(parseTree(jt));
-    }
-    return head;
-}
-
-Isotonic parseIsotonic(const nlohmann::json& ji)
-{
-    Isotonic iso;
-    iso.x = ji.at("x").get<std::vector<double>>();
-    iso.y = ji.at("y").get<std::vector<double>>();
-    if (iso.x.size() != iso.y.size())
-    {
-        throw std::runtime_error("genotype-quality model: isotonic x/y length mismatch");
-    }
-    return iso;
-}
 
 // Resolves the position of a required class label within the direction head's
 // explicit `classes` array. Throws if it is absent (which also rejects duplicate
@@ -244,63 +230,85 @@ int classPosition(const std::vector<std::string>& classes, const std::string& na
     return static_cast<int>(it - classes.begin());
 }
 
-DirectionHead parseDirectionHead(const nlohmann::json& jd)
+struct PendingNode
 {
-    DirectionHead head;
-    const std::vector<double> baseline = jd.at("baseline").get<std::vector<double>>();
-    if (baseline.size() != 3)
+    bool isLeaf = false;
+    bool hasValue = false;
+    bool hasFeature = false;
+    bool hasThreshold = false;
+    bool hasMissingLeft = false;
+    bool hasLeft = false;
+    bool hasRight = false;
+
+    double value = 0.0;
+    double threshold = 0.0;
+    int feature = -1;
+    bool missingLeft = false;
+    int left = -1;
+    int right = -1;
+};
+
+void appendPendingTreeToForest(const std::vector<PendingNode>& rawNodes, CompactForest& forest)
+{
+    if (rawNodes.empty())
     {
-        throw std::runtime_error("genotype-quality model: direction baseline must have 3 entries");
+        throw std::runtime_error("genotype-quality model: tree with no nodes");
     }
-    for (int c = 0; c < 3; ++c)
+    if (rawNodes.size() > std::numeric_limits<uint16_t>::max())
     {
-        head.baseline[c] = baseline[c];
+        throw std::runtime_error("genotype-quality model: tree exceeds 65535 nodes");
+    }
+    if (forest.nodes.size() + rawNodes.size() > std::numeric_limits<uint32_t>::max())
+    {
+        throw std::runtime_error("genotype-quality model: forest exceeds 2^32 nodes");
     }
 
-    // Explicit class labels for the parallel baseline/trees/calibrators arrays, so the
-    // consumer maps probabilities to OK / TOO_LONG / TOO_SHORT by name, not by position.
-    const std::vector<std::string> classes = jd.at("classes").get<std::vector<std::string>>();
-    if (classes.size() != 3)
+    const int count = static_cast<int>(rawNodes.size());
+    forest.treeOffsets.push_back(static_cast<uint32_t>(forest.nodes.size()));
+    for (int i = 0; i < count; ++i)
     {
-        throw std::runtime_error("genotype-quality model: direction classes must have 3 entries");
-    }
-    head.posOk = classPosition(classes, "OK");
-    head.posTooLong = classPosition(classes, "TOO_LONG");
-    head.posTooShort = classPosition(classes, "TOO_SHORT");
-    for (const nlohmann::json& jtriple : jd.at("trees"))
-    {
-        if (jtriple.size() != 3)
+        const PendingNode& pn = rawNodes[i];
+        CompactTreeNode cn;
+        if (pn.isLeaf)
         {
-            throw std::runtime_error("genotype-quality model: direction tree group must have 3 trees");
+            if (!pn.hasValue)
+            {
+                throw std::runtime_error("genotype-quality model: leaf node missing 'value'");
+            }
+            cn.valueOrThreshold = pn.value;
+            cn.flags = CompactTreeNode::kLeafFlag;
         }
-        std::array<Tree, 3> triple = {{parseTree(jtriple[0]), parseTree(jtriple[1]), parseTree(jtriple[2])}};
-        head.trees.push_back(std::move(triple));
+        else
+        {
+            if (!pn.hasFeature || !pn.hasThreshold || !pn.hasMissingLeft || !pn.hasLeft || !pn.hasRight)
+            {
+                throw std::runtime_error("genotype-quality model: internal node missing required field");
+            }
+            if (pn.left < 0 || pn.left >= count || pn.right < 0 || pn.right >= count
+                || pn.left == i || pn.right == i)
+            {
+                throw std::runtime_error("genotype-quality model: tree child index out of range");
+            }
+            if (pn.feature < 0 || pn.feature > 255)
+            {
+                throw std::runtime_error(
+                    "genotype-quality model: tree feature index " + std::to_string(pn.feature) + " out of range");
+            }
+            cn.valueOrThreshold = pn.threshold;
+            cn.left = static_cast<uint16_t>(pn.left);
+            cn.right = static_cast<uint16_t>(pn.right);
+            cn.feature = static_cast<uint8_t>(pn.feature);
+            cn.flags = pn.missingLeft ? CompactTreeNode::kMissingLeftFlag : 0u;
+        }
+        forest.nodes.push_back(cn);
     }
-    const nlohmann::json& jcal = jd.at("calibrators");
-    if (jcal.size() != 3)
-    {
-        throw std::runtime_error("genotype-quality model: direction must have 3 calibrators");
-    }
-    for (int c = 0; c < 3; ++c)
-    {
-        head.calibrators[c] = parseIsotonic(jcal[c]);
-    }
-    return head;
 }
 
-GenotypingRegimeModel parseGenotypingRegime(const nlohmann::json& jr)
+void validateForestFeatureIndices(const CompactForest& forest, std::size_t featureCount)
 {
-    GenotypingRegimeModel genotypingRegime;
-    genotypingRegime.qMedian = parseQHead(jr.at("q_median"));
-    genotypingRegime.direction = parseDirectionHead(jr.at("direction"));
-    return genotypingRegime;
-}
-
-void validateTreeFeatureIndices(const Tree& tree, std::size_t featureCount)
-{
-    for (const TreeNode& node : tree.nodes)
+    for (const CompactTreeNode& node : forest.nodes)
     {
-        if (!node.isLeaf && (node.feature < 0 || static_cast<std::size_t>(node.feature) >= featureCount))
+        if (!node.isLeaf() && static_cast<std::size_t>(node.feature) >= featureCount)
         {
             throw std::runtime_error(
                 "genotype-quality model: tree feature index " + std::to_string(node.feature)
@@ -309,128 +317,933 @@ void validateTreeFeatureIndices(const Tree& tree, std::size_t featureCount)
     }
 }
 
-// Rejects a model whose tree feature indices fall outside its declared feature_names
-// list for that genotypingRegime, so a layout-skewed model fails at load instead of indexing
-// past the assembled feature vector at eval time.
 void validateGenotypingRegimeFeatureIndices(const GenotypingRegimeModel& genotypingRegime, std::size_t featureCount)
 {
-    for (const Tree& tree : genotypingRegime.qMedian.trees)
-    {
-        validateTreeFeatureIndices(tree, featureCount);
-    }
-    for (const std::array<Tree, 3>& triple : genotypingRegime.direction.trees)
-    {
-        for (const Tree& tree : triple)
-        {
-            validateTreeFeatureIndices(tree, featureCount);
-        }
-    }
+    const std::size_t qFeatureCount = genotypingRegime.qMedian.usesDirectionRawProba ? featureCount + 3 : featureCount;
+    validateForestFeatureIndices(genotypingRegime.qMedian.forest, qFeatureCount);
+    validateForestFeatureIndices(genotypingRegime.direction.forest, featureCount);
 }
 
-std::string readMaybeGzip(const std::string& path)
+std::vector<int> buildCanonicalFeatureMap(
+    const std::vector<std::string>& modelNames, GenotypingRegime sampleRegime)
 {
-    // gzread reads both gzip-compressed and plain files transparently.
-    gzFile file = gzopen(path.c_str(), "rb");
-    if (file == nullptr)
+    const std::vector<std::string>& canonNames = featureNamesForGenotypingRegime(sampleRegime);
+    std::unordered_map<std::string, int> canonIndexByName;
+    canonIndexByName.reserve(canonNames.size() + 1);
+    for (std::size_t i = 0; i < canonNames.size(); ++i)
     {
-        throw std::runtime_error("genotype-quality model: cannot open " + path);
+        canonIndexByName.emplace(canonNames[i], static_cast<int>(i));
     }
-    std::string contents;
-    char buffer[1 << 16];
-    int n;
-    while ((n = gzread(file, buffer, sizeof(buffer))) > 0)
+    // Legacy v2 models list "hq_unamb_total" in quick, where it is identically equal to "spanning_total".
+    if (sampleRegime == GenotypingRegime::Quick)
     {
-        contents.append(buffer, static_cast<std::size_t>(n));
+        const auto spanIt = canonIndexByName.find("spanning_total");
+        if (spanIt != canonIndexByName.end())
+        {
+            canonIndexByName.emplace("hq_unamb_total", spanIt->second);
+        }
     }
-    const bool readError = (n < 0);
-    gzclose(file);
-    if (readError)
+    std::vector<int> indices;
+    indices.reserve(modelNames.size());
+    for (const std::string& name : modelNames)
     {
-        throw std::runtime_error("genotype-quality model: error reading " + path);
+        const auto it = canonIndexByName.find(name);
+        indices.push_back(it == canonIndexByName.end() ? -1 : it->second);
     }
-    return contents;
+    return indices;
+}
+
+void shrinkRegime(GenotypingRegimeModel& r)
+{
+    r.qMedian.forest.nodes.shrink_to_fit();
+    r.qMedian.forest.treeOffsets.shrink_to_fit();
+    r.direction.forest.nodes.shrink_to_fit();
+    r.direction.forest.treeOffsets.shrink_to_fit();
+}
+
+void finalizeModel(GenotypeQualityModel& model)
+{
+    if (model.formatVersion != 2 && model.formatVersion != 3)
+    {
+        throw std::runtime_error(
+            "genotype-quality model: unsupported format_version " + std::to_string(model.formatVersion));
+    }
+    validateGenotypingRegimeFeatureIndices(model.quick, model.featureNamesQuick.size());
+    validateGenotypingRegimeFeatureIndices(model.fullSpanning, model.featureNamesFull.size());
+    validateGenotypingRegimeFeatureIndices(model.fullNonspanning, model.featureNamesFull.size());
+    shrinkRegime(model.quick);
+    shrinkRegime(model.fullSpanning);
+    shrinkRegime(model.fullNonspanning);
+    model.canonicalFeatureIndicesQuick = buildCanonicalFeatureMap(model.featureNamesQuick, GenotypingRegime::Quick);
+    model.canonicalFeatureIndicesFull = buildCanonicalFeatureMap(model.featureNamesFull, GenotypingRegime::FullSpanning);
+}
+
+// Streaming SAX parser for format_version 2 and 3 model JSON. Builds CompactForest arrays directly
+// without materializing a JSON DOM or uncompressed file string.
+class ModelSaxParser : public nlohmann::json_sax<nlohmann::json>
+{
+public:
+    explicit ModelSaxParser(GenotypeQualityModel& out) : model_(out) {}
+
+    bool null() override
+    {
+        if (state() == State::Skip)
+        {
+            return true;
+        }
+        if (state() == State::DirHeadObj && key_ == "logit_calibration")
+        {
+            return true;
+        }
+        return fail("unexpected null value");
+    }
+
+    bool boolean(bool val) override
+    {
+        if (state() == State::Skip)
+        {
+            return true;
+        }
+        if (state() == State::QHeadObj && key_ == "uses_direction_raw_proba")
+        {
+            currentRegime_->qMedian.usesDirectionRawProba = val;
+            return true;
+        }
+        if (state() == State::CompactNodeArr)
+        {
+            if (compactNodeFieldIdx_ == 2)
+            {
+                pendingNode_.missingLeft = val;
+                pendingNode_.hasMissingLeft = true;
+                ++compactNodeFieldIdx_;
+                return true;
+            }
+            return fail("unexpected boolean in compact tree node");
+        }
+        if (state() == State::NodeObj)
+        {
+            if (key_ == "leaf")
+            {
+                pendingNode_.isLeaf = val;
+                return true;
+            }
+            if (key_ == "missing_left")
+            {
+                pendingNode_.missingLeft = val;
+                pendingNode_.hasMissingLeft = true;
+                return true;
+            }
+            return true;
+        }
+        if (state() == State::CalibObj && key_ == "increasing")
+        {
+            return true;
+        }
+        return fail("unexpected boolean for key '" + key_ + "'");
+    }
+
+    bool number_integer(number_integer_t val) override
+    {
+        return handleNumber(static_cast<double>(val), true, val);
+    }
+
+    bool number_unsigned(number_unsigned_t val) override
+    {
+        const bool fitsInt = val <= static_cast<number_unsigned_t>(std::numeric_limits<number_integer_t>::max());
+        return handleNumber(static_cast<double>(val), fitsInt, static_cast<number_integer_t>(val));
+    }
+
+    bool number_float(number_float_t val, const string_t&) override
+    {
+        return handleNumber(val, false, 0);
+    }
+
+    bool string(string_t& val) override
+    {
+        if (state() == State::Skip)
+        {
+            return true;
+        }
+        switch (state())
+        {
+        case State::FeatureNamesQuickArr:
+            model_.featureNamesQuick.push_back(std::move(val));
+            return true;
+        case State::FeatureNamesFullArr:
+            model_.featureNamesFull.push_back(std::move(val));
+            return true;
+        case State::DirClassesArr:
+            dirClasses_.push_back(std::move(val));
+            return true;
+        default:
+            return fail("unexpected string");
+        }
+    }
+
+    bool binary(binary_t&) override { return fail("unexpected binary token"); }
+
+    bool start_object(std::size_t) override
+    {
+        if (state() == State::Skip)
+        {
+            ++skipDepth_;
+            return true;
+        }
+        switch (state())
+        {
+        case State::Root:
+            stack_.push_back(State::TopObj);
+            return true;
+        case State::TopObj:
+            if (key_ == "feature_names")
+            {
+                stack_.push_back(State::FeatureNamesObj);
+                return true;
+            }
+            if (key_ == "genotyping_regimes")
+            {
+                stack_.push_back(State::RegimesObj);
+                return true;
+            }
+            return pushSkipObject();
+        case State::RegimesObj:
+            if (key_ == "quick")
+            {
+                currentRegime_ = &model_.quick;
+                hasQuick_ = true;
+            }
+            else if (key_ == "full_spanning")
+            {
+                currentRegime_ = &model_.fullSpanning;
+                hasFullSpanning_ = true;
+            }
+            else if (key_ == "full_nonspanning")
+            {
+                currentRegime_ = &model_.fullNonspanning;
+                hasFullNonspanning_ = true;
+            }
+            else
+            {
+                return pushSkipObject();
+            }
+            regimeHasQ_ = false;
+            regimeHasDir_ = false;
+            stack_.push_back(State::RegimeObj);
+            return true;
+        case State::RegimeObj:
+            if (key_ == "q_median")
+            {
+                regimeHasQ_ = true;
+                headHasBaseline_ = false;
+                headHasTrees_ = false;
+                currentForest_ = &currentRegime_->qMedian.forest;
+                stack_.push_back(State::QHeadObj);
+                return true;
+            }
+            if (key_ == "direction")
+            {
+                regimeHasDir_ = true;
+                headHasBaseline_ = false;
+                headHasTrees_ = false;
+                dirHasClasses_ = false;
+                dirHasCalibs_ = false;
+                dirHasLogitCalib_ = false;
+                dirClasses_.clear();
+                dirBaseline_.clear();
+                dirCalibIdx_ = 0;
+                currentForest_ = &currentRegime_->direction.forest;
+                stack_.push_back(State::DirHeadObj);
+                return true;
+            }
+            return pushSkipObject();
+        case State::DirHeadObj:
+            if (key_ == "logit_calibration")
+            {
+                dirHasLogitCalib_ = true;
+                logitWRow_ = 0;
+                logitBIdx_ = 0;
+                stack_.push_back(State::LogitCalibObj);
+                return true;
+            }
+            return pushSkipObject();
+        case State::QTreesArr:
+        case State::DirTripleArr:
+            pendingTree_.clear();
+            treeHasNodes_ = false;
+            stack_.push_back(State::TreeObj);
+            return true;
+        case State::NodesArr:
+            pendingNode_ = PendingNode{};
+            stack_.push_back(State::NodeObj);
+            return true;
+        case State::DirCalibsArr:
+            if (dirCalibIdx_ >= 3)
+            {
+                return fail("direction must have 3 calibrators");
+            }
+            calibHasX_ = false;
+            calibHasY_ = false;
+            stack_.push_back(State::CalibObj);
+            return true;
+        default:
+            return pushSkipObject();
+        }
+    }
+
+    bool key(string_t& val) override
+    {
+        if (state() == State::Skip)
+        {
+            return true;
+        }
+        key_ = std::move(val);
+        return true;
+    }
+
+    bool end_object() override
+    {
+        if (state() == State::Skip)
+        {
+            if (--skipDepth_ == 0)
+            {
+                stack_.pop_back();
+            }
+            return true;
+        }
+        const State s = state();
+        stack_.pop_back();
+        switch (s)
+        {
+        case State::NodeObj:
+            pendingTree_.push_back(pendingNode_);
+            return true;
+        case State::TreeObj:
+            if (!treeHasNodes_)
+            {
+                return fail("tree missing 'nodes'");
+            }
+            return finishTree();
+        case State::CalibObj:
+        {
+            if (!calibHasX_ || !calibHasY_)
+            {
+                return fail("isotonic calibrator missing x or y");
+            }
+            const Isotonic& iso = currentRegime_->direction.calibrators[dirCalibIdx_];
+            if (iso.x.size() != iso.y.size())
+            {
+                return fail("isotonic x/y length mismatch");
+            }
+            ++dirCalibIdx_;
+            return true;
+        }
+        case State::LogitCalibObj:
+            if (logitWRow_ != 3 || logitBIdx_ != 3)
+            {
+                return fail("logit_calibration must have 3x3 W and 3-element b");
+            }
+            currentRegime_->direction.logitCalibrator.enabled = true;
+            return true;
+        case State::QHeadObj:
+            if (!headHasBaseline_ || !headHasTrees_)
+            {
+                return fail("q_median missing baseline or trees");
+            }
+            return true;
+        case State::DirHeadObj:
+        {
+            if (!headHasBaseline_ || !dirHasClasses_ || !headHasTrees_ || (!dirHasCalibs_ && !dirHasLogitCalib_))
+            {
+                return fail("direction head missing required field");
+            }
+            if (dirBaseline_.size() != 3)
+            {
+                return fail("direction baseline must have 3 entries");
+            }
+            for (int c = 0; c < 3; ++c)
+            {
+                currentRegime_->direction.baseline[c] = dirBaseline_[c];
+            }
+            if (dirClasses_.size() != 3)
+            {
+                return fail("direction classes must have 3 entries");
+            }
+            try
+            {
+                currentRegime_->direction.posOk = classPosition(dirClasses_, "OK");
+                currentRegime_->direction.posTooLong = classPosition(dirClasses_, "TOO_LONG");
+                currentRegime_->direction.posTooShort = classPosition(dirClasses_, "TOO_SHORT");
+            }
+            catch (const std::exception& e)
+            {
+                errorMessage_ = e.what();
+                return false;
+            }
+            if (!dirHasLogitCalib_ && dirCalibIdx_ != 3)
+            {
+                return fail("direction must have 3 calibrators");
+            }
+            return true;
+        }
+        case State::RegimeObj:
+            if (!regimeHasQ_ || !regimeHasDir_)
+            {
+                return fail("genotyping regime missing q_median or direction");
+            }
+            return true;
+        case State::FeatureNamesObj:
+            if (!hasFeatQuick_ || !hasFeatFull_)
+            {
+                return fail("feature_names missing quick or full");
+            }
+            return true;
+        case State::RegimesObj:
+            if (!hasQuick_ || !hasFullSpanning_ || !hasFullNonspanning_)
+            {
+                return fail("genotyping_regimes missing one of quick, full_spanning, full_nonspanning");
+            }
+            return true;
+        case State::TopObj:
+            if (!hasFormatVersion_ || !hasFeatQuick_ || !hasFeatFull_
+                || !hasQuick_ || !hasFullSpanning_ || !hasFullNonspanning_)
+            {
+                return fail("model JSON missing required top-level field");
+            }
+            return true;
+        default:
+            return true;
+        }
+    }
+
+    bool start_array(std::size_t) override
+    {
+        if (state() == State::Skip)
+        {
+            ++skipDepth_;
+            return true;
+        }
+        switch (state())
+        {
+        case State::FeatureNamesObj:
+            if (key_ == "quick")
+            {
+                hasFeatQuick_ = true;
+                stack_.push_back(State::FeatureNamesQuickArr);
+                return true;
+            }
+            if (key_ == "full")
+            {
+                hasFeatFull_ = true;
+                stack_.push_back(State::FeatureNamesFullArr);
+                return true;
+            }
+            return pushSkipArray();
+        case State::QHeadObj:
+            if (key_ == "trees")
+            {
+                headHasTrees_ = true;
+                stack_.push_back(State::QTreesArr);
+                return true;
+            }
+            return pushSkipArray();
+        case State::QTreesArr:
+        case State::DirTripleArr:
+            pendingTree_.clear();
+            stack_.push_back(State::CompactTreeArr);
+            return true;
+        case State::CompactTreeArr:
+            pendingNode_ = PendingNode{};
+            compactNodeFieldIdx_ = 0;
+            stack_.push_back(State::CompactNodeArr);
+            return true;
+        case State::TreeObj:
+            if (key_ == "nodes")
+            {
+                treeHasNodes_ = true;
+                stack_.push_back(State::NodesArr);
+                return true;
+            }
+            return pushSkipArray();
+        case State::DirHeadObj:
+            if (key_ == "classes")
+            {
+                dirHasClasses_ = true;
+                stack_.push_back(State::DirClassesArr);
+                return true;
+            }
+            if (key_ == "baseline")
+            {
+                headHasBaseline_ = true;
+                stack_.push_back(State::DirBaselineArr);
+                return true;
+            }
+            if (key_ == "trees")
+            {
+                headHasTrees_ = true;
+                stack_.push_back(State::DirTreesArr);
+                return true;
+            }
+            if (key_ == "calibrators")
+            {
+                dirHasCalibs_ = true;
+                stack_.push_back(State::DirCalibsArr);
+                return true;
+            }
+            return pushSkipArray();
+        case State::LogitCalibObj:
+            if (key_ == "W")
+            {
+                logitWRow_ = 0;
+                stack_.push_back(State::LogitWArr);
+                return true;
+            }
+            if (key_ == "b")
+            {
+                logitBIdx_ = 0;
+                stack_.push_back(State::LogitBArr);
+                return true;
+            }
+            return pushSkipArray();
+        case State::LogitWArr:
+            if (logitWRow_ >= 3)
+            {
+                return fail("logit_calibration.W must have 3 rows");
+            }
+            logitWCol_ = 0;
+            stack_.push_back(State::LogitWRowArr);
+            return true;
+        case State::DirTreesArr:
+            tripleTreeCount_ = 0;
+            stack_.push_back(State::DirTripleArr);
+            return true;
+        case State::CalibObj:
+            if (key_ == "x")
+            {
+                calibHasX_ = true;
+                stack_.push_back(State::CalibXArr);
+                return true;
+            }
+            if (key_ == "y")
+            {
+                calibHasY_ = true;
+                stack_.push_back(State::CalibYArr);
+                return true;
+            }
+            return pushSkipArray();
+        default:
+            return pushSkipArray();
+        }
+    }
+
+    bool end_array() override
+    {
+        if (state() == State::Skip)
+        {
+            if (--skipDepth_ == 0)
+            {
+                stack_.pop_back();
+            }
+            return true;
+        }
+        const State s = state();
+        stack_.pop_back();
+        if (s == State::CompactNodeArr)
+        {
+            if (compactNodeFieldIdx_ == 1)
+            {
+                pendingNode_.isLeaf = true;
+            }
+            else if (compactNodeFieldIdx_ == 5)
+            {
+                if (!pendingNode_.hasFeature)
+                {
+                    return fail("compact internal node feature must be an integer");
+                }
+                pendingNode_.isLeaf = false;
+            }
+            else
+            {
+                return fail("compact tree node must have 1 or 5 elements");
+            }
+            pendingTree_.push_back(pendingNode_);
+            return true;
+        }
+        if (s == State::CompactTreeArr)
+        {
+            return finishTree();
+        }
+        if (s == State::LogitWRowArr)
+        {
+            if (logitWCol_ != 3)
+            {
+                return fail("logit_calibration.W row must have 3 entries");
+            }
+            ++logitWRow_;
+            return true;
+        }
+        if (s == State::DirTripleArr && tripleTreeCount_ != 3)
+        {
+            return fail("direction tree group must have 3 trees");
+        }
+        return true;
+    }
+
+    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception& ex) override
+    {
+        errorMessage_ = ex.what();
+        return false;
+    }
+
+    const std::string& errorMessage() const { return errorMessage_; }
+
+private:
+    enum class State
+    {
+        Root,
+        TopObj,
+        FeatureNamesObj,
+        FeatureNamesQuickArr,
+        FeatureNamesFullArr,
+        RegimesObj,
+        RegimeObj,
+        QHeadObj,
+        QTreesArr,
+        TreeObj,
+        NodesArr,
+        NodeObj,
+        CompactTreeArr,
+        CompactNodeArr,
+        DirHeadObj,
+        DirClassesArr,
+        DirBaselineArr,
+        DirTreesArr,
+        DirTripleArr,
+        DirCalibsArr,
+        CalibObj,
+        CalibXArr,
+        CalibYArr,
+        LogitCalibObj,
+        LogitWArr,
+        LogitWRowArr,
+        LogitBArr,
+        Skip,
+    };
+
+    State state() const { return stack_.empty() ? State::Root : stack_.back(); }
+
+    bool fail(const std::string& msg)
+    {
+        errorMessage_ = "genotype-quality model: " + msg;
+        return false;
+    }
+
+    // Appends the completed pendingTree_ (in either the legacy or compact encoding) to the current forest,
+    // counting it toward the enclosing direction-head tree triple.
+    bool finishTree()
+    {
+        try
+        {
+            appendPendingTreeToForest(pendingTree_, *currentForest_);
+        }
+        catch (const std::exception& e)
+        {
+            errorMessage_ = e.what();
+            return false;
+        }
+        if (state() == State::DirTripleArr)
+        {
+            ++tripleTreeCount_;
+        }
+        return true;
+    }
+
+    bool pushSkipObject()
+    {
+        stack_.push_back(State::Skip);
+        skipDepth_ = 1;
+        return true;
+    }
+
+    bool pushSkipArray()
+    {
+        stack_.push_back(State::Skip);
+        skipDepth_ = 1;
+        return true;
+    }
+
+    bool handleNumber(double dval, bool isInt, number_integer_t ival)
+    {
+        if (state() == State::Skip)
+        {
+            return true;
+        }
+        switch (state())
+        {
+        case State::TopObj:
+            if (key_ == "format_version")
+            {
+                if (!isInt)
+                {
+                    return fail("format_version must be an integer");
+                }
+                model_.formatVersion = static_cast<int>(ival);
+                hasFormatVersion_ = true;
+                return true;
+            }
+            return true;
+        case State::QHeadObj:
+            if (key_ == "baseline")
+            {
+                currentRegime_->qMedian.baseline = dval;
+                headHasBaseline_ = true;
+                return true;
+            }
+            return true;
+        case State::DirBaselineArr:
+            dirBaseline_.push_back(dval);
+            return true;
+        case State::CalibXArr:
+            currentRegime_->direction.calibrators[dirCalibIdx_].x.push_back(dval);
+            return true;
+        case State::CalibYArr:
+            currentRegime_->direction.calibrators[dirCalibIdx_].y.push_back(dval);
+            return true;
+        case State::LogitWRowArr:
+            if (logitWCol_ >= 3)
+            {
+                return fail("logit_calibration.W row must have 3 entries");
+            }
+            currentRegime_->direction.logitCalibrator.W[logitWRow_][logitWCol_++] = dval;
+            return true;
+        case State::LogitBArr:
+            if (logitBIdx_ >= 3)
+            {
+                return fail("logit_calibration.b must have 3 entries");
+            }
+            currentRegime_->direction.logitCalibrator.b[logitBIdx_++] = dval;
+            return true;
+        case State::CompactNodeArr:
+            switch (compactNodeFieldIdx_)
+            {
+            case 0:
+                pendingNode_.value = dval;
+                pendingNode_.hasValue = true;
+                if (isInt)
+                {
+                    pendingNode_.feature = static_cast<int>(ival);
+                    pendingNode_.hasFeature = true;
+                }
+                break;
+            case 1:
+                pendingNode_.threshold = dval;
+                pendingNode_.hasThreshold = true;
+                break;
+            case 2:
+                if (!isInt)
+                {
+                    return fail("compact node missing_left must be 0, 1, or bool");
+                }
+                pendingNode_.missingLeft = (ival != 0);
+                pendingNode_.hasMissingLeft = true;
+                break;
+            case 3:
+                if (!isInt)
+                {
+                    return fail("compact node left must be an integer");
+                }
+                pendingNode_.left = static_cast<int>(ival);
+                pendingNode_.hasLeft = true;
+                break;
+            case 4:
+                if (!isInt)
+                {
+                    return fail("compact node right must be an integer");
+                }
+                pendingNode_.right = static_cast<int>(ival);
+                pendingNode_.hasRight = true;
+                break;
+            default:
+                return fail("compact tree node has too many elements");
+            }
+            ++compactNodeFieldIdx_;
+            return true;
+        case State::NodeObj:
+            if (key_ == "value")
+            {
+                pendingNode_.value = dval;
+                pendingNode_.hasValue = true;
+                return true;
+            }
+            if (key_ == "threshold")
+            {
+                pendingNode_.threshold = dval;
+                pendingNode_.hasThreshold = true;
+                return true;
+            }
+            if (key_ == "feature")
+            {
+                if (!isInt)
+                {
+                    return fail("node feature must be an integer");
+                }
+                pendingNode_.feature = static_cast<int>(ival);
+                pendingNode_.hasFeature = true;
+                return true;
+            }
+            if (key_ == "left")
+            {
+                if (!isInt)
+                {
+                    return fail("node left must be an integer");
+                }
+                pendingNode_.left = static_cast<int>(ival);
+                pendingNode_.hasLeft = true;
+                return true;
+            }
+            if (key_ == "right")
+            {
+                if (!isInt)
+                {
+                    return fail("node right must be an integer");
+                }
+                pendingNode_.right = static_cast<int>(ival);
+                pendingNode_.hasRight = true;
+                return true;
+            }
+            return true;
+        default:
+            return true;
+        }
+    }
+
+    GenotypeQualityModel& model_;
+    std::vector<State> stack_;
+    std::string key_;
+    std::string errorMessage_;
+    int skipDepth_ = 0;
+
+    bool hasFormatVersion_ = false;
+    bool hasFeatQuick_ = false;
+    bool hasFeatFull_ = false;
+    bool hasQuick_ = false;
+    bool hasFullSpanning_ = false;
+    bool hasFullNonspanning_ = false;
+
+    GenotypingRegimeModel* currentRegime_ = nullptr;
+    CompactForest* currentForest_ = nullptr;
+    bool regimeHasQ_ = false;
+    bool regimeHasDir_ = false;
+    bool headHasBaseline_ = false;
+    bool headHasTrees_ = false;
+    bool dirHasClasses_ = false;
+    bool dirHasCalibs_ = false;
+    bool dirHasLogitCalib_ = false;
+    std::vector<std::string> dirClasses_;
+    std::vector<double> dirBaseline_;
+    std::size_t dirCalibIdx_ = 0;
+    int tripleTreeCount_ = 0;
+    bool calibHasX_ = false;
+    bool calibHasY_ = false;
+    std::size_t logitWRow_ = 0;
+    std::size_t logitWCol_ = 0;
+    std::size_t logitBIdx_ = 0;
+
+    std::vector<PendingNode> pendingTree_;
+    bool treeHasNodes_ = false;
+    PendingNode pendingNode_;
+    int compactNodeFieldIdx_ = 0;
+};
+
+// Streaming std::streambuf backed by gzFile (handles plain and gzip files in 64 KB chunks).
+class GzFileStreamBuf : public std::streambuf
+{
+public:
+    explicit GzFileStreamBuf(const std::string& path)
+    {
+        file_ = gzopen(path.c_str(), "rb");
+        if (file_ == nullptr)
+        {
+            throw std::runtime_error("genotype-quality model: cannot open " + path);
+        }
+        gzbuffer(file_, sizeof(buffer_));
+        setg(buffer_, buffer_, buffer_);
+    }
+
+    ~GzFileStreamBuf() override
+    {
+        if (file_ != nullptr)
+        {
+            gzclose(file_);
+        }
+    }
+
+    bool hasReadError() const { return readError_; }
+
+protected:
+    int_type underflow() override
+    {
+        if (gptr() < egptr())
+        {
+            return traits_type::to_int_type(*gptr());
+        }
+        const int n = gzread(file_, buffer_, sizeof(buffer_));
+        if (n < 0)
+        {
+            readError_ = true;
+            return traits_type::eof();
+        }
+        if (n == 0)
+        {
+            return traits_type::eof();
+        }
+        setg(buffer_, buffer_, buffer_ + n);
+        return traits_type::to_int_type(*gptr());
+    }
+
+private:
+    gzFile file_ = nullptr;
+    bool readError_ = false;
+    char buffer_[1 << 16];
+};
+
+GenotypeQualityModel parseModelFromStream(std::istream& in, const std::string& sourceDesc)
+{
+    GenotypeQualityModel model;
+    ModelSaxParser handler(model);
+    const bool ok = nlohmann::json::sax_parse(in, &handler);
+    if (!ok)
+    {
+        const std::string& msg = handler.errorMessage();
+        if (msg.rfind("genotype-quality model:", 0) == 0)
+        {
+            throw std::runtime_error(msg);
+        }
+        throw std::runtime_error("genotype-quality model: JSON parse error in " + sourceDesc + ": " + msg);
+    }
+    finalizeModel(model);
+    return model;
 }
 
 } // namespace
 
 GenotypeQualityModel GenotypeQualityModel::fromJson(const nlohmann::json& j)
 {
-    GenotypeQualityModel model;
-    model.formatVersion = j.at("format_version").get<int>();
-    if (model.formatVersion != 2)
-    {
-        throw std::runtime_error(
-            "genotype-quality model: unsupported format_version " + std::to_string(model.formatVersion));
-    }
-    const nlohmann::json& jfeat = j.at("feature_names");
-    model.featureNamesQuick = jfeat.at("quick").get<std::vector<std::string>>();
-    model.featureNamesFull = jfeat.at("full").get<std::vector<std::string>>();
-
-    const nlohmann::json& jgenotyping_regimes = j.at("genotyping_regimes");
-    model.quick = parseGenotypingRegime(jgenotyping_regimes.at("quick"));
-    model.fullSpanning = parseGenotypingRegime(jgenotyping_regimes.at("full_spanning"));
-    model.fullNonspanning = parseGenotypingRegime(jgenotyping_regimes.at("full_nonspanning"));
-
-    // The quick genotypingRegime indexes the quick feature_names; both full genotyping_regimes index the full
-    // list. Reject any tree whose feature index is out of range for its genotypingRegime.
-    validateGenotypingRegimeFeatureIndices(model.quick, model.featureNamesQuick.size());
-    validateGenotypingRegimeFeatureIndices(model.fullSpanning, model.featureNamesFull.size());
-    validateGenotypingRegimeFeatureIndices(model.fullNonspanning, model.featureNamesFull.size());
-    return model;
+    std::istringstream in(j.dump());
+    return parseModelFromStream(in, "JSON value");
 }
 
 GenotypeQualityModel loadGenotypeQualityModel(const std::string& path)
 {
-    const std::string contents = readMaybeGzip(path);
-    nlohmann::json j;
-    try
+    GzFileStreamBuf buf(path);
+    std::istream in(&buf);
+    GenotypeQualityModel model = parseModelFromStream(in, path);
+    if (buf.hasReadError())
     {
-        j = nlohmann::json::parse(contents);
+        throw std::runtime_error("genotype-quality model: error reading " + path);
     }
-    catch (const nlohmann::json::parse_error& e)
-    {
-        throw std::runtime_error("genotype-quality model: JSON parse error in " + path + ": " + e.what());
-    }
-    GenotypeQualityModel model = GenotypeQualityModel::fromJson(j);
     model.version = modelVersionFromPath(path);
     return model;
 }
-
-namespace
-{
-
-// Inflates an in-memory gzip buffer (used for the embedded model blob).
-std::string gunzip(const unsigned char* data, std::size_t length)
-{
-    z_stream stream{};
-    // 15 + 16 selects the gzip wrapper (vs raw/zlib) for the window size.
-    if (inflateInit2(&stream, 15 + 16) != Z_OK)
-    {
-        throw std::runtime_error("genotype-quality model: failed to initialize gzip inflate");
-    }
-    stream.next_in = const_cast<Bytef*>(data);
-    stream.avail_in = static_cast<uInt>(length);
-
-    std::string out;
-    char buffer[1 << 16];
-    int ret;
-    do
-    {
-        stream.next_out = reinterpret_cast<Bytef*>(buffer);
-        stream.avail_out = sizeof(buffer);
-        ret = inflate(&stream, Z_NO_FLUSH);
-        if (ret != Z_OK && ret != Z_STREAM_END)
-        {
-            inflateEnd(&stream);
-            throw std::runtime_error("genotype-quality model: corrupt embedded gzip blob");
-        }
-        out.append(buffer, sizeof(buffer) - stream.avail_out);
-    } while (ret != Z_STREAM_END);
-    inflateEnd(&stream);
-    return out;
-}
-
-} // namespace
 
 // Defined in the generated GenotypeQualityModelData.cpp (byte array of the
 // checked-in ehunter/data/genotype_quality_model.json.gz; length 0 when the
@@ -444,18 +1257,18 @@ std::shared_ptr<const GenotypeQualityModel> loadEmbeddedGenotypeQualityModel()
     {
         return nullptr;
     }
-    const std::string contents = gunzip(kEmbeddedModelGz, kEmbeddedModelGzLen);
-    nlohmann::json j;
+    boost::iostreams::filtering_istream in;
+    in.push(boost::iostreams::gzip_decompressor());
+    in.push(boost::iostreams::array_source(reinterpret_cast<const char*>(kEmbeddedModelGz), kEmbeddedModelGzLen));
+    GenotypeQualityModel model;
     try
     {
-        j = nlohmann::json::parse(contents);
+        model = parseModelFromStream(in, "embedded model");
     }
-    catch (const nlohmann::json::parse_error& e)
+    catch (const boost::iostreams::gzip_error&)
     {
-        throw std::runtime_error(
-            std::string("genotype-quality model: JSON parse error in embedded model: ") + e.what());
+        throw std::runtime_error("genotype-quality model: corrupt embedded gzip blob");
     }
-    GenotypeQualityModel model = GenotypeQualityModel::fromJson(j);
     model.version = GQ_MODEL_NAME;
     return std::make_shared<const GenotypeQualityModel>(std::move(model));
 }

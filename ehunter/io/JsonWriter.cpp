@@ -413,6 +413,9 @@ void VariantJsonWriter::visit(const RepeatFindings* repeatFindingsPtr)
                                                              : genotype.longAlleleSizeInUnitsCi();
                 const int numDistinctAlleles
                     = gq::numDistinctAllelesOf(genotype.isHomozygous(), genotype.numAlleles());
+                const int otherAlleleSize = (genotype.numAlleles() >= 2)
+                    ? ((alleleRank <= 0) ? genotype.longAlleleSizeInUnits() : genotype.shortAlleleSizeInUnits())
+                    : -1;
                 // Designated initializers: the trailing members are two adjacent doubles followed by
                 // two adjacent ints, so a positional list would let a swapped pair compile silently
                 // and feed the model the wrong feature.
@@ -426,18 +429,18 @@ void VariantJsonWriter::visit(const RepeatFindings* repeatFindingsPtr)
                     .coverage = locusCoverage_,
                     .numAlleles = genotype.numAlleles(),
                     .numDistinctAlleles = numDistinctAlleles,
-                    .inrepeatReads = &repeatFindings.countsOfInrepeatReads()};
+                    .inrepeatReads = &repeatFindings.countsOfInrepeatReads(),
+                    .otherAlleleSize = otherAlleleSize};
                 const gq::AllelePrediction pred = gq::predictAllele(
                     *qualityModel_, repeatFindings.quickGenotype(), ctx, alleleRank, allele.alleleSize, ci.start(),
                     ci.end(), allele);
                 // The length correction is meant only for calls the model doubts (pOk < 0.5, see
                 // docs/07_AlleleQualityMetrics.md): its head is trained on such calls alone, and applied to a
-                // confident call it mostly moves a correct size away from the truth. So the factor is written as 1
-                // wherever the written pOk is 0.5 or more, and dividing every AlleleSize by it follows that rule.
-                const double writtenPOk = round3(pred.pOk);
-                alleleRecord["PredictedLengthCorrectionFactor"]
-                    = writtenPOk < 0.5 ? round3(pred.lengthCorrectionFactor) : 1.0;
-                alleleRecord["pOk"] = writtenPOk;
+                // confident call it mostly moves a correct size away from the truth. predictAllele already
+                // returns a factor of 1 wherever the written (3-decimal) pOk is 0.5 or more, so dividing every
+                // AlleleSize by it follows that rule.
+                alleleRecord["PredictedLengthCorrectionFactor"] = round3(pred.lengthCorrectionFactor);
+                alleleRecord["pOk"] = round3(pred.pOk);
                 alleleRecord["pTooShort"] = round3(pred.pTooShort);
                 alleleRecord["pTooLong"] = round3(pred.pTooLong);
             }

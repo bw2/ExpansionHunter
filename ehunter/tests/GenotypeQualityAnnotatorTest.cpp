@@ -149,12 +149,11 @@ TEST(GenotypeQualityAnnotator, RejectsModelFeatureTheAssemblerDoesNotProduce)
 
 // -- Readiness for a model retrained on the full assembled feature set -------------------------------
 //
-// The shipped model declares a SUBSET of what the assembler produces (it names 22 of the 27 quick
-// features), so nothing above exercises the five that are assembled but currently unconsumed:
-// n_alleles, n_distinct_alleles, flanking_total, flanking_frac and coverage. A retrain that adds them
-// must not be the first thing to discover whether the binary can serve them. These tests declare the
-// FULL canonical list and route a tree on each of the five, so a name-resolution or value-plumbing
-// break shows up here rather than after a multi-hour retrain.
+// A model may declare only a SUBSET of what the assembler produces, so serving features no model consumes
+// yet must not be first tested by a retrain that adds them. These tests declare the FULL canonical list and
+// route a tree on several assembled features (n_alleles, n_distinct_alleles, flanking_total, flanking_frac
+// and coverage), so a name-resolution or value-plumbing break shows up here rather than after a multi-hour
+// retrain.
 
 namespace
 {
@@ -235,8 +234,8 @@ TEST(GenotypeQualityAnnotator, ModelMayDeclareEveryAssembledFeature)
 {
     // Declaring the full list must load and evaluate; nothing may be assembled-but-unresolvable.
     const GenotypeQualityModel full = modelSplittingOn(0, 5.0);
-    EXPECT_EQ(full.featureNamesQuick.size(), 27u);
-    EXPECT_EQ(full.featureNamesFull.size(), 30u);
+    EXPECT_EQ(full.featureNamesQuick.size(), 41u);
+    EXPECT_EQ(full.featureNamesFull.size(), 49u);
 
     CountTable spanning;
     spanning.setCountOf(20, 4);
@@ -245,6 +244,21 @@ TEST(GenotypeQualityAnnotator, ModelMayDeclareEveryAssembledFeature)
     const CountTable hq;
     const LocusFeatureContext ctx{ 3, 30, spanning, flanking, hq, -1.0, 47.47, 2, 2 };
     EXPECT_NO_THROW(predictAllele(full, /*quick=*/true, ctx, 0, /*eh=*/20, 18, 24, makeAqm()));
+}
+
+TEST(GenotypeQualityAnnotator, LegacyV2QuickModelHqUnambTotalAliasesToSpanningTotal)
+{
+    nlohmann::json j = nlohmann::json::parse(kModel);
+    j["feature_names"]["quick"] = std::vector<std::string>{"hq_unamb_total"};
+    const GenotypeQualityModel legacy = GenotypeQualityModel::fromJson(j);
+
+    CountTable spanning;
+    spanning.setCountOf(20, 8); // spanning_total = 8 > threshold 5.0 -> right leaf -0.3 -> t = -0.2
+    const CountTable flanking;
+    const CountTable hq;
+    const LocusFeatureContext ctx{ 3, 30, spanning, flanking, hq };
+    const AllelePrediction p = predictAllele(legacy, /*quick=*/true, ctx, 0, /*eh=*/20, 18, 24, makeAqm());
+    EXPECT_NEAR(p.lengthCorrectionFactor, std::exp(-0.2), 1e-12);
 }
 
 TEST(GenotypeQualityAnnotator, CurrentlyUnconsumedFeaturesReachTheModelWithTheRightValue)
