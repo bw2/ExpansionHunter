@@ -24,6 +24,7 @@ the same bytes.
 | `reads.bam` (+ `.bai`) | Coordinate-sorted, indexed; proper FR pairs (619 pairs / 1238 records). |
 | `reads.cram` (+ `.crai`) | The same reads as CRAM against `reference.fa`. |
 | `make_fixture.py` | The generator (kept in-tree so the data is reproducible / auditable). |
+| `reads_cram31.cram` (+ `.crai`) | The same reads as CRAM 3.1 in one slice, with seeded random-walk base qualities so that htslib compresses them with rANS 32x16 order-1, whose decoder overflowed the 512 KB stack of a macOS `std::thread`. Read by `cram31_tests.py`; written by `make_cram31_fixture.py` (run it on its own, since it reads `reads.bam`). |
 
 ## Contig → locus → scenario
 

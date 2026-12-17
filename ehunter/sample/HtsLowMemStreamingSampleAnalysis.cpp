@@ -35,7 +35,6 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include <memory>
 #include <set>
 #include <stdexcept>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -47,6 +46,7 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include "core/HtsHelpers.hh"
 #include "core/Parameters.hh"
 #include "core/Reference.hh"
+#include "core/WorkerThreads.hh"
 #include "genotype_quality/GenotypeQualityModel.hh"
 #include "io/BamletWriter.hh"
 #include "io/CatalogLoading.hh"
@@ -402,7 +402,8 @@ void runWorkQueue(int workerCount, size_t itemCount, const std::string& phaseNam
         return item < itemCount;
     };
     std::vector<std::exception_ptr> exceptions(workerCount);
-    std::vector<std::thread> threads;
+    // The workers read the BAM/CRAM file, so they need a LargeStackThread's stack.
+    std::vector<LargeStackThread> threads;
     threads.reserve(workerCount);
     for (int w = 0; w < workerCount; ++w)
     {
@@ -417,7 +418,7 @@ void runWorkQueue(int workerCount, size_t itemCount, const std::string& phaseNam
             }
         });
     }
-    for (std::thread& thread : threads)
+    for (LargeStackThread& thread : threads)
     {
         thread.join();
     }
@@ -1340,7 +1341,7 @@ void htsLowMemStreamingSampleAnalysis(
     genomeQuery.reset();
 
     // Freeze: copy the disjoint shards into one immutable cache on the main thread (happens-after every
-    // prepass join via std::thread::join), then publish it read-only to the genotyping workers by value.
+    // prepass join via LargeStackThread::join), then publish it read-only to the genotyping workers by value.
     std::vector<htshelpers::MateCache*> shardPtrs;
     shardPtrs.reserve(prepassShards.size());
     for (htshelpers::MateCache& shard : prepassShards)

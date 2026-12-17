@@ -26,7 +26,6 @@
 #include <cassert>
 #include <memory>
 #include <stdexcept>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -370,7 +369,7 @@ void processLocus(
         locusThreadData.threadExceptionPtr = std::current_exception();
 
         spdlog::error("Exception caught in thread {} while processing locus: {} : {}", threadIndex, locusId, e.what());
-        // Do not re-throw inside a std::thread entry point (which invokes std::terminate); the main thread
+        // Do not re-throw inside a thread's entry point (which invokes std::terminate); the main thread
         // joins all workers and rethrows threadExceptionPtr cleanly.
     }
     catch (...)
@@ -453,8 +452,9 @@ SampleFindings htsSeekingSampleAnalysis(
     const unsigned locusCount(regionCatalog.size());
     SampleFindings sampleFindings(locusCount);
 
-    // Start all locus worker threads
-    std::vector<std::thread> locusThreads;
+    // Start all locus worker threads. They read the BAM/CRAM file, so they need a LargeStackThread's stack.
+    std::vector<LargeStackThread> locusThreads;
+    locusThreads.reserve(threadCount);
     for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
     {
         locusThreads.emplace_back(

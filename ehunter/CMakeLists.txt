@@ -386,6 +386,7 @@ add_executable(UnitTests
         tests/UnitTests.cpp
         tests/VcfHeaderTest.cpp
         tests/WeightedPurityCalculatorTest.cpp
+        tests/WorkerThreadsTest.cpp
         )
 add_subdirectory(locus)
 add_subdirectory(reviewer)
