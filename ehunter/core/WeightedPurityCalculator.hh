@@ -20,6 +20,7 @@
 //
 
 #pragma once
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -31,9 +32,13 @@ class WeightedPurityCalculator
 public:
     WeightedPurityCalculator(const std::string& repeatUnit);
     double score(const std::string& querySequence) const;
+    bool meetsMinPurity(const char* queryData, std::size_t queryLength, double minPurity) const;
 
 private:
-    double score(const std::string& repeatUnit, const std::string& querySequence) const;
+    // Scores the query against repeatUnit, stopping early with a partial score below pruneBelow once the full score
+    // can't reach pruneBelow
+    double score(
+        const std::string& repeatUnit, const char* queryData, std::size_t queryLength, double pruneBelow) const;
     std::vector<std::string> computeCircularPermutations(std::string sequence) const;
     std::vector<std::string> repeatUnits_;
 };

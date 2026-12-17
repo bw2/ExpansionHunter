@@ -27,7 +27,6 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
-#include <regex>
 #include <stdexcept>
 #include <vector>
 
@@ -173,6 +172,23 @@ IterativeJsonWriter::IterativeJsonWriter(
 }
 
 
+// Indents every newline by 4 spaces (replacing std::regex_replace(..., std::regex("\n"), "\n    ")
+// which otherwise compiles a new regex on every locus record).
+static std::string indentNewlines(const std::string& input)
+{
+    std::string out;
+    out.reserve(input.size() + input.size() / 8 + 16);
+    for (char c : input)
+    {
+        out.push_back(c);
+        if (c == '\n')
+        {
+            out.append("    ");
+        }
+    }
+    return out;
+}
+
 void IterativeJsonWriter::addRecord(const LocusSpecification& locusSpec, const LocusFindings& locusFindings) {
 	const std::string& locusId(locusSpec.locusId());
 
@@ -217,8 +233,7 @@ void IterativeJsonWriter::addRecord(const LocusSpecification& locusSpec, const L
         locusRecord["RepeatAllelePhasing"] = encodeRepeatAllelePhasing(*locusFindings.repeatAllelePhasing);
     }
 
-    std::string jsonString
-        = std::regex_replace(inlineMotifCountObjects(locusRecord.dump(2)), std::regex("\n"), "\n    ");
+    std::string jsonString = indentNewlines(inlineMotifCountObjects(locusRecord.dump(2)));
     if (!firstRecord_)
         outStream_ << ", ";
     outStream_ << "\n    \"" << locusId << "\": " << jsonString;
@@ -232,7 +247,7 @@ void IterativeJsonWriter::addSkippedRecord(const std::string& locusId, const std
     locusRecord["Status"] = "skipped";
     locusRecord["Reason"] = reason;
 
-    std::string jsonString = std::regex_replace(locusRecord.dump(2), std::regex("\n"), "\n    ");
+    std::string jsonString = indentNewlines(locusRecord.dump(2));
     if (!firstRecord_)
         outStream_ << ", ";
     outStream_ << "\n    \"" << locusId << "\": " << jsonString;

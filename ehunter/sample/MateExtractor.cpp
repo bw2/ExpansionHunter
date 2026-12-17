@@ -435,6 +435,8 @@ void MateExtractor::openFile()
     {
         throw std::runtime_error("Failed to set index of: " + htsReferencePath_);
     }
+
+    restrictCramDecodingToUsedFields(htsFilePtr_);
 }
 
 void MateExtractor::loadHeader()

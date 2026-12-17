@@ -23,7 +23,6 @@
 
 #include <iostream>
 #include <memory>
-#include <regex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,16 +53,9 @@ std::vector<std::string> tokenizeRegex(const std::string& regex);
 class TokenParser
 {
 public:
-    TokenParser();
+    TokenParser() = default;
 
     FeatureTypeAndSequences parse(const std::string& token) const;
-
-private:
-    std::regex skippableRepeatRegex_;
-    std::regex unskippableRepeatRegex_;
-    std::regex insertionOrDeletionRegex_;
-    std::regex swapRegex_;
-    std::regex interruptionRegex_;
 };
 
 struct GraphBlueprintFeature

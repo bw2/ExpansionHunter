@@ -48,6 +48,10 @@ public:
 };
 
 hts_idx_t* openHtsIndex(htsFile* htsFilePtr, std::string htsFilePath, const std::string& htsIndexPath);
+// Says whether a local path or URL (ignoring any query string or fragment) ends in .cram
+bool hasCramExtension(const std::string& htsFilePath);
+// Makes htslib decode only the CRAM fields that the read decoders below use (skipping, e.g., SAM_AUX tag data)
+void restrictCramDecodingToUsedFields(htsFile* htsFilePtr);
 LinearAlignmentStats decodeAlignmentStats(bam1_t* htsAlignPtr);
 bool isPrimaryAlignment(bam1_t* htsAlignPtr);
 // Says whether a sam_itr_next or sam_read1 return code means that a read failed (for example because the connection

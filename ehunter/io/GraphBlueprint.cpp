@@ -31,6 +31,18 @@ using std::vector;
 namespace ehunter
 {
 
+namespace
+{
+
+const string kBaseSymbols("ACGTBDHKMNSRVWY");
+
+bool isIupacSequence(const string& token, std::size_t begin, std::size_t end)
+{
+    return begin < end && token.find_first_not_of(kBaseSymbols, begin) >= end;
+}
+
+} // namespace
+
 class TokenizationHelper
 {
 public:
@@ -76,14 +88,12 @@ public:
 private:
     bool isCountQuantifier(char symbol) const { return kCountQuantifiers.find(symbol) != string::npos; }
 
-    static const string kBaseSymbols;
     static const string kCountQuantifiers;
 
     const string& regex_;
     string::const_iterator currentSymbolIter_;
 };
 
-const string TokenizationHelper::kBaseSymbols("ACGTBDHKMNSRVWY");
 const string TokenizationHelper::kCountQuantifiers("*+?");
 
 vector<string> tokenizeRegex(const string& regex)
@@ -107,48 +117,43 @@ vector<string> tokenizeRegex(const string& regex)
     return tokens;
 }
 
-TokenParser::TokenParser()
-    : skippableRepeatRegex_("^\\([ACGTBDHKMNSRVWY]+\\)\\*$")
-    , unskippableRepeatRegex_("^\\([ACGTBDHKMNSRVWY]+\\)\\+$")
-    , insertionOrDeletionRegex_("^\\([ACGTBDHKMNSRVWY]+\\)\\?$")
-    , swapRegex_("^\\([ACGTBDHKMNSRVWY]+\\|[ACGTBDHKMNSRVWY]+\\)$")
-    , interruptionRegex_("^[ACGTBDHKMNSRVWY]+$")
-{
-}
-
 FeatureTypeAndSequences TokenParser::parse(const string& token) const
 {
-    if (std::regex_match(token, insertionOrDeletionRegex_))
+    const std::size_t len = token.size();
+    if (len >= 4 && token[0] == '(' && token[len - 2] == ')')
     {
-        auto sequence = token.substr(1, token.size() - 3);
-        return { GraphBlueprintFeatureType::kInsertionOrDeletion, { sequence } };
+        const char quantifier = token[len - 1];
+        if ((quantifier == '?' || quantifier == '*' || quantifier == '+') && isIupacSequence(token, 1, len - 2))
+        {
+            auto sequence = token.substr(1, len - 3);
+            if (quantifier == '?')
+            {
+                return { GraphBlueprintFeatureType::kInsertionOrDeletion, { std::move(sequence) } };
+            }
+            if (quantifier == '*')
+            {
+                return { GraphBlueprintFeatureType::kSkippableRepeat, { std::move(sequence) } };
+            }
+            return { GraphBlueprintFeatureType::kUnskippableRepeat, { std::move(sequence) } };
+        }
     }
-    else if (std::regex_match(token, skippableRepeatRegex_))
+    else if (len >= 5 && token[0] == '(' && token[len - 1] == ')')
     {
-        auto sequence = token.substr(1, token.size() - 3);
-        return { GraphBlueprintFeatureType::kSkippableRepeat, { sequence } };
+        const std::size_t pipePos = token.find('|', 1);
+        if (pipePos != string::npos && pipePos > 1 && pipePos + 2 < len
+            && isIupacSequence(token, 1, pipePos) && isIupacSequence(token, pipePos + 1, len - 1))
+        {
+            auto firstAllele = token.substr(1, pipePos - 1);
+            auto secondAllele = token.substr(pipePos + 1, len - 1 - (pipePos + 1));
+            return { GraphBlueprintFeatureType::kSwap, { std::move(firstAllele), std::move(secondAllele) } };
+        }
     }
-    else if (std::regex_match(token, unskippableRepeatRegex_))
-    {
-        auto sequence = token.substr(1, token.size() - 3);
-        return { GraphBlueprintFeatureType::kUnskippableRepeat, { sequence } };
-    }
-    else if (std::regex_match(token, swapRegex_))
-    {
-        auto sequence = token.substr(1, token.size() - 2);
-        int pipePosition = sequence.find('|');
-        auto firstAllele = sequence.substr(0, pipePosition);
-        auto secondAllele = sequence.substr(pipePosition + 1);
-        return { GraphBlueprintFeatureType::kSwap, { firstAllele, secondAllele } };
-    }
-    else if (std::regex_match(token, interruptionRegex_))
+    else if (isIupacSequence(token, 0, len))
     {
         return { GraphBlueprintFeatureType::kInterruption, { token } };
     }
-    else
-    {
-        throw std::logic_error("Could not parse the token " + token);
-    }
+
+    throw std::logic_error("Could not parse the token " + token);
 }
 
 std::ostream& operator<<(std::ostream& out, GraphBlueprintFeatureType tokenType)

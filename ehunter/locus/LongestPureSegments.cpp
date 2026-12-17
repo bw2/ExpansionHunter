@@ -712,8 +712,8 @@ int spanningReadRank(int totalSpanningReads) { return std::max(2, (totalSpanning
 // partial tracts and guarding against read-length truncation.
 void refineFullGenotyperSegmentFromRawReads(
     AlleleLongestPureSegment& segment, const MotifReadRunEvidence* locusEv, const MotifReadRunEvidence* alleleEv,
-    bool hasUnincorporatedBoundaryInsertions, bool countsHoldOnlyThisMotif, int64_t pairsIntoGap, int motifSize,
-    int readLength, int alleleSize, int confidenceIntervalUpperEnd, bool hasIncompleteConsensus,
+    bool hasAlleleBlocks, bool hasUnincorporatedBoundaryInsertions, bool countsHoldOnlyThisMotif, int64_t pairsIntoGap,
+    int motifSize, int readLength, int alleleSize, int confidenceIntervalUpperEnd, bool hasIncompleteConsensus,
     bool thisMotifMissingFromConsensus, bool isHomozygous, bool isShortAllele)
 {
     if (locusEv == nullptr || locusEv->totalReadsInGroup == 0 || hasUnincorporatedBoundaryInsertions)
@@ -736,16 +736,20 @@ void refineFullGenotyperSegmentFromRawReads(
     // (nSpan >= 3 && 2 * nSpan >= nAll); otherwise spanning reads on expanded alleles are contraction-biased,
     // so fall back to stutterResistantRank over all tracts (never below a clean spanning read).
     const MotifReadRunEvidence* pool = isHomozygous ? locusEv : alleleEv;
-    // An allele with reads of its own is judged from them, and otherwise from all of the locus's reads (always the case
-    // at a homozygous call, since the locus has reads). The locus's reads of an allele of a heterozygous call without
-    // reads of its own are mostly the other allele's, so they can widen this allele's range but not cap it.
     const bool hasReadsOfThisAllele = pool != nullptr && pool->totalReadsInGroup > 0;
+    // When MotifComposition splits reads by allele, a long allele with an unknown consensus (!segment.lps) and no reads
+    // of its own must not have its LPSRangeHigh capped by the short allele's reads in locusEv. Unphased calls (no
+    // allele blocks) pool both alleles into locusEv, and any allele with a concrete consensus LPS is still capped by
+    // the locus's observed pure runs when those reads are not read-end-truncated.
+    const bool locusEvMayExcludeUnknownLongAllele
+        = hasAlleleBlocks && !isHomozygous && !hasReadsOfThisAllele && !isShortAllele && !segment.lps;
     const MotifReadRunEvidence* censorEv = hasReadsOfThisAllele ? pool : locusEv;
     boost::optional<int> alleleEstimate;
     const int nAllUsed = censorEv->totalReadsInGroup;
     const int nSpanUsed = censorEv->totalSpanningReadsInGroup;
     int alleleTruncK2 = censorEv->maxTruncatedRunPerRead.size() >= 2 ? censorEv->maxTruncatedRunPerRead[1] : 0;
-    int bestSingleSpan = 0;
+    const int bestSingleSpan
+        = censorEv->spanningMaxRunPerRead.empty() ? 0 : censorEv->spanningMaxRunPerRead.front();
     // The stutter-resistant run of the reads the estimate comes from: the allele's own reads when it has enough of them
     // for the rank, so that the other allele's reads cannot pull this allele's lower end down
     boost::optional<int> groupK = locusK;
@@ -767,15 +771,13 @@ void refineFullGenotyperSegmentFromRawReads(
         {
             loneReadRun = pool->maxRunPerRead.empty() ? 0 : pool->maxRunPerRead.front();
         }
-        const int spanMax = pool->spanningMaxRunPerRead.empty() ? 0 : pool->spanningMaxRunPerRead.front();
-        bestSingleSpan = spanMax;
         if (spanK && nSpan >= 3 && nSpan * 2 >= nAll)
         {
             alleleEstimate = spanK;
         }
         else if (allK && nAll >= 4)
         {
-            alleleEstimate = std::max(*allK, spanMax);
+            alleleEstimate = std::max(*allK, bestSingleSpan);
         }
         else if (spanK && nSpan >= 2)
         {
@@ -842,7 +844,7 @@ void refineFullGenotyperSegmentFromRawReads(
         newLps = *alleleEstimate;
         hasLps = true;
     }
-    else if (groupK && hasLps && hasReadsOfThisAllele)
+    else if (groupK && hasLps)
     {
         newLps = std::min(newLps, std::max(*groupK, bestSingleSpan));
     }
@@ -863,7 +865,7 @@ void refineFullGenotyperSegmentFromRawReads(
     {
         newLo = std::min(newLo, *groupK);
     }
-    if (locusK && nLocus >= 6 && hasReadsOfThisAllele)
+    if (locusK && nLocus >= 6 && !locusEvMayExcludeUnknownLongAllele)
     {
         newHi = std::min(newHi, std::max({ *locusK + 2, locusMax, bestSingleSpan }));
     }
@@ -997,10 +999,10 @@ std::vector<MotifLongestPureSegments> estimateLongestPureSegments(
                 const bool thisMotifMissingFromConsensus = isCountedMotifMissingFromConsensus(
                     inputs.counts, motifId, motifComposition.motifs[motifId - 1], consensusesTheCountsCover);
                 refineFullGenotyperSegmentFromRawReads(
-                    result.segmentByLocusMotif[index], locusEv, alleleEv, hasBoundaryIns, countsHoldOnlyThisMotif,
-                    motifPairsIntoGap, genotype.repeatUnitLen(), readLength, inputs.alleleSize,
-                    inputs.confidenceIntervalUpperEnd, hasIncompleteConsensus, thisMotifMissingFromConsensus,
-                    isHomozygous, isShortAllele);
+                    result.segmentByLocusMotif[index], locusEv, alleleEv, motifComposition.hasAlleleBlocks,
+                    hasBoundaryIns, countsHoldOnlyThisMotif, motifPairsIntoGap, genotype.repeatUnitLen(), readLength,
+                    inputs.alleleSize, inputs.confidenceIntervalUpperEnd, hasIncompleteConsensus,
+                    thisMotifMissingFromConsensus, isHomozygous, isShortAllele);
             }
         }
         alleleResults.push_back(std::move(result));

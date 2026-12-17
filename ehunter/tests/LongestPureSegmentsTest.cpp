@@ -807,6 +807,48 @@ TEST(LongestPureSegments, FullGenotyperReadsOfTheOtherAlleleDoNotCapAnAlleleWith
     EXPECT_EQ(estimate(call).at("CAG"), "10/. 10-10/0-70");
 }
 
+TEST(LongestPureSegments, FullGenotyperUnphasedHetAndEmptyShortAlleleAreStillCappedByLocusReads)
+{
+    // Unphased het 55/57 call (no allele blocks): locus reads all show short interrupted runs (max 7), so both
+    // alleles' consensus LPS and LPSRangeHigh must still be capped by locusEv rather than inflating to the consensus.
+    MotifCompositionCounts locusCounts = makeCounts({ { 1, 700 }, { 2, 100 } }, 20);
+    locusCounts.motifPairs[{ 1, 1 }] = { 600, 20 };
+    locusCounts.motifPairs[{ 1, 2 }] = { 100, 20 };
+    MotifReadRunEvidence locusEv;
+    locusEv.totalReadsInGroup = 20;
+    locusEv.totalSpanningReadsInGroup = 6;
+    locusEv.maxRunPerRead = std::vector<int>(20, 7);
+    locusEv.spanningMaxRunPerRead = std::vector<int>(6, 7);
+    locusCounts.readRunEvidence[1] = locusEv;
+
+    Call unphasedCall { { repeat("AT", 34) + "GT" + repeat("AT", 20), repeat("AT", 36) + "GT" + repeat("AT", 20) },
+                        makeComposition({ "AT", "GT" }, locusCounts),
+                        makeGenotype(2, { 55, 57 }, { { 47, 66 }, { 55, 81 } }) };
+    unphasedCall.readLength = 148;
+    unphasedCall.isFastPathCall = false;
+    EXPECT_EQ(estimate(unphasedCall).at("AT"), "7/7 7-9/7-9");
+
+    // Phased het 40/50 call where Allele 1 (short allele) has no reads of its own while Allele 2 has 12 reads:
+    // Allele 1's inflated consensus LPS (30) is still capped by locusEv (7).
+    MotifCompositionCounts al1Counts;
+    MotifCompositionCounts al2Counts = makeCounts({ { 1, 400 }, { 2, 60 } }, 12);
+    al2Counts.motifPairs[{ 1, 1 }] = { 340, 12 };
+    al2Counts.motifPairs[{ 1, 2 }] = { 60, 12 };
+    MotifReadRunEvidence al2Ev;
+    al2Ev.totalReadsInGroup = 12;
+    al2Ev.totalSpanningReadsInGroup = 6;
+    al2Ev.maxRunPerRead = std::vector<int>(12, 7);
+    al2Ev.spanningMaxRunPerRead = std::vector<int>(6, 7);
+    al2Counts.readRunEvidence[1] = al2Ev;
+
+    Call emptyShortAllele { { repeat("AT", 30) + "GT" + repeat("AT", 9), repeat("AT", 7) + "GT" + repeat("AT", 7) },
+                            makeCompositionWithAlleleGroups({ "AT", "GT" }, locusCounts, al1Counts, al2Counts),
+                            makeGenotype(2, { 40, 50 }, { { 35, 50 }, { 45, 65 } }) };
+    emptyShortAllele.readLength = 148;
+    emptyShortAllele.isFastPathCall = false;
+    EXPECT_EQ(estimate(emptyShortAllele).at("AT"), "7/7 7-9/6-9");
+}
+
 TEST(LongestPureSegments, FullGenotyperNonTruncatedIncompleteConsensusCapsAtCiUpper)
 {
     // Incomplete consensus (motif AAGG missing from consensus) without >= 2 long read-end-truncated runs:

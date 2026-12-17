@@ -25,6 +25,10 @@
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__AVX2__)
+#include <immintrin.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 #include "Details.hh"
@@ -232,12 +236,30 @@ namespace dagAligner
             const Score gapExt = gapExt_;
             const Score gapOpenExt = static_cast<Score>(gapOpen_ + gapExt_);
 #if defined(__ARM_NEON) || defined(__aarch64__)
-            const bool useNeonPrefixF = (gapOpen_ <= 0 && gapExt_ <= 0 && gapExt_ >= -4096 && gapOpen_ >= -4096);
+            const bool useSimdPrefixF = (gapOpen_ <= 0 && gapExt_ <= 0 && gapExt_ >= -4096 && gapOpen_ >= -4096);
             const int16x8_t vGapExt = vdupq_n_s16(gapExt);
             const int16x8_t vGapOpenExt = vdupq_n_s16(gapOpenExt);
             const int16x8_t vGapExt2 = vdupq_n_s16(static_cast<Score>(gapExt * 2));
             const int16x8_t vGapExt4 = vdupq_n_s16(static_cast<Score>(gapExt * 4));
             const int16x8_t vNegInf = vdupq_n_s16(SCORE_MIN);
+#elif defined(__AVX2__)
+            const bool useSimdPrefixF = (gapOpen_ <= 0 && gapExt_ <= 0 && gapExt_ >= -2048 && gapOpen_ >= -4096);
+            const __m256i vGapExt = _mm256_set1_epi16(gapExt);
+            const __m256i vGapOpenExt = _mm256_set1_epi16(gapOpenExt);
+            const __m256i vGapExt2 = _mm256_set1_epi16(static_cast<Score>(gapExt * 2));
+            const __m256i vGapExt4 = _mm256_set1_epi16(static_cast<Score>(gapExt * 4));
+            const __m256i vGapExt8 = _mm256_set1_epi16(static_cast<Score>(gapExt * 8));
+            const __m256i vNegInf = _mm256_set1_epi16(SCORE_MIN);
+#elif defined(__SSE2__)
+            const bool useSimdPrefixF = (gapOpen_ <= 0 && gapExt_ <= 0 && gapExt_ >= -4096 && gapOpen_ >= -4096);
+            const __m128i vGapExt = _mm_set1_epi16(gapExt);
+            const __m128i vGapOpenExt = _mm_set1_epi16(gapOpenExt);
+            const __m128i vGapExt2 = _mm_set1_epi16(static_cast<Score>(gapExt * 2));
+            const __m128i vGapExt4 = _mm_set1_epi16(static_cast<Score>(gapExt * 4));
+            const __m128i vNegInf = _mm_set1_epi16(SCORE_MIN);
+            const __m128i vNegInfMask1 = _mm_srli_si128(vNegInf, 14);
+            const __m128i vNegInfMask2 = _mm_srli_si128(vNegInf, 12);
+            const __m128i vNegInfMask4 = _mm_srli_si128(vNegInf, 8);
 #endif
 
             for (int t = 0; t < tLen; ++t)
@@ -264,10 +286,10 @@ namespace dagAligner
                 const int p0 = *prevIt;
                 ++prevIt;
 
-#if defined(__ARM_NEON) || defined(__aarch64__)
-                if (prevIt == prevEnd && useNeonPrefixF)
+#if defined(__ARM_NEON) || defined(__aarch64__) || defined(__AVX2__) || defined(__SSE2__)
+                if (prevIt == prevEnd && useSimdPrefixF)
                 {
-                    // Single-predecessor fused NEON pass: computes E, G, V_in, Kogge-Stone prefix F, and V_out
+                    // Single-predecessor fused SIMD pass: computes E, G, V_in, Kogge-Stone prefix F, and V_out
                     // in one sequential pass with zero g_ matrix and zero V_in store-reload traffic.
                     const Score* __restrict__ const ep = e_.row(0, p0);
                     const Score* __restrict__ const vp = v_.row(0, p0);
@@ -276,9 +298,10 @@ namespace dagAligner
 
                     Score fPrev = f_.at(-1, t);
                     Score vPrevScalar = v_.at(-1, t);
-                    int16x8_t vPrevVec = vdupq_n_s16(vPrevScalar);
 
                     int q = 0;
+#if defined(__ARM_NEON) || defined(__aarch64__)
+                    int16x8_t vPrevVec = vdupq_n_s16(vPrevScalar);
                     for (; q + 8 <= qLen; q += 8)
                     {
                         const int16x8_t epVec = vld1q_s16(ep + q);
@@ -315,6 +338,91 @@ namespace dagAligner
                         fPrev = vgetq_lane_s16(fVec, 7);
                     }
                     vPrevScalar = vgetq_lane_s16(vPrevVec, 7);
+#elif defined(__AVX2__)
+                    // 16 int16 lanes
+                    __m256i vPrevVec = _mm256_set1_epi16(vPrevScalar);
+                    for (; q + 16 <= qLen; q += 16)
+                    {
+                        const __m256i epVec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(ep + q));
+                        const __m256i vpVec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(vp + q));
+                        const __m256i vpLeftVec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(vpLeft + q));
+                        const __m256i penVec = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(penalties + q));
+
+                        const __m256i eVal
+                            = _mm256_max_epi16(_mm256_add_epi16(epVec, vGapExt), _mm256_add_epi16(vpVec, vGapOpenExt));
+                        _mm256_storeu_si256(reinterpret_cast<__m256i*>(eDst + q), eVal);
+
+                        const __m256i gVal = _mm256_add_epi16(vpLeftVec, penVec);
+                        const __m256i vIn = _mm256_max_epi16(gVal, eVal);
+
+                        // Horizontal insertion recurrence: f[k] = max(v_in[k-1] + gapOpenExt, f[k-1] + gapExt)
+                        const __m256i vInCross = _mm256_permute2x128_si256(vPrevVec, vIn, 0x21);
+                        const __m256i vInLeft = _mm256_alignr_epi8(vIn, vInCross, 14);
+                        __m256i fVec = _mm256_adds_epi16(vInLeft, vGapOpenExt);
+                        const Score carry0 = static_cast<Score>(fPrev + gapExt);
+                        const __m128i carry0Lo = _mm_insert_epi16(_mm256_castsi256_si128(vNegInf), carry0, 0);
+                        fVec = _mm256_max_epi16(fVec, _mm256_inserti128_si256(vNegInf, carry0Lo, 0));
+
+                        const __m256i fCross1 = _mm256_permute2x128_si256(vNegInf, fVec, 0x21);
+                        fVec = _mm256_max_epi16(
+                            fVec, _mm256_adds_epi16(_mm256_alignr_epi8(fVec, fCross1, 14), vGapExt));
+                        const __m256i fCross2 = _mm256_permute2x128_si256(vNegInf, fVec, 0x21);
+                        fVec = _mm256_max_epi16(
+                            fVec, _mm256_adds_epi16(_mm256_alignr_epi8(fVec, fCross2, 12), vGapExt2));
+                        const __m256i fCross4 = _mm256_permute2x128_si256(vNegInf, fVec, 0x21);
+                        fVec = _mm256_max_epi16(
+                            fVec, _mm256_adds_epi16(_mm256_alignr_epi8(fVec, fCross4, 8), vGapExt4));
+                        const __m256i fShift8 = _mm256_permute2x128_si256(vNegInf, fVec, 0x21);
+                        fVec = _mm256_max_epi16(fVec, _mm256_adds_epi16(fShift8, vGapExt8));
+                        _mm256_storeu_si256(reinterpret_cast<__m256i*>(fDst + q), fVec);
+
+                        const __m256i vOut = _mm256_max_epi16(vIn, fVec);
+                        _mm256_storeu_si256(reinterpret_cast<__m256i*>(vDst + q), vOut);
+
+                        vPrevVec = vOut;
+                        fPrev = static_cast<Score>(_mm_extract_epi16(_mm256_extracti128_si256(fVec, 1), 7));
+                    }
+                    vPrevScalar = static_cast<Score>(_mm_extract_epi16(_mm256_extracti128_si256(vPrevVec, 1), 7));
+#else
+                    // SSE2: 8 int16 lanes (baseline x86_64)
+                    __m128i vPrevVec = _mm_set1_epi16(vPrevScalar);
+                    for (; q + 8 <= qLen; q += 8)
+                    {
+                        const __m128i epVec = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ep + q));
+                        const __m128i vpVec = _mm_loadu_si128(reinterpret_cast<const __m128i*>(vp + q));
+                        const __m128i vpLeftVec = _mm_loadu_si128(reinterpret_cast<const __m128i*>(vpLeft + q));
+                        const __m128i penVec = _mm_loadu_si128(reinterpret_cast<const __m128i*>(penalties + q));
+
+                        const __m128i eVal
+                            = _mm_max_epi16(_mm_add_epi16(epVec, vGapExt), _mm_add_epi16(vpVec, vGapOpenExt));
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(eDst + q), eVal);
+
+                        const __m128i gVal = _mm_add_epi16(vpLeftVec, penVec);
+                        const __m128i vIn = _mm_max_epi16(gVal, eVal);
+
+                        // Horizontal insertion recurrence: f[k] = max(v_in[k-1] + gapOpenExt, f[k-1] + gapExt)
+                        const __m128i vInLeft
+                            = _mm_or_si128(_mm_slli_si128(vIn, 2), _mm_srli_si128(vPrevVec, 14));
+                        __m128i fVec = _mm_adds_epi16(vInLeft, vGapOpenExt);
+                        const Score carry0 = static_cast<Score>(fPrev + gapExt);
+                        fVec = _mm_max_epi16(fVec, _mm_insert_epi16(vNegInf, carry0, 0));
+
+                        const __m128i fShift1 = _mm_or_si128(_mm_slli_si128(fVec, 2), vNegInfMask1);
+                        fVec = _mm_max_epi16(fVec, _mm_adds_epi16(fShift1, vGapExt));
+                        const __m128i fShift2 = _mm_or_si128(_mm_slli_si128(fVec, 4), vNegInfMask2);
+                        fVec = _mm_max_epi16(fVec, _mm_adds_epi16(fShift2, vGapExt2));
+                        const __m128i fShift4 = _mm_or_si128(_mm_slli_si128(fVec, 8), vNegInfMask4);
+                        fVec = _mm_max_epi16(fVec, _mm_adds_epi16(fShift4, vGapExt4));
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(fDst + q), fVec);
+
+                        const __m128i vOut = _mm_max_epi16(vIn, fVec);
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(vDst + q), vOut);
+
+                        vPrevVec = vOut;
+                        fPrev = static_cast<Score>(_mm_extract_epi16(fVec, 7));
+                    }
+                    vPrevScalar = static_cast<Score>(_mm_extract_epi16(vPrevVec, 7));
+#endif
 
                     for (; q < qLen; ++q)
                     {
@@ -381,7 +489,8 @@ namespace dagAligner
             }
         }
 
-        // Register-carried scalar insertion recurrence (used on multi-predecessor join rows or non-NEON builds).
+        // Register-carried scalar insertion recurrence (used on rows with zero or multiple predecessors, when the gap
+        // penalties are outside the SIMD range, or on builds without NEON, SSE2 or AVX2).
         void recomputeForInsertionScalar(int qLen, int t)
         {
             Score* __restrict__ const v = v_.row(0, t);

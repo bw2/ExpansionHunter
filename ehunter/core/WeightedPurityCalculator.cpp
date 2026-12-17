@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -128,31 +129,76 @@ WeightedPurityCalculator::WeightedPurityCalculator(const std::string& repeatUnit
     const string repeatUnitRc = graphtools::reverseComplement(repeatUnit);
     auto permutationsRc = computeCircularPermutations(repeatUnitRc);
     repeatUnits_.insert(repeatUnits_.end(), permutationsRc.begin(), permutationsRc.end());
+    std::sort(repeatUnits_.begin(), repeatUnits_.end());
+    repeatUnits_.erase(std::unique(repeatUnits_.begin(), repeatUnits_.end()), repeatUnits_.end());
 }
 
 double WeightedPurityCalculator::score(const string& querySequence) const
 {
-    vector<double> scores;
+    const char* const queryData = querySequence.data();
+    const std::size_t queryLength = querySequence.size();
+    if (queryLength == 0 || repeatUnits_.empty())
+    {
+        return 0.0;
+    }
+
+    double bestScore = std::numeric_limits<double>::lowest();
     for (const auto& repeatUnit : repeatUnits_)
     {
-        scores.push_back(score(repeatUnit, querySequence));
+        const double currentScore
+            = score(repeatUnit, queryData, queryLength, std::numeric_limits<double>::lowest());
+        if (currentScore > bestScore)
+        {
+            bestScore = currentScore;
+        }
     }
 
-    const double weightedPurity
-        = *std::max_element(scores.begin(), scores.end()) / static_cast<double>(querySequence.length());
-    return weightedPurity;
+    return bestScore / static_cast<double>(queryLength);
 }
 
-double WeightedPurityCalculator::score(const std::string& repeatUnit, const std::string& querySequence) const
+bool WeightedPurityCalculator::meetsMinPurity(const char* queryData, std::size_t queryLength, double minPurity) const
 {
-    double score = 0;
-    for (int position = 0; position != static_cast<int>(querySequence.length()); ++position)
+    if (queryLength == 0 || repeatUnits_.empty())
     {
-        const int offset = position % repeatUnit.length();
-        score += irrdetection::scoreBases(repeatUnit[offset], querySequence[position]);
+        return false;
     }
 
-    return score;
+    const double queryLengthDouble = static_cast<double>(queryLength);
+    // Conservative margin for the early-exit bound; final check uses exact division.
+    const double pruneBelow = minPurity * queryLengthDouble - 1e-9;
+    for (const auto& repeatUnit : repeatUnits_)
+    {
+        if (score(repeatUnit, queryData, queryLength, pruneBelow) / queryLengthDouble >= minPurity)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+double WeightedPurityCalculator::score(
+    const std::string& repeatUnit, const char* queryData, std::size_t queryLength, double pruneBelow) const
+{
+    const std::size_t unitLen = repeatUnit.size();
+    const char* const unitData = repeatUnit.data();
+    double currentScore = 0.0;
+    std::size_t offset = 0;
+    for (std::size_t position = 0; position != queryLength; ++position)
+    {
+        currentScore += irrdetection::scoreBases(unitData[offset], queryData[position]);
+        if (++offset == unitLen)
+        {
+            offset = 0;
+        }
+        // A base scores at most 1, so once even a perfect remainder can't reach pruneBelow, the partial score is final
+        if (currentScore + static_cast<double>(queryLength - 1 - position) < pruneBelow)
+        {
+            break;
+        }
+    }
+
+    return currentScore;
 }
 
 vector<string> WeightedPurityCalculator::computeCircularPermutations(string sequence) const

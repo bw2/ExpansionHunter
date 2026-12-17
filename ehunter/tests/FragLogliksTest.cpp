@@ -78,3 +78,17 @@ TEST(ReadLogliks, TypicalReads_Computed)
     EXPECT_THAT(logliks.getLoglik(3, 2), DoubleNear(-17.26, 0.1));
     EXPECT_THAT(logliks.getLoglik(3, 3), DoubleNear(-16.03, 0.1));
 }
+
+TEST(ReadLogliks, LargeAlleleDoesNotOverflowInt32)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CAG)*ATGTCG"));
+    AlignMatrix alignMatrix(1);
+    GraphAlignment irr = decodeGraphAlignment(0, "1[3M]1[3M]", &graph);
+    alignMatrix.add(irr, irr);
+
+    // alleleMotifCount * motifLen + fragLen + 1 = 20000 * 3 + 400 + 1 = 60401 > 46340 (sqrt(INT32_MAX))
+    FragLogliks logliks(/*motifLen=*/3, /*readLen=*/6, /*fragLen=*/400, &alignMatrix);
+    const double ll = logliks.getLoglik(0, 20000);
+    EXPECT_TRUE(std::isfinite(ll));
+    EXPECT_LT(ll, 0.0);
+}

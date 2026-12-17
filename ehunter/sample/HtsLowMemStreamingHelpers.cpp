@@ -538,13 +538,6 @@ bool hasEnoughInRepeatReadsForFullGenotyping(
     // two, so that a single read from another copy of the motif elsewhere in the genome isn't enough
     constexpr int kMinInRepeatReads = 2;
 
-    // Scoring whole reads against every rotation of the motif at every locus added 14% to optimized-streaming's CPU
-    // time, so each read's first kPrefixLength bases are scored first. Since a base scores at most 1, a read of
-    // length L that scores >= kMinWeightedPurityOfInRepeatRead * L in total scores at least that minus (L - kPrefixLength)
-    // in its prefix, under the read's best rotation and so under the prefix's own best one too: a prefix scoring
-    // less can't belong to an in-repeat read, and skipping such reads changes no result.
-    constexpr int kPrefixLength = 30;
-
     const WeightedPurityCalculator purityCalculator(locusMotif);
     int numInRepeatReads = 0;
     for (const auto& readPair : readPairs) {
@@ -554,15 +547,7 @@ bool hasEnoughInRepeatReadsForFullGenotyping(
                 continue;
             }
             const std::string& sequence = read->r.sequence();
-            const int readLength = sequence.size();
-            if (readLength > kPrefixLength) {
-                const double minPrefixPurity
-                    = (kMinWeightedPurityOfInRepeatRead * readLength - (readLength - kPrefixLength)) / kPrefixLength;
-                if (purityCalculator.score(sequence.substr(0, kPrefixLength)) < minPrefixPurity) {
-                    continue;
-                }
-            }
-            if (purityCalculator.score(sequence) >= kMinWeightedPurityOfInRepeatRead
+            if (purityCalculator.meetsMinPurity(sequence.data(), sequence.size(), kMinWeightedPurityOfInRepeatRead)
                     && ++numInRepeatReads >= kMinInRepeatReads) {
                 return true;
             }
@@ -586,7 +571,9 @@ bool hasReadLengthStretchOfInRepeatSequence(
     // windows a tenth of a read apart, so any in-repeat stretch at least that much longer than a read is found
     const int step = std::max(1, readLength / 10);
     for (size_t start = 0; start + readLength <= referenceSequence.size(); start += step) {
-        if (purityCalculator.score(referenceSequence.substr(start, readLength)) >= kMinWeightedPurityOfReferenceStretch) {
+        if (purityCalculator.meetsMinPurity(
+                referenceSequence.data() + start, static_cast<std::size_t>(readLength),
+                kMinWeightedPurityOfReferenceStretch)) {
             return true;
         }
     }
@@ -920,6 +907,9 @@ bool processLocusFast(
                 continue;
             }
             if (!read->s.isMapped || read->s.isSupplementaryAlignment || read->s.isSecondaryAlignment) {
+                continue;
+            }
+            if (read->s.chromId != locusReferenceRegion.contigIndex()) {
                 continue;
             }
 

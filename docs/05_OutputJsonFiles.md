@@ -473,8 +473,11 @@ How it works, in brief:
   `GenotypeConfidenceInterval`.
 * At full-genotyper calls, the values above are then refined with the longest pure run of the motif
   in each read's repeat sequence (from the allele's own reads at a heterozygous call, and from all
-  the locus's reads otherwise; an allele of a heterozygous call with no reads of its own is only
-  widened by the locus's reads, never capped by them). The estimate is a high-ranking run among the reads, chosen so that
+  the locus's reads otherwise; the locus's reads give an allele of a heterozygous call with no reads
+  of its own no estimate, and, when their runs are not cut short by read ends, only cap its LPS at the
+  larger of the run that at least 2 and 5% of them reach and their longest run in a read that spans both flanks, and
+  lower and cap its range as below, except that when the call's reads are split by allele, the range
+  of the long allele with no LPS from its consensus is never capped). The estimate is a high-ranking run among the reads, chosen so that
   a few reads with an extra unit (PCR stutter) do not set it: the run at about the 67th percentile
   of the reads that span both flanks, when those make up at least half of the reads, and otherwise
   a run that at least 2 reads and 5% of the reads reach, but never less than the longest run in a

@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <ostream>
@@ -64,9 +65,10 @@ double FragLogliks::getLoglik(int fragIndex, int alleleMotifCount)
 
 double FragLogliks::computeLoglik(const StrAlign& readAlign, const StrAlign& mateAlign, int alleleMotifCount) const
 {
-    const int numPossibleStarts = alleleMotifCount * motifLen_ + fragLen_ + 1;
-    const int numPossibleOrigins = numPossibleStarts * numPossibleStarts / 2;
-    int numOriginsForThisFrag = 1;
+    const int64_t numPossibleStarts
+        = static_cast<int64_t>(alleleMotifCount) * static_cast<int64_t>(motifLen_) + fragLen_ + 1;
+    const int64_t numPossibleOrigins = numPossibleStarts * numPossibleStarts / 2;
+    int64_t numOriginsForThisFrag = 1;
 
     if (readAlign.type() != StrAlign::Type::kInRepeat && mateAlign.type() == StrAlign::Type::kInRepeat)
     {
@@ -86,14 +88,15 @@ double FragLogliks::computeLoglik(const StrAlign& readAlign, const StrAlign& mat
     {
         if (readAlign.numMotifs() < alleleMotifCount)
         {
-            const int numReadOrigins = alleleMotifCount - readAlign.numMotifs();
+            const int64_t numReadOrigins = static_cast<int64_t>(alleleMotifCount) - readAlign.numMotifs();
             numOriginsForThisFrag += numReadOrigins * numReadOrigins / 2;
         }
     }
 
     const double readAlignLoglik = readAlign.score() * std::log(1.3) - 2 * readLen_ * std::log(2.0);
     const double mateAlignLoglik = mateAlign.score() * std::log(1.3) - 2 * readLen_ * std::log(2.0);
-    return std::log(numOriginsForThisFrag) - std::log(numPossibleOrigins) + readAlignLoglik + mateAlignLoglik;
+    return std::log(static_cast<double>(numOriginsForThisFrag)) - std::log(static_cast<double>(numPossibleOrigins))
+        + readAlignLoglik + mateAlignLoglik;
 }
 
 }

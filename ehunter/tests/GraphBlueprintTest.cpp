@@ -60,4 +60,16 @@ TEST(ParsingTokens, TypicalTokens_Parsed)
         FeatureTypeAndSequences expectedResult = { GraphBlueprintFeatureType::kSwap, { "AAA", "TTT" } };
         EXPECT_EQ(expectedResult, parser.parse("(AAA|TTT)"));
     }
+    {
+        // All IUPAC codes [ACGTBDHKMNSRVWY] accepted; invalid tokens rejected
+        FeatureTypeAndSequences expectedIupac = { GraphBlueprintFeatureType::kSkippableRepeat, { "ACGTBDHKMNSRVWY" } };
+        EXPECT_EQ(expectedIupac, parser.parse("(ACGTBDHKMNSRVWY)*"));
+        EXPECT_THROW(parser.parse(""), std::logic_error);
+        EXPECT_THROW(parser.parse("()*"), std::logic_error);
+        EXPECT_THROW(parser.parse("(|A)"), std::logic_error);
+        EXPECT_THROW(parser.parse("(A|)"), std::logic_error);
+        EXPECT_THROW(parser.parse("(A|C|G)"), std::logic_error);
+        EXPECT_THROW(parser.parse("(cag)*"), std::logic_error);
+        EXPECT_THROW(parser.parse("(CAGX)*"), std::logic_error);
+    }
 }

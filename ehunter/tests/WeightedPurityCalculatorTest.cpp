@@ -44,3 +44,28 @@ TEST(CalculatingWeightedPurityScore, ImperfectRepeat_Calculated)
     EXPECT_THAT(wpCalculator.score("ACCCCAACCCCAACCCCAACCCCAACCCCAACCCCA"), DoubleNear(1.0, 0.005));
     EXPECT_THAT(wpCalculator.score("tCCCCttCCCCttCCCCttCCCCtTCCCCttCCCCT"), DoubleNear(0.75, 0.005));
 }
+
+TEST(CalculatingWeightedPurityScore, MeetsMinPurityMatchesScore)
+{
+    for (const string& motif : { string("AT"), string("CAG"), string("AACCCC"), string("AATT") })
+    {
+        WeightedPurityCalculator wpCalculator(motif);
+        const vector<string> queries = {
+            "ATATATATATATATATATATATATATATAT",
+            "CAGCAGCAGCAGCAGCAGTTTTTTGGGGGG",
+            "tCCCCttCCCCttCCCCttCCCCtTCCCCttCCCCT",
+            "ACGTACGTACGTACGTACGTACGTACGTAC",
+            "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+        };
+        for (const string& q : queries)
+        {
+            const double exact = wpCalculator.score(q);
+            for (const double thresh : { -1.0, 0.0, 0.5, 0.75, 0.90, exact, exact + 1e-6, exact - 1e-6, 1.0 })
+            {
+                EXPECT_EQ(wpCalculator.meetsMinPurity(q.data(), q.size(), thresh), exact >= thresh);
+            }
+        }
+        EXPECT_DOUBLE_EQ(0.0, wpCalculator.score(""));
+        EXPECT_FALSE(wpCalculator.meetsMinPurity("", 0, 0.0));
+    }
+}

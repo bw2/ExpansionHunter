@@ -100,6 +100,20 @@ hts_idx_t* openHtsIndex(htsFile* htsFilePtr, std::string htsFilePath, const std:
     return htsIndexPtr_;
 }
 
+bool hasCramExtension(const std::string& htsFilePath)
+{
+    const std::string pathComponent = splitPathAndUrlSuffix(htsFilePath).first;
+    const std::string cramExt = ".cram";
+    return pathComponent.size() >= cramExt.size()
+        && pathComponent.compare(pathComponent.size() - cramExt.size(), cramExt.size(), cramExt) == 0;
+}
+
+void restrictCramDecodingToUsedFields(htsFile* htsFilePtr)
+{
+    hts_set_opt(htsFilePtr, CRAM_OPT_REQUIRED_FIELDS,
+        SAM_QNAME | SAM_FLAG | SAM_RNAME | SAM_POS | SAM_MAPQ | SAM_CIGAR | SAM_RNEXT | SAM_PNEXT | SAM_SEQ | SAM_QUAL);
+}
+
 string decodeQuals(bam1_t* htsAlignPtr)
 {
     string quals;

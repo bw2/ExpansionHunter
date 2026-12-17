@@ -1290,6 +1290,13 @@ void htsLowMemStreamingSampleAnalysis(
     // A resumed run with nothing left to genotype skips the prepass: there are no loci for it to find
     // mates for, and its whole-file scan is the most expensive part of an otherwise empty run.
     const int prepassWorkerCount = nothingLeftToGenotype ? 0 : std::min(threadCount, numContigs);
+    if (threadCount > 1 && ehunter::isURL(inputPaths.htsFile()) && !htshelpers::hasCramExtension(inputPaths.htsFile()))
+    {
+        // For URL input paths, download the index once on the main thread before spawning workers: htslib has no
+        // protection against multiple threads concurrently writing the same local remote-index cache file. htslib
+        // doesn't cache a remote CRAM index (each reader downloads its own copy), so there's nothing to preload then.
+        (void)htshelpers::HtsFileSeeker(inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference());
+    }
     std::vector<htshelpers::MateCache> prepassShards(prepassWorkerCount);
     if (prepassWorkerCount > 0)
     {
