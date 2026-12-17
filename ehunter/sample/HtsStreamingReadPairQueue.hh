@@ -82,6 +82,15 @@ public:
     ///
     void getNextReadPair(unsigned locusIndex, boost::optional<ReadPair>& readPair);
 
+    /// \brief Deactivate \p locusIndex's queue on an early-exit or exception path so activeLocusAnalyzerQueues_
+    /// does not leak and a blocked producer wakes up.
+    ///
+    void deactivateQueue(unsigned locusIndex);
+
+    /// \brief Cancel the queue so any producer blocked in insertReadPair wakes up immediately and returns false.
+    ///
+    void cancel();
+
 private:
     struct LocusAnalyzerQueue
     {
@@ -94,8 +103,13 @@ private:
         bool isActive = false;
     };
 
+    /// Marks the active \p locusAnalyzerQueue inactive, frees its slot among the active queues, unlocks it, and wakes
+    /// the producer if it is waiting for a slot
+    void releaseActiveSlot(LocusAnalyzerQueue& locusAnalyzerQueue, std::unique_lock<std::mutex>& locusAnalyzerQueueLock);
+
     const unsigned maxActiveLocusAnalyzerQueues_;
     unsigned activeLocusAnalyzerQueues_;
+    bool cancelled_ = false;
     std::vector<LocusAnalyzerQueue> queues_;
 
     /// Global mutex/cv are used to enforce the max active LocusAnalyzerQueue limit

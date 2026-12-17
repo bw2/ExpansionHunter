@@ -54,7 +54,8 @@ void filter(AlignMatrix& aligns)
     }
 
     const int maxOutliers = std::max(1, static_cast<int>(numStrReads * 0.20));
-    if (numStrReadsWithIndels == 0 or maxOutliers < numStrReadsWithIndels)
+    if (numStrReadsWithIndels == 0 || maxOutliers < numStrReadsWithIndels || numStrReadsWithIndels == numStrReads
+        || longestStrSize == 0)
     {
         return;
     }

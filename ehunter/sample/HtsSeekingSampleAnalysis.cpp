@@ -41,6 +41,7 @@
 
 #include "core/Read.hh"
 #include "core/ReadPairs.hh"
+#include "core/WorkerThreads.hh"
 #include "locus/LocusAnalyzer.hh"
 #include "sample/AnalyzerFinder.hh"
 #include "sample/HtsFileSeeker.hh"
@@ -369,7 +370,8 @@ void processLocus(
         locusThreadData.threadExceptionPtr = std::current_exception();
 
         spdlog::error("Exception caught in thread {} while processing locus: {} : {}", threadIndex, locusId, e.what());
-        throw;
+        // Do not re-throw inside a std::thread entry point (which invokes std::terminate); the main thread
+        // joins all workers and rethrows threadExceptionPtr cleanly.
     }
     catch (...)
     {
@@ -377,7 +379,6 @@ void processLocus(
         locusThreadData.threadExceptionPtr = std::current_exception();
 
         spdlog::error("Unknown exception caught in thread {} while processing locus: {}", threadIndex, locusId);
-        throw;
     }
 }
 }
@@ -462,23 +463,7 @@ SampleFindings htsSeekingSampleAnalysis(
             std::ref(locusThreadLocalDataPool), std::cref(contigInfo), typicalReadLength);
     }
 
-    // Rethrow exceptions from worker pool in thread order:
-    if (locusThreadSharedData.isWorkerThreadException.load())
-    {
-        for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
-        {
-            const auto& locusThreadData(locusThreadLocalDataPool[threadIndex]);
-            if (locusThreadData.threadExceptionPtr)
-            {
-                std::rethrow_exception(locusThreadData.threadExceptionPtr);
-            }
-        }
-    }
-
-    for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
-    {
-        locusThreads[threadIndex].join();
-    }
+    joinWorkersAndRethrowFirstException(locusThreads, locusThreadLocalDataPool);
 
     return sampleFindings;
 }

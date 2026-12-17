@@ -20,6 +20,7 @@
 //
 
 #include "genotyping/AlignMatrix.hh"
+#include "genotyping/AlignMatrixFiltering.hh"
 
 #include "gmock/gmock.h"
 
@@ -135,4 +136,20 @@ TEST(AddingIrrPairs, OtherIrrsPresent_IrrPairsAdded)
     int numIrrPairs = 2;
     addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix, numIrrPairs);
     ASSERT_EQ(alignMatrix.numReads(), 6);
+}
+
+TEST(FilteringAlignMatrix, SingleStrReadWithIndel_NotRemoved)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(C)*ATGTCG"));
+    AlignMatrix alignMatrix(1);
+
+    GraphAlignment mate = decodeGraphAlignment(0, "0[6M]", &graph);
+    // Single STR read with an insertion inside the repeat node: numStrReads == 1, numStrReadsWithIndels == 1.
+    // Filtering must not discard the only STR read when there are no indel-free STR reads to compare against.
+    GraphAlignment readWithIndel = decodeGraphAlignment(3, "0[3M]1[1M]1[1M1I]2[4M]", &graph);
+    alignMatrix.add(readWithIndel, mate);
+    ASSERT_GT(alignMatrix.getBestAlign(0).numIndels(), 0);
+
+    strgt::filter(alignMatrix);
+    EXPECT_EQ(alignMatrix.numReads(), 2);
 }

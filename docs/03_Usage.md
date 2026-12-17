@@ -39,7 +39,7 @@ optional arguments.
    of large variant catalogs. Set to 1 by default. Typically seeking mode can
    benefit from relatively high thread counts, while for streaming mode
    there is limited benefit beyond about 16 threads.
-* `--min-locus-coverage <int>` Specifies minimum read coverage depth at loci
+* `--min-locus-coverage <float>` Specifies minimum read coverage depth at loci
    on diploid chromosomes required to attempt genotyping. Automatically reduced
    to half for loci on haploid chromosomes. The locus will be skipped if the
    coverage falls below this value. Set to 10 by default.
@@ -91,7 +91,7 @@ optional arguments.
   Enabling motif composition output increases runtime by ~2% and doesn't affect memory usage. The output JSON
   file size increases by 5% to 10%.
 * `--output-flanking-variants` Add a `FlankingVariants` section to the JSON output, reporting any SNVs and
-  indels detected in the flanks of each locus, along with the number of reads that support each variant
+  indels detected in the flanks of each locus, along with the number of read pairs that support each variant
   allele, phased with the repeat alleles (see [Flanking variants](05_OutputJsonFiles.md#flanking-variants)).
   In `optimized-streaming` mode, this output is only computed for loci that use the full genotyper; add
   `--genotyping-approach only-full` to genotype every locus that way.
@@ -190,16 +190,19 @@ Things worth knowing:
   disk (they are never compressed, even with `-z`). At `--threads > 1` this is no different from a
   run without `--resume`. At `--threads 1` it is extra, because without `--resume` that mode writes
   the final files directly and skips the merge.
-* Every `LocusId` in the catalog must be unique. Resume tells loci apart by their id, so a catalog with
-  duplicates is rejected with `--resume` (it already produces a colliding JSON record without it).
+* Every `LocusId` among the loci a run genotypes must be unique, since resume tells loci apart by their id.
+  Duplicate ids among them are rejected when the catalog is loaded, with or without `--resume`. Loci that
+  `--locus`, `--start-with` or `--n-loci` leave out are not checked.
 * `--resume` cannot be combined with `--enable-bamlet-output`. The bamlet is rewritten from scratch
   on every run and carries no record of which loci it covers, so a resumed run would replace it with
   one holding only the loci that run genotyped.
 
 #### Known limitations of `optimized-streaming`
 
-Its VCF output is not always sorted by position within a chromosome. Loci are written in the order
-they finish. `bcftools index` and `tabix` require sorted input, so sort the VCF before indexing it:
+Its VCF output is not always sorted by position within a chromosome. This mode sorts the catalog by
+genomic position and writes the loci in that order, with all the records of a locus together, so where
+loci overlap the VCF can step back to an earlier
+position. `bcftools index` and `tabix` require sorted input, so sort the VCF before indexing it:
 
 ```bash
 bcftools sort -Oz -o sample.sorted.vcf.gz sample.vcf

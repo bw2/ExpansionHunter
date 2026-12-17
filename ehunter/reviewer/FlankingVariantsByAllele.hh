@@ -14,12 +14,14 @@
 // limitations under the License.
 //
 
-// --output-flanking-variants: SNVs and indels in the two flanks of a locus with a single repeat, with the reads of
-// each repeat allele that show each variant's REF and ALT allele.
+// --output-flanking-variants: SNVs and indels in the two flanks of a locus with a single repeat, with the read pairs
+// (fragments) of each repeat allele that show each variant's REF and ALT allele.
 //
 // The reads come from the REViewer step, which aligns each read pair to the haplotype paths of the called genotype.
-// A read pair counts toward an allele when its alignment score is best on that allele's path alone, and then both of
-// its reads count, so the variants are phased with the repeat alleles by the reads themselves. Read pairs that score
+// A read pair counts toward an allele when its alignment score is best on that allele's path alone, so the variants
+// are phased with the repeat alleles by the reads themselves. A read pair shows a variant's ALT allele when either of
+// its reads does, and its REF allele when either of its reads does, so overlapping reads of one pair count once; a
+// pair with one read showing the ALT allele and the other the REF allele shows neither. Read pairs that score
 // equally well on both paths are not used, even though REViewer then picks a path for them by fragment length: when
 // the two alleles differ by less than the spread of fragment lengths, that pick is close to random. These include
 // pairs that lie entirely in a flank and pairs with one read in each flank. When the genotype is homozygous or
@@ -46,12 +48,13 @@ namespace ehunter
 namespace reviewer
 {
 
-// A variant is listed when at least this many reads of one repeat allele show its ALT allele. One read is not
-// enough because sequencing errors would then be listed as variants.
-constexpr int kMinAltReadsToListFlankingVariant = 2;
+// A variant is listed when at least this many read pairs (fragments) of one repeat allele show its ALT allele.
+// Overlapping mates of the same fragment are counted once so a single fragment with a PCR/library error cannot pass
+// the threshold by itself, and overlapping mates that disagree (one ALT, one REF) count as neither.
+constexpr int kMinAltFragmentsToListFlankingVariant = 2;
 
-// HaplotypeRegion extends to the outermost flank positions covered by at least this many reads of the allele
-constexpr int kMinReadsToCoverFlankPosition = 2;
+// HaplotypeRegion extends to the outermost flank positions covered by at least this many fragments of the allele
+constexpr int kMinFragmentsToCoverFlankPosition = 2;
 
 // A read's differences from the reference that are less than this many bases apart (2 SNVs at offsets 10 and 14 are
 // 4 bases apart) are merged into one variant: the reference stretch they cover with the read's sequence in its
@@ -60,7 +63,7 @@ constexpr int kMinReadsToCoverFlankPosition = 2;
 constexpr int kMergeDifferencesCloserThan = 5;
 
 /// Finds SNVs and indels in the two flanks of a locus with a single repeat and counts, for each repeat allele, the
-/// reads that show each variant's REF and ALT allele.
+/// read pairs that show each variant's REF and ALT allele.
 ///
 /// The left flank is the graph's first node and the right flank its last node. Each read's differences from the
 /// flank's reference sequence are merged into variants as described for kMergeDifferencesCloserThan. Mismatched
@@ -68,7 +71,8 @@ constexpr int kMergeDifferencesCloserThan = 5;
 /// neither give a variant nor merge with one. A read shows the ALT allele of a variant when it
 /// carries that variant. It shows the REF allele of an SNV or a longer substitution when it has the high-quality
 /// (upper case) reference bases there, and the REF allele of an indel when it aligns through every position the
-/// indel could be placed at without an insertion or deletion there.
+/// indel could be placed at without an insertion or deletion there. A read pair shows the allele its reads show, as
+/// described at the top of this file.
 ///
 /// @param graph Locus graph
 /// @param referenceRegionOfEachNode Reference region of each graph node; must include both flank nodes

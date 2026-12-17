@@ -31,6 +31,8 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/predicate.hpp>
@@ -604,13 +606,9 @@ void sortAndFilterCatalog(
 	switch (programParams.sortCatalogBy()) {
 		case SortCatalogBy::kPosition: {
 			spdlog::info("Sorting catalog by genomic coordinates");
-			auto sortComparator = [](
-				const LocusDescription& a, const LocusDescription& b
-			) {
-				return a.locusContigIndex() < b.locusContigIndex() || (
-					a.locusContigIndex() == b.locusContigIndex() && (
-						a.locusAndFlanksStart() < b.locusAndFlanksStart() || (
-							a.locusAndFlanksStart() == b.locusAndFlanksStart() && a.locusAndFlanksEnd() < b.locusAndFlanksEnd())));
+			auto sortComparator = [](const LocusDescription& a, const LocusDescription& b) {
+				return std::make_tuple(a.locusContigIndex(), a.locusAndFlanksStart(), a.locusAndFlanksEnd())
+					< std::make_tuple(b.locusContigIndex(), b.locusAndFlanksStart(), b.locusAndFlanksEnd());
 			};
 			std::sort(locusDescriptionCatalog.begin(), locusDescriptionCatalog.end(), sortComparator);
 			break;
@@ -824,6 +822,26 @@ LocusDescriptionCatalog loadLocusDescriptions(const ProgramParameters& params, c
     printMessageIfLocusArgNotFullyProcessed(locusIdsFromArg, processedLocusIds, params.locus());
 
     sortAndFilterCatalog(catalog, params, reference);
+
+    // Duplicate LocusIds break JSON object keys, BamletWriter's per-locus GraphReferenceMapping table,
+    // --resume checkpoint tracking, and downstream multisample merges. Checking via sorted string_views
+    // uses one contiguous temporary buffer (no per-entry hash nodes) and frees it immediately.
+    if (catalog.size() > 1)
+    {
+        std::vector<std::string_view> locusIds;
+        locusIds.reserve(catalog.size());
+        for (const auto& locus : catalog)
+        {
+            locusIds.emplace_back(locus.locusId());
+        }
+        std::sort(locusIds.begin(), locusIds.end());
+        const auto duplicateIt = std::adjacent_find(locusIds.begin(), locusIds.end());
+        if (duplicateIt != locusIds.end())
+        {
+            throw std::runtime_error(
+                "Duplicate LocusId '" + std::string(*duplicateIt) + "' in variant catalog " + catalogPath);
+        }
+    }
 
     return catalog;
 }

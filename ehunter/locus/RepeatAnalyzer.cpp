@@ -67,13 +67,10 @@ unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
 
     auto genotypeFilter = GenotypeFilter();
 
-    const int minBreakpointSpanningReads = stats.alleleCount() == AlleleCount::kTwo
-        ? genotyperParams_.minBreakpointSpanningReads
-        : (genotyperParams_.minBreakpointSpanningReads / 2);
-
     GraphVariantAlignmentStats alignmentStats = alignmentStatsCalculator_.getStats();
-    if (alignmentStats.numReadsSpanningRightBreakpoint() < minBreakpointSpanningReads
-        || alignmentStats.numReadsSpanningLeftBreakpoint() < minBreakpointSpanningReads)
+    if (hasInsufficientBreakpointCoverage(
+            stats.alleleCount(), genotyperParams_.minBreakpointSpanningReads,
+            alignmentStats.numReadsSpanningLeftBreakpoint(), alignmentStats.numReadsSpanningRightBreakpoint()))
     {
         genotypeFilter = genotypeFilter | GenotypeFilter::kLowDepth;
     }

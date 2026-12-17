@@ -228,9 +228,6 @@ GraphBlueprint decodeFeaturesFromRegex(const string& regex)
             {
                 featureType = GraphBlueprintFeatureType::kLeftFlank;
             }
-
-            blueprint.push_back(GraphBlueprintFeature(featureType, sequences, { firstUnusedNodeId }));
-            ++firstUnusedNodeId;
         }
         else if (index == static_cast<int>(tokens.size()) - 1)
         {
@@ -238,21 +235,17 @@ GraphBlueprint decodeFeaturesFromRegex(const string& regex)
             {
                 featureType = GraphBlueprintFeatureType::kRightFlank;
             }
+        }
 
-            blueprint.push_back(GraphBlueprintFeature(featureType, sequences, { firstUnusedNodeId }));
+        vector<NodeId> nodeIds;
+        nodeIds.reserve(sequences.size());
+        for (int nodeIndex = 0; nodeIndex != static_cast<int>(sequences.size()); ++nodeIndex)
+        {
+            nodeIds.push_back(firstUnusedNodeId);
             ++firstUnusedNodeId;
         }
-        else
-        {
-            vector<NodeId> nodeIds;
-            for (int nodeIndex = 0; nodeIndex != static_cast<int>(sequences.size()); ++nodeIndex)
-            {
-                nodeIds.push_back(firstUnusedNodeId);
-                ++firstUnusedNodeId;
-            }
 
-            blueprint.push_back(GraphBlueprintFeature(featureType, sequences, nodeIds));
-        }
+        blueprint.push_back(GraphBlueprintFeature(featureType, sequences, std::move(nodeIds)));
     }
 
     return blueprint;

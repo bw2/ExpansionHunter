@@ -761,3 +761,40 @@ TEST(FastPathUnitsContinuingTheTractPeriod, StopAtTheFirstBaseThatBreaksThePerio
     EXPECT_EQ(2, countUnitsContinuingTheTractPeriod(toTheRight, 0, 18, 3, 3, false));
     EXPECT_EQ(0, countUnitsContinuingTheTractPeriod(toTheRight, 0, 18, 3, 0, false));
 }
+
+TEST(ProcessRead, BreakpointSpanningFlagsNeedTenAlignedBasesOnEachSideOfTheBreakpoint)
+{
+    // Locus [100, 115). As in the full genotyper, a read supports a breakpoint when it aligns to at least
+    // kMinBreakpointSpan (10) reference bases on each side of it.
+    auto analyzeRead = [](int64_t pos, int length) {
+        return processRead(makeRead(std::string(length, 'T'), pos, { cigarOp(length, BAM_CMATCH) }), 100, 115, "CAG");
+    };
+    // [85, 125): 15 bases left of the repeat and 10 right of it
+    FastReadAnalysisResult r = analyzeRead(85, 40);
+    EXPECT_TRUE(r.spans_left_breakpoint);
+    EXPECT_TRUE(r.spans_right_breakpoint);
+    EXPECT_TRUE(r.is_spanning_read);
+    // [90, 120): a spanning read with only 5 bases right of the repeat
+    r = analyzeRead(90, 30);
+    EXPECT_TRUE(r.spans_left_breakpoint);
+    EXPECT_FALSE(r.spans_right_breakpoint);
+    EXPECT_TRUE(r.is_spanning_read);
+    // [80, 110): 20 bases left of the repeat and 10 in it
+    r = analyzeRead(80, 30);
+    EXPECT_TRUE(r.spans_left_breakpoint);
+    EXPECT_FALSE(r.spans_right_breakpoint);
+    EXPECT_FALSE(r.is_spanning_read);
+    // [80, 105): only 5 bases in the repeat
+    r = analyzeRead(80, 25);
+    EXPECT_FALSE(r.spans_left_breakpoint);
+    EXPECT_FALSE(r.spans_right_breakpoint);
+    // [105, 135): 10 bases in the repeat and 20 right of it
+    r = analyzeRead(105, 30);
+    EXPECT_FALSE(r.spans_left_breakpoint);
+    EXPECT_TRUE(r.spans_right_breakpoint);
+    EXPECT_FALSE(r.is_spanning_read);
+    // [102, 112): inside the repeat
+    r = analyzeRead(102, 10);
+    EXPECT_FALSE(r.spans_left_breakpoint);
+    EXPECT_FALSE(r.spans_right_breakpoint);
+}

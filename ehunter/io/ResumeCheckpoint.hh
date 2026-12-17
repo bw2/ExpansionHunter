@@ -85,9 +85,6 @@ bool resumeCheckpointExists(const std::string& outputPrefix);
 // contig rather than by worker and are always uncompressed, so either may change between the two runs.
 std::string buildRunSignature(const ProgramParameters& params);
 
-// Throws when the catalog holds duplicate LocusIds, which resume cannot tell apart.
-void assertCatalogIsResumable(const LocusDescriptionCatalog& catalog);
-
 // Returns a human-readable description of the first field that differs between two signatures, or an
 // empty string when they match.
 std::string describeSignatureMismatch(const std::string& expected, const std::string& found);

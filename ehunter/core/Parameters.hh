@@ -164,7 +164,7 @@ class HeuristicParameters
 {
 public:
     HeuristicParameters(
-        int regionExtensionLength, int minLocusCoverage, int qualityCutoffForGoodBaseCall, bool skipUnaligned,
+        int regionExtensionLength, double minLocusCoverage, int qualityCutoffForGoodBaseCall, bool skipUnaligned,
         const graphtools::AlignerType alignerType, int kmerLenForAlignment = 14, int paddingLength = 10,
         int seedAffixTrimLength = 14, int orientationPredictorKmerLen = 10, int orientationPredictorMinKmerCount = 3)
         : regionExtensionLength_(regionExtensionLength)
@@ -181,7 +181,7 @@ public:
     }
 
     int regionExtensionLength() const { return regionExtensionLength_; }
-    int minLocusCoverage() const { return minLocusCoverage_; }
+    double minLocusCoverage() const { return minLocusCoverage_; }
     int qualityCutoffForGoodBaseCall() const { return qualityCutoffForGoodBaseCall_; }
     bool skipUnaligned() const { return skipUnaligned_; }
     graphtools::AlignerType alignerType() const { return alignerType_; }
@@ -196,7 +196,7 @@ public:
 
 private:
     int regionExtensionLength_;
-    int minLocusCoverage_;
+    double minLocusCoverage_;
     int qualityCutoffForGoodBaseCall_;
     bool skipUnaligned_;
     graphtools::AlignerType alignerType_;
@@ -211,7 +211,7 @@ private:
 // Per-locus parameters (settable from variant catalog) controlling genotyping
 struct GenotyperParameters
 {
-    GenotyperParameters(int minLocusCoverage)
+    GenotyperParameters(double minLocusCoverage)
         : minLocusCoverage(minLocusCoverage)
     {
     }

@@ -312,7 +312,9 @@ TEST(FindFlankingVariantsByAlleleTest, HomozygousGenotypeHasOneEntryWithEveryRea
     const TestRead snvRead { "GAAAACCTGC", 0, "2[6M1X3M]" };
     // The pairs fit both (identical) paths, which is how REViewer places them for a homozygous genotype
     readPairs.add("alt1", snvRead, snvRead, graph, { { &path, 0 }, { &path, 1 } });
+    readPairs.add("alt2", snvRead, snvRead, graph, { { &path, 0 }, { &path, 1 } });
     readPairs.add("ref1", kRightFlankRead, kRightFlankRead, graph, { { &path, 0 }, { &path, 1 } });
+    readPairs.add("ref2", kRightFlankRead, kRightFlankRead, graph, { { &path, 0 }, { &path, 1 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(alleles.has_value());
@@ -338,7 +340,7 @@ TEST(FindFlankingVariantsByAlleleTest, ReadsCantBeSplitWhenBothAllelePathsHaveTh
     EXPECT_FALSE(findVariants(graph, genotype, diplotype, readPairs).has_value());
 }
 
-TEST(FindFlankingVariantsByAlleleTest, ListsOnlyVariantsShownByAtLeastTwoReadsOfOneAllele)
+TEST(FindFlankingVariantsByAlleleTest, ListsOnlyVariantsShownByAtLeastTwoReadPairsOfOneAllele)
 {
     const Graph graph = makeLocusGraph();
     const Path path = makeHaplotypePath(graph, 3);
@@ -346,8 +348,10 @@ TEST(FindFlankingVariantsByAlleleTest, ListsOnlyVariantsShownByAtLeastTwoReadsOf
     const RepeatGenotype genotype(3, { 3 });
 
     TestReadPairs readPairs;
-    // A single read shows T>C at right flank offset 6
-    readPairs.add("frag1", TestRead { "GAAAACCTGC", 0, "2[6M1X3M]" }, kRightFlankRead, graph, { { &path, 0 } });
+    // A single read pair shows T>C at right flank offset 6; its other read is in the left flank
+    readPairs.add(
+        "frag1", TestRead { kLeftFlank, 0, "0[10M]" }, TestRead { "GAAAACCTGC", 0, "2[6M1X3M]" }, graph,
+        { { &path, 0 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(alleles.has_value());
@@ -368,7 +372,8 @@ TEST(FindFlankingVariantsByAlleleTest, LowQualityBasesShowNeitherAllele)
     const TestRead lowQualityAltRead { "GAAAACcTGC", 0, "2[6M1X3M]" };
     const TestRead lowQualityRefRead { "GAAAACtTGC", 0, "2[10M]" };
     readPairs.add("frag1", highQualityAltRead, highQualityAltRead, graph, { { &path, 0 } });
-    readPairs.add("frag2", lowQualityAltRead, lowQualityRefRead, graph, { { &path, 0 } });
+    readPairs.add("frag2", highQualityAltRead, highQualityAltRead, graph, { { &path, 0 } });
+    readPairs.add("frag3", lowQualityAltRead, lowQualityRefRead, graph, { { &path, 0 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(alleles.has_value());
@@ -385,13 +390,13 @@ TEST(FindFlankingVariantsByAlleleTest, MergesADeletionPlacedAnywhereInAHomopolym
     const RepeatGenotype genotype(3, { 3 });
 
     TestReadPairs readPairs;
-    // One A deleted from the right flank's AAAA (offsets 1-4), placed at offset 4 by one read and offset 1 by another
-    readPairs.add(
-        "frag1", TestRead { "GAAACTTGC", 0, "2[4M1D5M]" }, TestRead { "GAAACTTGC", 0, "2[1M1D8M]" }, graph,
-        { { &path, 0 } });
-    // A read without the deletion shows the REF allele; a read with two A's deleted shows neither allele
-    readPairs.add(
-        "frag2", kRightFlankRead, TestRead { "GAACTTGC", 0, "2[3M2D5M]" }, graph, { { &path, 0 } });
+    // One A deleted from the right flank's AAAA (offsets 1-4), placed at offset 4 by one fragment and offset 1 by another
+    const TestRead leftFlankRead { kLeftFlank, 0, "0[10M]" };
+    readPairs.add("frag1", leftFlankRead, TestRead { "GAAACTTGC", 0, "2[4M1D5M]" }, graph, { { &path, 0 } });
+    readPairs.add("frag2", leftFlankRead, TestRead { "GAAACTTGC", 0, "2[1M1D8M]" }, graph, { { &path, 0 } });
+    // A fragment without the deletion shows the REF allele; one with two A's deleted shows neither allele
+    readPairs.add("frag3", leftFlankRead, kRightFlankRead, graph, { { &path, 0 } });
+    readPairs.add("frag4", leftFlankRead, TestRead { "GAACTTGC", 0, "2[3M2D5M]" }, graph, { { &path, 0 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(alleles.has_value());
@@ -412,12 +417,13 @@ TEST(FindFlankingVariantsByAlleleTest, MergesAChangeThatReadsSplitIntoDifferentP
     const RepeatGenotype genotype(3, { 3 });
 
     TestReadPairs readPairs;
-    // Both reads replace the AAC at right flank offsets 3-5 (GAA[AAC]TTGC) with TTGG. One read is aligned as 3
+    // Both fragments replace the AAC at right flank offsets 3-5 (GAA[AAC]TTGC) with TTGG. One is aligned as 3
     // mismatches followed by an inserted G, the other as an inserted T followed by 3 mismatches.
-    readPairs.add(
-        "frag1", TestRead { "GAATTGGTTGC", 0, "2[3M3X1I4M]" }, TestRead { "GAATTGGTTGC", 0, "2[3M1I3X4M]" }, graph,
-        { { &path, 0 } });
-    readPairs.add("frag2", kRightFlankRead, kRightFlankRead, graph, { { &path, 0 } });
+    const TestRead leftFlankRead { kLeftFlank, 0, "0[10M]" };
+    readPairs.add("frag1", leftFlankRead, TestRead { "GAATTGGTTGC", 0, "2[3M3X1I4M]" }, graph, { { &path, 0 } });
+    readPairs.add("frag2", leftFlankRead, TestRead { "GAATTGGTTGC", 0, "2[3M1I3X4M]" }, graph, { { &path, 0 } });
+    readPairs.add("frag3", leftFlankRead, kRightFlankRead, graph, { { &path, 0 } });
+    readPairs.add("frag4", leftFlankRead, kRightFlankRead, graph, { { &path, 0 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(alleles.has_value());
@@ -437,7 +443,8 @@ TEST(FindFlankingVariantsByAlleleTest, MergesSnvsLessThanFiveBasesApart)
     TestReadPairs readPairs;
     // SNVs at right flank offsets 1 and 5 (4 bases apart) become one variant
     const TestRead closeSnvsRead { "GTAAAGTTGC", 0, "2[1M1X3M1X4M]" };
-    readPairs.add("close", closeSnvsRead, closeSnvsRead, graph, { { &path, 0 } });
+    readPairs.add("close1", closeSnvsRead, closeSnvsRead, graph, { { &path, 0 } });
+    readPairs.add("close2", closeSnvsRead, closeSnvsRead, graph, { { &path, 0 } });
     const auto closeAlleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(closeAlleles.has_value());
     ASSERT_EQ(1u, closeAlleles->at(0).variants.size());
@@ -446,7 +453,8 @@ TEST(FindFlankingVariantsByAlleleTest, MergesSnvsLessThanFiveBasesApart)
     // SNVs at right flank offsets 1 and 6 (5 bases apart) stay separate
     TestReadPairs farReadPairs;
     const TestRead farSnvsRead { "GTAAACCTGC", 0, "2[1M1X4M1X3M]" };
-    farReadPairs.add("far", farSnvsRead, farSnvsRead, graph, { { &path, 0 } });
+    farReadPairs.add("far1", farSnvsRead, farSnvsRead, graph, { { &path, 0 } });
+    farReadPairs.add("far2", farSnvsRead, farSnvsRead, graph, { { &path, 0 } });
     const auto farAlleles = findVariants(graph, genotype, diplotype, farReadPairs);
     ASSERT_TRUE(farAlleles.has_value());
     ASSERT_EQ(2u, farAlleles->at(0).variants.size());
@@ -473,7 +481,7 @@ TEST(FindFlankingVariantsByAlleleTest, LowQualityMismatchNextToAnSnvDoesNotMerge
     ASSERT_EQ(1u, alleles->at(0).variants.size());
     EXPECT_EQ((FlankingVariant { kRightFlankStart + 6, "T", "C" }), alleles->at(0).variants[0].variant);
     EXPECT_EQ(0, alleles->at(0).variants[0].refReads);
-    EXPECT_EQ(4, alleles->at(0).variants[0].altReads);
+    EXPECT_EQ(2, alleles->at(0).variants[0].altReads);
 }
 
 TEST(FindFlankingVariantsByAlleleTest, LeavesOutIndelsThatCouldEquallyWellBeInTheRepeat)
@@ -487,6 +495,7 @@ TEST(FindFlankingVariantsByAlleleTest, LeavesOutIndelsThatCouldEquallyWellBeInTh
     TestReadPairs deletionReadPairs;
     const TestRead deletionRead { "CAGCAG" "AAAACTTGC", 0, "1[3M]1[3M]2[1D9M]" };
     deletionReadPairs.add("frag1", deletionRead, deletionRead, graph, { { &path, 0 } });
+    deletionReadPairs.add("frag2", deletionRead, deletionRead, graph, { { &path, 0 } });
     const auto deletionAlleles = findVariants(graph, genotype, diplotype, deletionReadPairs, 'G');
     ASSERT_TRUE(deletionAlleles.has_value());
     EXPECT_TRUE(deletionAlleles->at(0).variants.empty());
@@ -500,6 +509,7 @@ TEST(FindFlankingVariantsByAlleleTest, LeavesOutIndelsThatCouldEquallyWellBeInTh
     TestReadPairs insertionReadPairs;
     const TestRead insertionRead { kLeftFlank + "C" + "CAGCAG", 0, "0[10M1I]1[3M]1[3M]" };
     insertionReadPairs.add("frag1", insertionRead, insertionRead, graph, { { &path, 0 } });
+    insertionReadPairs.add("frag2", insertionRead, insertionRead, graph, { { &path, 0 } });
     const auto insertionAlleles = findVariants(graph, genotype, diplotype, insertionReadPairs, 'G', 'C');
     ASSERT_TRUE(insertionAlleles.has_value());
     EXPECT_TRUE(insertionAlleles->at(0).variants.empty());
@@ -521,11 +531,13 @@ TEST(FindFlankingVariantsByAlleleTest, AnchorsInsertionAtStartOfRightFlankOnBase
     // A T inserted between the repeat and the right flank, placed at the start of the right flank's alignment
     const TestRead insertionRead { "CAGCAG" "T" "GAAAACTTGC", 0, "1[3M]1[3M]2[1I10M]" };
     readPairs.add("frag1", insertionRead, insertionRead, graph, { { &path, 0 } });
-    // A read crossing from the repeat into the right flank shows the REF allele; a read that starts in the right
-    // flank doesn't, since it can't tell whether something was inserted before it
+    readPairs.add("frag2", insertionRead, insertionRead, graph, { { &path, 0 } });
+    // A fragment crossing from the repeat into the right flank shows the REF allele; a fragment that starts in the
+    // right flank doesn't, since it can't tell whether something was inserted before it
     readPairs.add(
-        "frag2", TestRead { "CAGCAG" "GAAAACTTGC", 0, "1[3M]1[3M]2[10M]" }, kRightFlankRead, graph,
+        "frag3", TestRead { "CAGCAG" "GAAAACTTGC", 0, "1[3M]1[3M]2[10M]" }, kRightFlankRead, graph,
         { { &path, 0 } });
+    readPairs.add("frag4", kRightFlankRead, kRightFlankRead, graph, { { &path, 0 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs, 'G');
     ASSERT_TRUE(alleles.has_value());
@@ -538,4 +550,45 @@ TEST(FindFlankingVariantsByAlleleTest, AnchorsInsertionAtStartOfRightFlankOnBase
     const auto allelesWithoutAnchor = findVariants(graph, genotype, diplotype, readPairs, 'N');
     ASSERT_TRUE(allelesWithoutAnchor.has_value());
     EXPECT_TRUE(allelesWithoutAnchor->at(0).variants.empty());
+}
+
+TEST(FindFlankingVariantsByAlleleTest, OverlappingMatesOfOneFragmentCountOnce)
+{
+    const Graph graph = makeLocusGraph();
+    const Path path = makeHaplotypePath(graph, 3);
+    const Diplotype diplotype = { path };
+    const RepeatGenotype genotype(3, { 3 });
+
+    const TestRead snvRead { "GAAAACCTGC", 0, "2[6M1X3M]" };
+    TestReadPairs singleFrag;
+    // A single fragment whose overlapping mates both carry a PCR error must NOT pass the >=2 threshold or
+    // satisfy the >=2 coverage requirement for HaplotypeRegion on its own.
+    singleFrag.add("frag1", snvRead, snvRead, graph, { { &path, 0 } });
+    const auto singleAlleles = findVariants(graph, genotype, diplotype, singleFrag);
+    ASSERT_TRUE(singleAlleles.has_value());
+    EXPECT_TRUE(singleAlleles->at(0).variants.empty());
+    EXPECT_FALSE(singleAlleles->at(0).haplotypeRegion.has_value());
+
+    // One fragment showing the SNV plus one conflicting fragment (one mate ALT, overlapping mate REF) don't list it,
+    // since the conflicting fragment counts toward neither allele.
+    TestReadPairs oneAltAndConflict;
+    oneAltAndConflict.add("frag1", snvRead, snvRead, graph, { { &path, 0 } });
+    oneAltAndConflict.add("conflict", snvRead, kRightFlankRead, graph, { { &path, 0 } });
+    const auto oneAltAndConflictAlleles = findVariants(graph, genotype, diplotype, oneAltAndConflict);
+    ASSERT_TRUE(oneAltAndConflictAlleles.has_value());
+    EXPECT_TRUE(oneAltAndConflictAlleles->at(0).variants.empty());
+
+    // Two distinct fragments with overlapping mates carrying the SNV count as 2 (not 4), and one conflicting
+    // fragment (one mate ALT, overlapping mate REF) counts as neither ALT nor REF.
+    TestReadPairs multiFrag;
+    multiFrag.add("frag1", snvRead, snvRead, graph, { { &path, 0 } });
+    multiFrag.add("frag2", snvRead, snvRead, graph, { { &path, 0 } });
+    multiFrag.add("conflict", snvRead, kRightFlankRead, graph, { { &path, 0 } });
+    multiFrag.add("ref1", kRightFlankRead, kRightFlankRead, graph, { { &path, 0 } });
+    const auto multiAlleles = findVariants(graph, genotype, diplotype, multiFrag);
+    ASSERT_TRUE(multiAlleles.has_value());
+    ASSERT_EQ(1u, multiAlleles->at(0).variants.size());
+    EXPECT_EQ((FlankingVariant { kRightFlankStart + 6, "T", "C" }), multiAlleles->at(0).variants[0].variant);
+    EXPECT_EQ(2, multiAlleles->at(0).variants[0].altReads);
+    EXPECT_EQ(1, multiAlleles->at(0).variants[0].refReads);
 }

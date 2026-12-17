@@ -112,9 +112,11 @@ GraphVariantAlignmentStatsCalculator::classify(const GraphAlignment& alignment) 
         }
     }
 
-    const bool supportsLeftBreakpoint = (leftFlankSpan >= minSpan_) && (variantSpan + rightFlankSpan >= minSpan_);
+    const bool supportsLeftBreakpoint
+        = (leftFlankSpan >= kMinBreakpointSpan) && (variantSpan + rightFlankSpan >= kMinBreakpointSpan);
 
-    const bool supportsRightBreakpoint = (variantSpan + leftFlankSpan >= minSpan_) && (rightFlankSpan >= minSpan_);
+    const bool supportsRightBreakpoint
+        = (variantSpan + leftFlankSpan >= kMinBreakpointSpan) && (rightFlankSpan >= kMinBreakpointSpan);
 
     if (supportsLeftBreakpoint && supportsRightBreakpoint)
     {

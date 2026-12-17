@@ -59,6 +59,22 @@ struct CiAndLoglik
     double loglik;
 };
 
+// Of the three genotypes one step further along x, with y moved the same way as x (ll0), y unchanged (ll1), or y moved
+// the opposite way (ll2), returns how far y moves the same way as x for the most likely one: 1, 0 or -1. Ties go to
+// leaving y unchanged, then to moving y the same way as x.
+static int getYStepAlongX(double ll0, double ll1, double ll2)
+{
+    if (ll0 > ll1 && ll0 >= ll2)
+    {
+        return 1;
+    }
+    if (ll2 > ll1)
+    {
+        return -1;
+    }
+    return 0;
+}
+
 using LikelihoodFn = double (TwoAlleleGenotyper::*)(int, int);
 static Ci getCiAlongX(int bestX, int bestY, TwoAlleleGenotyper* genotyper, LikelihoodFn likelihood)
 {
@@ -90,30 +106,14 @@ static Ci getCiAlongX(int bestX, int bestY, TwoAlleleGenotyper* genotyper, Likel
         if (llShiftLeft >= llShiftRight)
         {
             xFrom -= 1;
-            if (llShiftLeft0 > llShiftLeft1 && llShiftLeft0 > llShiftLeft2)
-            {
-                yFrom -= 1;
-            }
-            else if (llShiftLeft2 > llShiftLeft0 && llShiftLeft2 > llShiftLeft1)
-            {
-                yFrom += 1;
-            }
-
-            gtLoglik = (genotyper->*likelihood)(xFrom, yFrom);
+            yFrom -= getYStepAlongX(llShiftLeft0, llShiftLeft1, llShiftLeft2);
+            gtLoglik = llShiftLeft;
         }
         else
         {
             xTo += 1;
-            if (llShiftRight0 > llShiftRight1 && llShiftRight0 > llShiftRight2)
-            {
-                yTo += 1;
-            }
-            else if (llShiftRight2 > llShiftRight0 && llShiftRight2 > llShiftRight1)
-            {
-                yTo -= 1;
-            }
-
-            gtLoglik = (genotyper->*likelihood)(xTo, yTo);
+            yTo += getYStepAlongX(llShiftRight0, llShiftRight1, llShiftRight2);
+            gtLoglik = llShiftRight;
         }
 
         totalLoglik = getLogSum(totalLoglik, gtLoglik);

@@ -163,6 +163,11 @@ struct GenotypeQualityModel
         const GenotypingRegimeModel& genotypingRegime, const std::vector<double>& x,
         bool skipQMedianIfConfident = false) const;
 
+    // Verifies that every feature declared in featureNamesQuick and featureNamesFull is produced by
+    // this build's feature assembler (i.e. resolved to a non-negative canonical index). Throws
+    // std::runtime_error naming the first unknown feature so incompatible models fail fast at startup.
+    void validateCanonicalFeatures() const;
+
     // Parses a model from its JSON representation, with the same streaming parser the file loaders use.
     // Throws std::runtime_error on a malformed/unsupported document.
     static GenotypeQualityModel fromJson(const nlohmann::json& j);

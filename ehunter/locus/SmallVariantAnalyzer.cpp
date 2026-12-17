@@ -101,9 +101,6 @@ std::unique_ptr<VariantFindings> SmallVariantAnalyzer::analyze(const LocusStats&
     int altNodeSupport = countReadsSupportingNode(altNode);
 
     const double haplotypeDepth = stats.alleleCount() == AlleleCount::kTwo ? stats.depth() / 2 : stats.depth();
-    const int minBreakpointSpanningReads = stats.alleleCount() == AlleleCount::kTwo
-        ? genotyperParams_.minBreakpointSpanningReads
-        : (genotyperParams_.minBreakpointSpanningReads / 2);
 
     SmallVariantGenotyper smallVariantGenotyper(haplotypeDepth, stats.alleleCount());
     auto genotype = smallVariantGenotyper.genotype(refNodeSupport, altNodeSupport);
@@ -112,9 +109,9 @@ std::unique_ptr<VariantFindings> SmallVariantAnalyzer::analyze(const LocusStats&
     auto altAlleleStatus = allelePresenceChecker_.check(haplotypeDepth, altNodeSupport, refNodeSupport);
 
     GraphVariantAlignmentStats alignmentStats = alignmentStatsCalculator_.getStats();
-    const bool insufficientBreakpointCoverage
-        = alignmentStats.numReadsSpanningLeftBreakpoint() < minBreakpointSpanningReads
-        || alignmentStats.numReadsSpanningRightBreakpoint() < minBreakpointSpanningReads;
+    const bool insufficientBreakpointCoverage = hasInsufficientBreakpointCoverage(
+        stats.alleleCount(), genotyperParams_.minBreakpointSpanningReads,
+        alignmentStats.numReadsSpanningLeftBreakpoint(), alignmentStats.numReadsSpanningRightBreakpoint());
 
     auto genotypeFilter = GenotypeFilter();
     if ((variantSubtype_ != VariantSubtype::kSMN) && insufficientBreakpointCoverage)

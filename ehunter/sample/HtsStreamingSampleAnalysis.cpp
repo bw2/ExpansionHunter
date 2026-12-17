@@ -30,6 +30,7 @@
 
 #include "core/HtsHelpers.hh"
 #include "core/ThreadPool.hh"
+#include "core/WorkerThreads.hh"
 #include "io/StringUtils.hh"
 #include "locus/LocusAnalyzer.hh"
 #include "locus/LocusAnalyzerUtil.hh"
@@ -79,6 +80,7 @@ void processLocusAnalyzerQueue(
 {
     if (locusAnalyzerThreadSharedData.isWorkerThreadException.load())
     {
+        locusAnalyzerThreadSharedData.readPairQueue.deactivateQueue(locusIndex);
         return;
     }
 
@@ -86,6 +88,28 @@ void processLocusAnalyzerQueue(
     auto& locusAnalyzer(*locusAnalyzerThreadSharedData.locusAnalyzers[locusIndex]);
 
     boost::optional<HtsStreamingReadPairQueue::ReadPair> readPair;
+
+    // Called from a catch block: stores the exception for the main thread, unblocks the producer, and logs the locus
+    // and read pair being processed
+    auto handleException = [&](const char* message) {
+        locusAnalyzerThreadSharedData.isWorkerThreadException.store(true);
+        locusAnalyzerThreadData.threadExceptionPtr = std::current_exception();
+        locusAnalyzerThreadSharedData.readPairQueue.cancel();
+        locusAnalyzerThreadSharedData.readPairQueue.deactivateQueue(locusIndex);
+
+        std::ostringstream oss;
+        oss << "Exception caught in thread " << threadIndex << " while processing read pair queue for locus: `"
+            << locusAnalyzer.locusId() << "`";
+        if (readPair)
+        {
+            oss << " current readPair: `" << readPair->read.fragmentId() << "`";
+        }
+        if (message != nullptr)
+        {
+            oss << ": " << message;
+        }
+        spdlog::error(oss.str());
+    };
 
     try
     {
@@ -103,34 +127,11 @@ void processLocusAnalyzerQueue(
     }
     catch (const std::exception& e)
     {
-        locusAnalyzerThreadSharedData.isWorkerThreadException.store(true);
-        locusAnalyzerThreadData.threadExceptionPtr = std::current_exception();
-
-        std::ostringstream oss;
-        oss << "Exception caught in thread " << threadIndex << " while processing read pair queue for locus: `"
-            << locusAnalyzer.locusId() << "`";
-        if (readPair)
-        {
-            oss << " current readPair: `" << readPair->read.fragmentId() << "`";
-        }
-        oss << ": " << e.what();
-        spdlog::error(oss.str());
-        throw;
+        handleException(e.what());
     }
     catch (...)
     {
-        locusAnalyzerThreadSharedData.isWorkerThreadException.store(true);
-        locusAnalyzerThreadData.threadExceptionPtr = std::current_exception();
-
-        std::ostringstream oss;
-        oss << "Exception caught in thread " << threadIndex << " while processing read pair queue for locus: `"
-            << locusAnalyzer.locusId() << "`";
-        if (readPair)
-        {
-            oss << " current readPair: `" << readPair->read.fragmentId() << "`";
-        }
-        spdlog::error(oss.str());
-        throw;
+        handleException(nullptr);
     }
 }
 
@@ -194,7 +195,8 @@ void analyzeLocus(
         sampleFindingsThreadData.threadExceptionPtr = std::current_exception();
 
         spdlog::error("Exception caught in thread {} while analyzing locus: {} : {}", threadIndex, locusId, e.what());
-        throw;
+        // Do not re-throw inside a std::thread entry point (which invokes std::terminate); the main thread
+        // joins all workers and rethrows threadExceptionPtr cleanly.
     }
     catch (...)
     {
@@ -202,7 +204,6 @@ void analyzeLocus(
         sampleFindingsThreadData.threadExceptionPtr = std::current_exception();
 
         spdlog::error("Unknown exception caught in thread {} while analyzing locus: {}", threadIndex, locusId);
-        throw;
     }
 }
 
@@ -347,18 +348,7 @@ SampleFindings htsStreamingSampleAnalysis(
 
     pool.stop(true);
 
-    // Rethrow exceptions from the pool in thread order:
-    if (locusAnalyzerThreadSharedData.isWorkerThreadException.load())
-    {
-        for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
-        {
-            const LocusAnalyzerThreadLocalData& locusAnalyzerThreadData(locusAnalyzerThreadLocalDataPool[threadIndex]);
-            if (locusAnalyzerThreadData.threadExceptionPtr)
-            {
-                std::rethrow_exception(locusAnalyzerThreadData.threadExceptionPtr);
-            }
-        }
-    }
+    rethrowFirstWorkerException(locusAnalyzerThreadLocalDataPool);
 
     spdlog::info("Analyzing read evidence");
 
@@ -379,23 +369,7 @@ SampleFindings htsStreamingSampleAnalysis(
             programParams.outputPaths().outputPrefix());
     }
 
-    // Rethrow exceptions from worker pool in thread order:
-    if (sampleFindingsThreadSharedData.isWorkerThreadException.load())
-    {
-        for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
-        {
-            const auto& sampleFindingsThreadData(sampleFindingsThreadLocalDataPool[threadIndex]);
-            if (sampleFindingsThreadData.threadExceptionPtr)
-            {
-                std::rethrow_exception(sampleFindingsThreadData.threadExceptionPtr);
-            }
-        }
-    }
-
-    for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
-    {
-        sampleFindingsThreads[threadIndex].join();
-    }
+    joinWorkersAndRethrowFirstException(sampleFindingsThreads, sampleFindingsThreadLocalDataPool);
 
     return sampleFindings;
 }

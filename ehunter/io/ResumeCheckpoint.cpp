@@ -195,26 +195,6 @@ std::string contigTempVcfPath(const std::string& outputPrefix, std::int32_t cont
 
 bool resumeCheckpointExists(const std::string& outputPrefix) { return fs::exists(processedLociPath(outputPrefix)); }
 
-void assertCatalogIsResumable(const LocusDescriptionCatalog& catalog)
-{
-    // Resume identifies a locus solely by its LocusId, so a catalog holding the same id twice cannot be
-    // resumed: finishing one occurrence would mark both done and drop the other from the output. Such a
-    // catalog is already malformed (the JSON output is keyed by LocusId, so the two entries collide into a
-    // single record even without --resume), so refuse it up front rather than silently losing a locus.
-    std::unordered_set<std::string> seenLocusIds;
-    seenLocusIds.reserve(catalog.size());
-    for (const LocusDescription& locusDescription : catalog)
-    {
-        if (!seenLocusIds.insert(locusDescription.locusId()).second)
-        {
-            throw std::runtime_error(
-                "--resume cannot be used with this catalog: it contains more than one locus with the id '"
-                + locusDescription.locusId() + "', and resume tells loci apart by their LocusId. Give each "
-                "locus a unique LocusId, or run without --resume.");
-        }
-    }
-}
-
 std::string buildRunSignature(const ProgramParameters& params)
 {
     Json signature;

@@ -371,3 +371,17 @@ TEST(GenotypeQualityModel, FormatV3CompactTreesLogitCalibrationAndStackedQMedian
         EXPECT_NEAR(hi.lengthCorrectionFactor, std::exp(-0.3), 1e-12);
     }
 }
+
+TEST(GenotypeQualityModel, ValidateCanonicalFeaturesRejectsUnknownFeatureAndAcceptsKnown)
+{
+    // Synthetic fixture uses feature names ["f0", "f1"], which are allowed by fromJson() for unit tests
+    // but must be rejected by validateCanonicalFeatures() at startup.
+    const GenotypeQualityModel synthetic = fixtureModel();
+    EXPECT_THROW(synthetic.validateCanonicalFeatures(), std::runtime_error);
+
+    nlohmann::json validJson = nlohmann::json::parse(kFixtureModel);
+    validJson["feature_names"]["quick"] = { "motif_size", "eh" };
+    validJson["feature_names"]["full"] = { "motif_size", "eh", "inrepeat_total" };
+    const GenotypeQualityModel validModel = GenotypeQualityModel::fromJson(validJson);
+    EXPECT_NO_THROW(validModel.validateCanonicalFeatures());
+}

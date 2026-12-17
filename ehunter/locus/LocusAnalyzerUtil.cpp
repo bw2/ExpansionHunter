@@ -25,6 +25,7 @@
 #include <atomic>
 #include <thread>
 
+#include "core/WorkerThreads.hh"
 #include "spdlog/spdlog.h"
 
 // Note that ostr.h must be included after spdlog.h
@@ -133,26 +134,7 @@ std::vector<std::unique_ptr<LocusAnalyzer>> initializeLocusAnalyzers(
             enableFlankingVariants);
     }
 
-    // Wait for all workers to complete before inspecting their exception slots.
-    // (Checking before join() races with workers that throw shortly after launch, and
-    // exiting via rethrow with joinable threads still in initThreads would terminate.)
-    for (auto& initThread : initThreads)
-    {
-        initThread.join();
-    }
-
-    // Rethrow exceptions from worker pool in thread order:
-    if (locusInitThreadSharedData.isWorkerThreadException.load())
-    {
-        for (int threadIndex(0); threadIndex < threadCount; ++threadIndex)
-        {
-            const auto& locusThreadData(locusInitThreadLocalDataPool[threadIndex]);
-            if (locusThreadData.threadExceptionPtr)
-            {
-                std::rethrow_exception(locusThreadData.threadExceptionPtr);
-            }
-        }
-    }
+    joinWorkersAndRethrowFirstException(initThreads, locusInitThreadLocalDataPool);
 
     return locusAnalyzers;
 }

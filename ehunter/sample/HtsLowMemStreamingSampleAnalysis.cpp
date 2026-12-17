@@ -19,7 +19,7 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 
 */
 
-#include "sample/HtsStreamingSampleAnalysis.hh"
+#include "sample/HtsLowMemStreamingSampleAnalysis.hh"
 
 #include <algorithm>
 #include <atomic>
@@ -31,7 +31,9 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include <ctime>
 #include <exception>
 #include <fstream>
+#include <list>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -650,10 +652,12 @@ void doTheAnalysis(
     // (L.locusAndFlanksStart - farAwayMateDistanceThreshold, L.locusAndFlanksEnd + farAwayMateDistanceThreshold)
     std::list<size_t> locusIndicesCollectingReads;
 
-    // list of locus indices that are entirely to the left of the current read position, meaning that all relevant reads
+    // ordered set of locus indices that are entirely to the left of the current read position, meaning that all relevant reads
     // have been added to their locusCaches, and so they are ready to be analyzed. As reads are parsed, locusIndices
-    // move from the locusIndicesCollectingReads list to this list.
-    std::list<size_t> locusIndicesReadyForAnalysis;
+    // move from the locusIndicesCollectingReads list to this set, and are emitted only once every earlier-indexed
+    // locus has finished collecting reads, so JSON/VCF records are written in catalog order. Each locus's VCF records
+    // are written together, so where loci overlap the VCF can step back to an earlier position at the next locus.
+    std::set<size_t> locusIndicesReadyForAnalysis;
 
     // map of locusIndex to LocusCache object which stores all the read pairs needed to analyze a locus
     unordered_map<size_t, shared_ptr<LocusCache> > locusCachesMap;
@@ -719,14 +723,23 @@ void doTheAnalysis(
         checkpointLocus(out.locusId);
     };
 
-    // Analyze every locus index in locusIndicesReadyForAnalysis, then clear the queue.
-    // Defined as a lambda so the same code path runs both during streaming and during the post-EOF drain
-    // (otherwise loci still in flight when EOF is reached would silently disappear from the output).
+    // Analyze ready loci in ascending catalog order up to the earliest locus still in flight (all of them at EOF, when
+    // none is left). Because locusIndicesCollectingReads appends monotonically increasing indices, its front() is
+    // always the smallest active index; delaying ready loci behind an enclosing earlier-starting locus keeps the
+    // records in catalog order.
     auto processReadyLoci = [&]() {
         if (locusIndicesReadyForAnalysis.empty()) {
             return;
         }
-        for (auto const& locusIndex : locusIndicesReadyForAnalysis) {
+        const size_t minInFlightIndex
+            = locusIndicesCollectingReads.empty() ? nextLocusDescriptionIndex : locusIndicesCollectingReads.front();
+        while (!locusIndicesReadyForAnalysis.empty()) {
+            const auto readyIt = locusIndicesReadyForAnalysis.begin();
+            const size_t locusIndex = *readyIt;
+            if (locusIndex >= minInFlightIndex) {
+                break;
+            }
+            locusIndicesReadyForAnalysis.erase(readyIt);
             // A locus that uses OfftargetRegions is genotyped from reads collected the way seeking mode collects
             // them, not from its streamed reads (see genotypeLocusWithOfftargetRegions). This applies under every
             // --genotyping-approach, including only-quick, and even when no reads were streamed for the locus.
@@ -796,7 +809,6 @@ void doTheAnalysis(
                 spdlog::error("Unexpected error while erasing locus {}: {}. Skipping this locus.", locusDescriptionCatalog[locusIndex].locusId(), e.what());
             }
         }
-        locusIndicesReadyForAnalysis.clear();
     };
 
     if (showProgress) {
@@ -879,7 +891,7 @@ void doTheAnalysis(
                 readContigId, readStart))
             {
                 // transfer this locusIndex from locusIndicesCollectingReads to locusIndicesReadyForAnalysis
-                locusIndicesReadyForAnalysis.push_back(*i);
+                locusIndicesReadyForAnalysis.insert(*i);
                 locusIndicesCollectingReads.erase(i++);
             } else {
                 i++;
@@ -910,7 +922,7 @@ void doTheAnalysis(
                                              nextLocusDescription.locusId, readContigId + 1, readStart, readEnd,
                                 );
                 */
-                locusIndicesReadyForAnalysis.push_back(nextLocusDescriptionIndex);
+                locusIndicesReadyForAnalysis.insert(nextLocusDescriptionIndex);
             }
             //std::cout << "Incrementing nextLocusDescriptionIndex from " << nextLocusDescriptionIndex << " to " << nextLocusDescriptionIndex + 1 << std::endl;
             ++nextLocusDescriptionIndex;
@@ -1102,11 +1114,11 @@ void doTheAnalysis(
     // EOF reached. Drain any loci that were still in flight so they appear in the output rather than
     // being silently dropped — both loci still collecting reads, and catalog loci the read stream never reached.
     for (auto locusIndex : locusIndicesCollectingReads) {
-        locusIndicesReadyForAnalysis.push_back(locusIndex);
+        locusIndicesReadyForAnalysis.insert(locusIndex);
     }
     locusIndicesCollectingReads.clear();
     while (nextLocusDescriptionIndex < catalogEnd) {
-        locusIndicesReadyForAnalysis.push_back(nextLocusDescriptionIndex);
+        locusIndicesReadyForAnalysis.insert(nextLocusDescriptionIndex);
         ++nextLocusDescriptionIndex;
         if (showProgress) { ++(*progressBar); }
     }
@@ -1163,11 +1175,6 @@ void htsLowMemStreamingSampleAnalysis(
     const std::string runSignature = buildRunSignature(programParams);
     std::map<int32_t, ResumedContig> resumedContigs;
     bool resumedFromCheckpoint = false;
-
-    if (programParams.resume())
-    {
-        assertCatalogIsResumable(locusDescriptionCatalog);
-    }
 
     if (programParams.resume() && resumeCheckpointExists(outputPrefix))
     {
@@ -1348,11 +1355,8 @@ void htsLowMemStreamingSampleAnalysis(
     // over the frozen cache / region-restricted streamer) into a per-contig temp JSON+VCF, then merge the temps
     // in ascending-contig-index order. The records are byte-identical to the threadCount==1 direct-write path
     // (with -z only after decompression: the merge writes BGZF blocks where --threads 1 writes one gzip stream): each
-    // contig's loci go into one temp file in the order doTheAnalysis finishes them, the same order the
-    // single whole-file sweep uses, and the temps are concatenated in contig (== coordinate) order. That order
-    // is not strictly by position within a contig: a locus is finished once the reads move past its flank
-    // window plus farAwayMateDistanceThreshold, and a locus with no reads as soon as it is reached, so a
-    // locus can be written after one that starts later than it.
+    // contig's loci go into one temp file in catalog order, the same order the
+    // single whole-file sweep uses, and the temps are concatenated in contig (== coordinate) order.
     const std::vector<ContigGenotypingSlice> slices =
         perContigGenotypingSlices(locusDescriptionCatalog, contigInfo, farAwayMateDistanceThreshold);
 

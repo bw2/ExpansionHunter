@@ -20,8 +20,22 @@
 //
 
 #include "locus/VariantAnalyzer.hh"
-bool ehunter::VariantAnalyzer::isLowDepth(const LocusStats& stats) const
+
+bool ehunter::isLocusLowDepth(const LocusStats& stats, double minLocusCoverage)
 {
     const double diploidCoverage = stats.alleleCount() == AlleleCount::kTwo ? stats.depth() : 2 * stats.depth();
-    return (stats.meanReadLength() == 0 || diploidCoverage < genotyperParams_.minLocusCoverage);
+    return (stats.meanReadLength() == 0 || diploidCoverage < minLocusCoverage);
+}
+
+bool ehunter::hasInsufficientBreakpointCoverage(
+    AlleleCount alleleCount, int minBreakpointSpanningReads, int numReadsSpanningLeftBreakpoint,
+    int numReadsSpanningRightBreakpoint)
+{
+    const int minReads = alleleCount == AlleleCount::kTwo ? minBreakpointSpanningReads : minBreakpointSpanningReads / 2;
+    return numReadsSpanningLeftBreakpoint < minReads || numReadsSpanningRightBreakpoint < minReads;
+}
+
+bool ehunter::VariantAnalyzer::isLowDepth(const LocusStats& stats) const
+{
+    return isLocusLowDepth(stats, genotyperParams_.minLocusCoverage);
 }

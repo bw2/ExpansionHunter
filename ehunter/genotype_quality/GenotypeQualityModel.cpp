@@ -214,6 +214,23 @@ AllelePrediction GenotypeQualityModel::predict(
     return prediction;
 }
 
+void GenotypeQualityModel::validateCanonicalFeatures() const
+{
+    auto checkRegime = [](const std::vector<std::string>& modelNames, const std::vector<int>& canonIndices) {
+        for (std::size_t i = 0; i < modelNames.size(); ++i)
+        {
+            if (i >= canonIndices.size() || canonIndices[i] < 0)
+            {
+                throw std::runtime_error(
+                    "genotype-quality model requires feature '" + modelNames[i]
+                    + "' that ExpansionHunter does not produce");
+            }
+        }
+    };
+    checkRegime(featureNamesQuick, canonicalFeatureIndicesQuick);
+    checkRegime(featureNamesFull, canonicalFeatureIndicesFull);
+}
+
 namespace
 {
 

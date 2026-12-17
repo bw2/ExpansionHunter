@@ -72,3 +72,27 @@ TEST(ConstructingRepeatRegionGraphs, MultiUnitStr_GraphConstructed)
     EXPECT_TRUE(graph.hasEdge(3, 3));
     EXPECT_TRUE(graph.hasEdge(3, 4));
 }
+
+TEST(ConstructingRepeatRegionGraphs, TrailingSkippableWithoutRightFlank_DoesNotReadOutOfBounds)
+{
+    Graph repeatGraph = makeRegionGraph(decodeFeaturesFromRegex("CAG(CAG)*"));
+    ASSERT_EQ(2u, repeatGraph.numNodes());
+    EXPECT_EQ("CAG", repeatGraph.nodeSeq(0));
+    EXPECT_EQ("CAG", repeatGraph.nodeSeq(1));
+    EXPECT_TRUE(repeatGraph.hasEdge(0, 1));
+    EXPECT_TRUE(repeatGraph.hasEdge(1, 1));
+
+    Graph indelGraph = makeRegionGraph(decodeFeaturesFromRegex("ACGT(T)?"));
+    ASSERT_EQ(2u, indelGraph.numNodes());
+    EXPECT_EQ("ACGT", indelGraph.nodeSeq(0));
+    EXPECT_EQ("T", indelGraph.nodeSeq(1));
+    EXPECT_TRUE(indelGraph.hasEdge(0, 1));
+}
+
+TEST(ConstructingRepeatRegionGraphs, SingleSwapWithoutFlanks_GetsTwoNodeIds)
+{
+    Graph swapGraph = makeRegionGraph(decodeFeaturesFromRegex("(A|G)"));
+    ASSERT_EQ(2u, swapGraph.numNodes());
+    EXPECT_EQ("A", swapGraph.nodeSeq(0));
+    EXPECT_EQ("G", swapGraph.nodeSeq(1));
+}

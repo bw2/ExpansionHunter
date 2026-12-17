@@ -32,9 +32,13 @@ bool HtsStreamingReadPairQueue::insertReadPair(const unsigned locusIndex, ReadPa
     if (wasInActive)
     {
         std::unique_lock<std::mutex> globalLock(mutex_);
-        while (activeLocusAnalyzerQueues_ >= maxActiveLocusAnalyzerQueues_)
+        while (!cancelled_ && activeLocusAnalyzerQueues_ >= maxActiveLocusAnalyzerQueues_)
         {
             cv_.wait(globalLock);
+        }
+        if (cancelled_)
+        {
+            return false;
         }
         activeLocusAnalyzerQueues_++;
         globalLock.unlock();
@@ -52,14 +56,7 @@ void HtsStreamingReadPairQueue::getNextReadPair(const unsigned locusIndex, boost
 
     if (locusAnalyzerQueue.queue.empty())
     {
-        std::unique_lock<std::mutex> globalLock(mutex_);
-        activeLocusAnalyzerQueues_--;
-        globalLock.unlock();
-
-        locusAnalyzerQueue.isActive = false;
-        locusAnalyzerQueueLock.unlock();
-
-        cv_.notify_one();
+        releaseActiveSlot(locusAnalyzerQueue, locusAnalyzerQueueLock);
         readPair = boost::none;
     }
     else
@@ -67,6 +64,44 @@ void HtsStreamingReadPairQueue::getNextReadPair(const unsigned locusIndex, boost
         readPair = std::move(locusAnalyzerQueue.queue.front());
         locusAnalyzerQueue.queue.pop();
     }
+}
+
+void HtsStreamingReadPairQueue::deactivateQueue(const unsigned locusIndex)
+{
+    auto& locusAnalyzerQueue(queues_[locusIndex]);
+    std::unique_lock<std::mutex> locusAnalyzerQueueLock(locusAnalyzerQueue.mutex);
+
+    while (!locusAnalyzerQueue.queue.empty())
+    {
+        locusAnalyzerQueue.queue.pop();
+    }
+
+    if (locusAnalyzerQueue.isActive)
+    {
+        releaseActiveSlot(locusAnalyzerQueue, locusAnalyzerQueueLock);
+    }
+}
+
+void HtsStreamingReadPairQueue::releaseActiveSlot(
+    LocusAnalyzerQueue& locusAnalyzerQueue, std::unique_lock<std::mutex>& locusAnalyzerQueueLock)
+{
+    std::unique_lock<std::mutex> globalLock(mutex_);
+    activeLocusAnalyzerQueues_--;
+    globalLock.unlock();
+
+    locusAnalyzerQueue.isActive = false;
+    locusAnalyzerQueueLock.unlock();
+
+    cv_.notify_one();
+}
+
+void HtsStreamingReadPairQueue::cancel()
+{
+    {
+        std::unique_lock<std::mutex> globalLock(mutex_);
+        cancelled_ = true;
+    }
+    cv_.notify_all();
 }
 
 }

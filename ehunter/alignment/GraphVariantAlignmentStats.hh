@@ -31,6 +31,9 @@
 namespace ehunter
 {
 
+// A read supports a breakpoint of a variant when it aligns to at least this many reference bases on each side of it
+constexpr int kMinBreakpointSpan = 10;
+
 class GraphVariantAlignmentStats
 {
 public:
@@ -71,7 +74,6 @@ private:
     graphtools::NodeId firstVariantNode_;
     graphtools::NodeId lastVariantNode_;
 
-    int minSpan_ = 10;
     int numReadsSpanningLeftBreakpoint_ = 0;
     int numReadsSpanningRightBreakpoint_ = 0;
 };

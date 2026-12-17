@@ -470,22 +470,82 @@ bool showsRefAllele(const ReadFlankObservations& observations, const PositionsSh
     return true;
 }
 
-// The region from the outermost left-flank position to the outermost right-flank position covered by at least
-// kMinReadsToCoverFlankPosition reads
-std::optional<GenomicRegion> computeHaplotypeRegion(
-    const vector<ReadFlankObservations>& reads, const Flank& leftFlank, const Flank& rightFlank)
+// What both mates of one fragment show in the two flanks. Kept paired so overlapping mates of the same
+// fragment are counted once per variant and once per covered flank position, and conflicting overlapping
+// mates (one high-quality ALT, one high-quality REF) count as neither.
+struct FragFlankObservations
 {
-    // Read depth at each offset of a flank, from the first and last offset each read covers
-    auto computeDepth = [&reads](const Flank& flank) {
+    ReadFlankObservations read;
+    ReadFlankObservations mate;
+};
+
+enum class FragAlleleObservation
+{
+    kNeither,
+    kRef,
+    kAlt
+};
+
+FragAlleleObservation classifyFragmentForVariant(
+    const FragFlankObservations& frag, const FlankingVariant& variant, const PositionsShowingRefAllele& positions)
+{
+    const bool readAlt = frag.read.variants.count(variant) != 0;
+    const bool mateAlt = frag.mate.variants.count(variant) != 0;
+    const bool readRef = !readAlt && showsRefAllele(frag.read, positions);
+    const bool mateRef = !mateAlt && showsRefAllele(frag.mate, positions);
+    if ((readAlt && mateRef) || (mateAlt && readRef))
+    {
+        return FragAlleleObservation::kNeither;
+    }
+    if (readAlt || mateAlt)
+    {
+        return FragAlleleObservation::kAlt;
+    }
+    if (readRef || mateRef)
+    {
+        return FragAlleleObservation::kRef;
+    }
+    return FragAlleleObservation::kNeither;
+}
+
+// The region from the outermost left-flank position to the outermost right-flank position covered by at least
+// kMinFragmentsToCoverFlankPosition fragments
+std::optional<GenomicRegion> computeHaplotypeRegion(
+    const vector<FragFlankObservations>& frags, const Flank& leftFlank, const Flank& rightFlank)
+{
+    // Fragment depth at each offset of a flank, merging overlapping mate extents so each fragment contributes at
+    // most 1 to every flank position.
+    auto computeDepth = [&frags](const Flank& flank) {
         const int flankLength = static_cast<int>(flank.sequence.size());
         vector<int> depthChange(flankLength + 1, 0);
-        for (const auto& read : reads)
+        auto addExtent = [&depthChange](const std::pair<int, int>& ext) {
+            ++depthChange[ext.first];
+            --depthChange[ext.second + 1];
+        };
+        for (const auto& frag : frags)
         {
-            const auto& extent = flank.isRightFlank ? read.extentOnRightFlank : read.extentOnLeftFlank;
-            if (extent)
+            const auto& readExt = flank.isRightFlank ? frag.read.extentOnRightFlank : frag.read.extentOnLeftFlank;
+            const auto& mateExt = flank.isRightFlank ? frag.mate.extentOnRightFlank : frag.mate.extentOnLeftFlank;
+            if (readExt && mateExt)
             {
-                ++depthChange[extent->first];
-                --depthChange[extent->second + 1];
+                if (std::max(readExt->first, mateExt->first) <= std::min(readExt->second, mateExt->second) + 1)
+                {
+                    addExtent(
+                        { std::min(readExt->first, mateExt->first), std::max(readExt->second, mateExt->second) });
+                }
+                else
+                {
+                    addExtent(*readExt);
+                    addExtent(*mateExt);
+                }
+            }
+            else if (readExt)
+            {
+                addExtent(*readExt);
+            }
+            else if (mateExt)
+            {
+                addExtent(*mateExt);
             }
         }
         vector<int> depth(flankLength, 0);
@@ -504,7 +564,7 @@ std::optional<GenomicRegion> computeHaplotypeRegion(
     std::optional<int> leftmostCoveredOffset;
     for (int offset = 0; offset != static_cast<int>(leftFlankDepth.size()); ++offset)
     {
-        if (leftFlankDepth[offset] >= kMinReadsToCoverFlankPosition)
+        if (leftFlankDepth[offset] >= kMinFragmentsToCoverFlankPosition)
         {
             leftmostCoveredOffset = offset;
             break;
@@ -513,7 +573,7 @@ std::optional<GenomicRegion> computeHaplotypeRegion(
     std::optional<int> rightmostCoveredOffset;
     for (int offset = static_cast<int>(rightFlankDepth.size()) - 1; offset >= 0; --offset)
     {
-        if (rightFlankDepth[offset] >= kMinReadsToCoverFlankPosition)
+        if (rightFlankDepth[offset] >= kMinFragmentsToCoverFlankPosition)
         {
             rightmostCoveredOffset = offset;
             break;
@@ -612,7 +672,7 @@ std::optional<vector<AlleleFlankingVariants>> findFlankingVariantsByAllele(
         entries[1].alleleSize = genotype.longAlleleSizeInUnits();
     }
 
-    vector<vector<ReadFlankObservations>> readsOfEachEntry(entries.size());
+    vector<vector<FragFlankObservations>> fragsOfEachEntry(entries.size());
     std::map<FlankingVariant, PositionsShowingRefAllele> positionsShowingRefAlleleByVariant;
     for (size_t fragIndex = 0; fragIndex != fragAssignment.fragIds.size(); ++fragIndex)
     {
@@ -639,51 +699,59 @@ std::optional<vector<AlleleFlankingVariants>> findFlankingVariantsByAllele(
 
         const FragPathAlign& fragPathAlign = alignsIt->second[alignIndex];
         const Frag& frag = fragIt->second;
-        readsOfEachEntry[entryIndex].push_back(observeReadInFlanks(
-            frag.read.bases(), *fragPathAlign.readAlign.align, leftFlank, rightFlank,
-            positionsShowingRefAlleleByVariant));
-        readsOfEachEntry[entryIndex].push_back(observeReadInFlanks(
-            frag.mate.bases(), *fragPathAlign.mateAlign.align, leftFlank, rightFlank,
-            positionsShowingRefAlleleByVariant));
+        fragsOfEachEntry[entryIndex].push_back({
+            observeReadInFlanks(
+                frag.read.bases(), *fragPathAlign.readAlign.align, leftFlank, rightFlank,
+                positionsShowingRefAlleleByVariant),
+            observeReadInFlanks(
+                frag.mate.bases(), *fragPathAlign.mateAlign.align, leftFlank, rightFlank,
+                positionsShowingRefAlleleByVariant) });
     }
 
-    // List the variants that enough reads of at least one allele show
+    // List the variants that enough fragments of at least one allele show
     std::set<FlankingVariant> listedVariants;
-    for (const auto& reads : readsOfEachEntry)
+    for (const auto& frags : fragsOfEachEntry)
     {
-        std::map<FlankingVariant, int> altReadsByVariant;
-        for (const auto& read : reads)
+        std::map<FlankingVariant, int> altFragsByVariant;
+        for (const auto& frag : frags)
         {
-            for (const auto& variant : read.variants)
+            std::set<FlankingVariant> fragVariants = frag.read.variants;
+            fragVariants.insert(frag.mate.variants.begin(), frag.mate.variants.end());
+            for (const auto& variant : fragVariants)
             {
-                ++altReadsByVariant[variant];
+                const PositionsShowingRefAllele& positions = positionsShowingRefAlleleByVariant.at(variant);
+                if (classifyFragmentForVariant(frag, variant, positions) == FragAlleleObservation::kAlt)
+                {
+                    ++altFragsByVariant[variant];
+                }
             }
         }
-        for (const auto& variantAndAltReads : altReadsByVariant)
+        for (const auto& variantAndAltFrags : altFragsByVariant)
         {
-            if (variantAndAltReads.second >= kMinAltReadsToListFlankingVariant)
+            if (variantAndAltFrags.second >= kMinAltFragmentsToListFlankingVariant)
             {
-                listedVariants.insert(variantAndAltReads.first);
+                listedVariants.insert(variantAndAltFrags.first);
             }
         }
     }
 
     for (size_t entryIndex = 0; entryIndex != entries.size(); ++entryIndex)
     {
-        const auto& reads = readsOfEachEntry[entryIndex];
-        entries[entryIndex].haplotypeRegion = computeHaplotypeRegion(reads, leftFlank, rightFlank);
+        const auto& frags = fragsOfEachEntry[entryIndex];
+        entries[entryIndex].haplotypeRegion = computeHaplotypeRegion(frags, leftFlank, rightFlank);
         for (const auto& variant : listedVariants)
         {
             const PositionsShowingRefAllele& positions = positionsShowingRefAlleleByVariant.at(variant);
             FlankingVariantReadCounts counts;
             counts.variant = variant;
-            for (const auto& read : reads)
+            for (const auto& frag : frags)
             {
-                if (read.variants.count(variant))
+                const FragAlleleObservation obs = classifyFragmentForVariant(frag, variant, positions);
+                if (obs == FragAlleleObservation::kAlt)
                 {
                     ++counts.altReads;
                 }
-                else if (showsRefAllele(read, positions))
+                else if (obs == FragAlleleObservation::kRef)
                 {
                     ++counts.refReads;
                 }

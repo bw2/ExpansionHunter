@@ -64,8 +64,10 @@ Both were discovered by iterating against the EH binary; they are documented in
    genotype). With the default `--region-extension-length` of 1000, the graph
    flank nodes are 1000 bp each, so `depth ≈ readLen × pairs / (2000 − readLen)`.
    The generator sizes each genotyped locus (`pairs_for_read_len`) to clear
-   `depth ≈ 14`. The optimized-streaming fast path does **not** apply this
-   filter, which is why under-covered loci can still genotype there.
+   `depth ≈ 14`. The optimized-streaming fast path applies the same filter to
+   the depth it estimates from the BAM alignments: a locus below the threshold
+   falls back to the full genotyper by default, and gets a `LowDepth` no-call
+   under `--genotyping-approach only-quick`.
 
 ## Expected results (verified)
 

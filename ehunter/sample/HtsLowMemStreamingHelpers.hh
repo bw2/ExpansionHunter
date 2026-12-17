@@ -27,6 +27,9 @@ struct FastReadAnalysisResult {
     int repeat_sequence_size_in_base_pairs = 0;
     bool overlaps_repeats = false;
     bool is_spanning_read = false;
+    // aligned to at least kMinBreakpointSpan reference bases on each side of the locus start (end)
+    bool spans_left_breakpoint = false;
+    bool spans_right_breakpoint = false;
     bool soft_clipped_bases_contain_repetitive_sequence = false;
     int inserted_bases_within_repeat = 0;  // CIGAR insertions whose position falls within the locus
     int deleted_bases_within_repeat = 0;   // CIGAR deletions overlapping the locus

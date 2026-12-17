@@ -524,7 +524,7 @@ Limitations:
 
 When `--output-flanking-variants` is specified, a `FlankingVariants` section will be added to the output,
 listing SNVs and indels found in the flanks of the locus (up to `--region-extension-length`
-bases of flanking sequence on each side), along with the number of reads supporting each allele. These
+bases of flanking sequence on each side), along with the number of read pairs supporting each allele. These
 variants are phased to the repeat alleles using reads that unambiguously align to one repeat allele or
 the other.
 
@@ -559,18 +559,20 @@ one for a homozygous or hemizygous genotype. Each entry has:
 
 * `AlleleSize` The allele's size in repeat units, as in `Genotype`.
 * `HaplotypeRegion` 0-based half-open region (`chrom:start-end`) from the outermost left-flank
-  position to the outermost right-flank position covered by at least 2 of the allele's reads,
+  position to the outermost right-flank position covered by at least 2 of the allele's read pairs,
   including the repeat in between. When only one flank has such a position, the region stops at the
   repeat edge on the other side; when neither does, it is `null`. A position inside the region can
-  still be covered by fewer than 2 reads, so a variant that is not listed there is not necessarily
+  still be covered by fewer than 2 read pairs, so a variant that is not listed there is not necessarily
   absent from the allele.
 * `Variants` Every variant detected in the flanks of this locus, in the same order under each allele:
   * `Variant` The variant in VCF form, written as `<chrom>-<1-based position>-<REF>-<ALT>`.
-  * `RefReads` The number of reads that support the REF allele.
-  * `AltReads` The number of reads that support the ALT allele.
+  * `RefReads` The number of read pairs that support the REF allele.
+  * `AltReads` The number of read pairs that support the ALT allele.
 
-`RefReads` and `AltReads` are both 0 when none of the allele's reads cover the variant.
-A variant is reported only if at least 2 reads support its ALT allele.
+Despite their names, `RefReads` and `AltReads` count read pairs: when both reads of a pair cover the
+variant they count once, and a pair whose reads disagree (one shows the REF allele, the other the ALT
+allele) supports neither. Both are 0 when none of the allele's reads cover the variant.
+A variant is reported only if at least 2 read pairs of one repeat allele support its ALT allele.
 
 Limitations:
 

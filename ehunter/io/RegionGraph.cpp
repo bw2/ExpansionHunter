@@ -84,15 +84,19 @@ static void setInternalFeatureEdges(const GraphBlueprintFeature& feature, Graph&
 void setOutgoingFeatureEdges(const GraphBlueprint& blueprint, int index, Graph& graph)
 {
     const GraphBlueprintFeature& currentFeature = blueprint[index];
-    const GraphBlueprintFeature* downstreamFeaturePtr = &blueprint[++index];
+    const int numFeatures = static_cast<int>(blueprint.size());
+    ++index;
 
-    while (isSkippable(downstreamFeaturePtr->type))
+    while (index < numFeatures && isSkippable(blueprint[index].type))
     {
-        connectFeatures(currentFeature, *downstreamFeaturePtr, graph);
-        downstreamFeaturePtr = &blueprint[++index];
+        connectFeatures(currentFeature, blueprint[index], graph);
+        ++index;
     }
 
-    connectFeatures(currentFeature, *downstreamFeaturePtr, graph);
+    if (index < numFeatures)
+    {
+        connectFeatures(currentFeature, blueprint[index], graph);
+    }
 }
 
 Graph makeRegionGraph(const GraphBlueprint& blueprint, const std::string& locusId)

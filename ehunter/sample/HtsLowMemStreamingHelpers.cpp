@@ -13,6 +13,7 @@
 #include <htslib/sam.h>
 #include <htslib/hts.h>
 
+#include "alignment/GraphVariantAlignmentStats.hh"
 #include "core/GenomicRegion.hh"
 #include "core/HtsHelpers.hh"
 #include "core/LocusStats.hh"
@@ -24,6 +25,7 @@
 #include "io/ParameterLoading.hh"
 #include "locus/AlleleQualityMetrics.hh"
 #include "locus/MotifComposition.hh"
+#include "locus/VariantAnalyzer.hh"
 #include "reviewer/ConsensusSequence.hh"
 #include "reviewer/Metrics.hh"
 #include "reviewer/ReviewerWorkflow.hh"
@@ -456,6 +458,12 @@ FastReadAnalysisResult processRead(
     }
 
     result.is_spanning_read = spans_repeats_on_left && spans_repeats_on_right;
+    // Breakpoint support follows the full genotyper's rule (GraphVariantAlignmentStatsCalculator), which needs more
+    // aligned bases on each side than the overhang that makes a read spanning above
+    result.spans_left_breakpoint = locus_start_0based - read_start_0based >= kMinBreakpointSpan
+        && read_end_0based - locus_start_0based >= kMinBreakpointSpan;
+    result.spans_right_breakpoint = read_end_0based - locus_end_0based >= kMinBreakpointSpan
+        && locus_end_0based - read_start_0based >= kMinBreakpointSpan;
 
     const std::string& readSequence = read.r.sequence();
     const int read_sequence_length = readSequence.length();
@@ -788,10 +796,23 @@ bool processLocusFast(
     // Per-locus fast-path timing (thread-CPU clock), mirroring the full-genotyper path in
     // HtsLowMemStreamingSampleAnalysis.cpp; covers graph decode + read processing + heuristic genotyping.
     // Only sampled under --output-genotype-timing. Started before the structural fall-back checks below; the
-    // measured value is only read on the success path that actually emits a fast-path genotype.
+    // measured value is only read on the paths that emit a fast-path record.
     const bool recordGenotypingTime = params.outputGenotypeTiming();
     timespec genotypingStart{};
     if (recordGenotypingTime) { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &genotypingStart); }
+
+    // Marks findings as a fast-path genotype and stops the genotyping clock
+    auto annotateFastPathFindings = [&](RepeatFindings& findings) {
+        findings.setQuickGenotype(true);
+        findings.setReservoirSampling(reservoirSampled);  // read set capped by --max-depth
+        if (recordGenotypingTime) {
+            timespec genotypingEnd{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &genotypingEnd);
+            findings.setGenotypingTimeMillis(
+                (genotypingEnd.tv_sec - genotypingStart.tv_sec) * 1e3
+                + (genotypingEnd.tv_nsec - genotypingStart.tv_nsec) / 1e6);
+        }
+    };
 
     // --plot-all requests a REViewer image for every locus. The fast path performs no read-to-graph
     // realignment, so it can neither render an image nor compute the graph-based metrics REViewer needs;
@@ -813,6 +834,15 @@ bool processLocusFast(
 
     if (locusDescription.numReferenceRegions() != 1) {
         // fast processing is only implemented for loci with a single repeat region
+        return false;
+    }
+
+    const auto& variantTypes = locusDescription.variantTypesFromUser();
+    if (variantTypes.size() != 1
+        || (variantTypes.front() != VariantTypeFromUser::kCommonRepeat
+            && variantTypes.front() != VariantTypeFromUser::kRareRepeat)) {
+        // fast processing only handles repeat variants; SmallVariant/SMN loci must go through full genotyping
+        // without calling extendFlanks=false decode on swap/SNV structures
         return false;
     }
 
@@ -854,6 +884,39 @@ bool processLocusFast(
         averageMapQAtLocus /= mappedReadCount;
     }
 
+    const LocusStats& locusStats = locusStatsCalculator.estimate(params.sample().sex());
+    LocusFindings locusFindings(locusStats);
+
+    const std::string& variantId = locusDescription.variantId(0); // Access the first and only variant ID
+
+    auto writeRecords = [&]() {
+        addMotifComposition(params, reference, locusSpec, locusFindings, readPairs, typicalReadLength);
+        jsonWriter.addRecord(locusSpec, locusFindings);
+        vcfWriter.addRecords(locusSpec, locusFindings);
+    };
+
+    // The full genotyper's low-depth check (honoring --min-locus-coverage and per-locus catalog
+    // MinimalLocusCoverage), which, as there, comes before anything the reads show about the alleles. When
+    // full genotyping is enabled, hand low-BAM-coverage loci to the full genotyper so paralog-mapped or unmapped mates
+    // (e.g. segmental duplications such as NOTCH2NLC) can be graph-realigned before deciding isLowDepth; genuinely
+    // low-depth loci still receive a LowDepth no-call there. Under --genotyping-approach only-quick (no full
+    // fallback), emit the LowDepth no-call directly.
+    if (isLocusLowDepth(locusStats, locusSpec.genotyperParameters().minLocusCoverage)) {
+        if (!onlyQuick) {
+            return false;
+        }
+        if (params.skipMissingGenotypes()) {
+            return true;
+        }
+        auto repeatFindingsPtr = std::make_unique<RepeatFindings>(
+            CountTable(), CountTable(), CountTable(), locusStats.alleleCount(), boost::none,
+            GenotypeFilter::kLowDepth);
+        annotateFastPathFindings(*repeatFindingsPtr);
+        locusFindings.findingsForEachVariant.emplace(variantId, std::move(repeatFindingsPtr));
+        writeRecords();
+        return true;
+    }
+
     // iterate over each read pair
     std::vector<int> soft_clipped_read_repeat_sequence_sizes;
     std::map<int, int> allele_size_spanning_read_votes;
@@ -893,6 +956,8 @@ bool processLocusFast(
     // unitsLeftOfTract and unitsRightOfTract are the units the read's vote counts that its tract leaves out (see
     // FastReadAnalysisResult::whole_motif_inserted_bases_left_of_repeat_tract).
     std::vector<FastPathSpanningTract> spanning_read_tracts;
+    int numReadsSpanningLeftBreakpoint = 0;
+    int numReadsSpanningRightBreakpoint = 0;
 
     for (const auto& readPair : readPairs) {
 
@@ -924,6 +989,12 @@ bool processLocusFast(
 
             if (!readAnalysisResult.overlaps_repeats) {
                 continue;
+            }
+            if (readAnalysisResult.spans_left_breakpoint) {
+                ++numReadsSpanningLeftBreakpoint;
+            }
+            if (readAnalysisResult.spans_right_breakpoint) {
+                ++numReadsSpanningRightBreakpoint;
             }
 
 
@@ -1016,30 +1087,38 @@ bool processLocusFast(
         }
     }
 
-    // combine spanning and soft-clipped read votes
-    std::map<int, int> allele_size_votes;
-    for (auto it = allele_size_spanning_read_votes.begin(); it != allele_size_spanning_read_votes.end(); ++it) {
-        int s = it->first;
-        int c = it->second;
-        allele_size_votes[s] = c + allele_size_soft_clipped_read_votes[s];
+    // Combine spanning and soft-clipped read votes by repeat unit (matching countReadsByRepeatSizeInUnits)
+    // so a 1-bp indel splitting one repeat allele across two bp keys does not under-count its support or
+    // crowd out a second allele. Require at least one exact bp-length bin within a unit to have >= 2 votes
+    // so two unrelated 1-read partial-unit indels do not merge into a spurious 2-read allele.
+    std::map<int, int> allele_unit_votes;
+    std::map<int, int> max_bp_votes_per_unit;
+    for (const auto& bpAndCount : allele_size_spanning_read_votes) {
+        const int bp = bpAndCount.first;
+        const int units = bp / locusMotifSize;
+        int votes = bpAndCount.second;
+        const auto scIt = allele_size_soft_clipped_read_votes.find(bp);
+        if (scIt != allele_size_soft_clipped_read_votes.end()) {
+            votes += scIt->second;
+        }
+        allele_unit_votes[units] += votes;
+        max_bp_votes_per_unit[units] = std::max(max_bp_votes_per_unit[units], votes);
     }
 
-    // keep alleles with at least 2 votes
-    std::vector<std::pair<int, int>> allele_size_votes_list;
-    for (auto it = allele_size_votes.begin(); it != allele_size_votes.end(); ++it) {
-        int s = it->first;
-        int c = it->second;
-        if (c >= 2) {
-            allele_size_votes_list.emplace_back(s, c);
+    // keep alleles with at least 2 votes in a single bp-length bin
+    std::vector<std::pair<int, int>> allele_unit_votes_list;
+    for (const auto& unitAndCount : allele_unit_votes) {
+        if (max_bp_votes_per_unit[unitAndCount.first] >= 2) {
+            allele_unit_votes_list.emplace_back(unitAndCount.first, unitAndCount.second);
         }
     }
 
-    if (allele_size_votes_list.empty()) {
+    if (allele_unit_votes_list.empty()) {
         return false;
     }
 
-    // Sort alleles first by vote count (descending), then by allele size (ascending)
-    std::sort(allele_size_votes_list.begin(), allele_size_votes_list.end(),
+    // Sort alleles first by vote count (descending), then by allele size in units (ascending)
+    std::sort(allele_unit_votes_list.begin(), allele_unit_votes_list.end(),
         [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
             return (a.second > b.second) || (a.second == b.second && a.first < b.first);
         });
@@ -1048,9 +1127,9 @@ bool processLocusFast(
     const AlleleCount alleleCount = determineExpectedAlleleCount(locusDescription.chromType(), params.sample().sex());
     const int maxAlleles = alleleCount == AlleleCount::kOne ? 1 : 2;
     std::vector<std::pair<int, int>> top_genotypes;
-    size_t top_genotypes_count = std::min<size_t>(maxAlleles, allele_size_votes_list.size());
+    size_t top_genotypes_count = std::min<size_t>(maxAlleles, allele_unit_votes_list.size());
     if (top_genotypes_count > 0) {
-        top_genotypes.assign(allele_size_votes_list.begin(), allele_size_votes_list.begin() + top_genotypes_count);
+        top_genotypes.assign(allele_unit_votes_list.begin(), allele_unit_votes_list.begin() + top_genotypes_count);
     }
 
     // STR stutter correction: PCR/sequencing slippage produces reads 1-2 repeat units off a homozygous
@@ -1064,7 +1143,7 @@ bool processLocusFast(
     if (maxAlleles == 2 && top_genotypes.size() == 2 && locusMotifSize >= 1 && locusMotifSize <= 6) {
         const int cMajor = top_genotypes[0].second;
         const int cMinor = top_genotypes[1].second;
-        const int gapUnits = (std::abs(top_genotypes[0].first - top_genotypes[1].first) + locusMotifSize / 2) / locusMotifSize;
+        const int gapUnits = std::abs(top_genotypes[0].first - top_genotypes[1].first);
         double stutterVoteRatioThreshold = 0.0;
         if (gapUnits == 1) {
             switch (locusMotifSize) {
@@ -1089,7 +1168,7 @@ bool processLocusFast(
 
     std::vector<int> num_repeats;
     for (const auto& g : top_genotypes) {
-        num_repeats.push_back(g.first / locusMotifSize);
+        num_repeats.push_back(g.first);
     }
     if (num_repeats.size() > 1) {
    		//sort alleles by size (ascending)
@@ -1098,10 +1177,12 @@ bool processLocusFast(
 		num_repeats.push_back(num_repeats.front()); // make it a diploid homozygous genotype
 	}
 
-    const LocusStats& locusStats = locusStatsCalculator.estimate(params.sample().sex());
-    LocusFindings locusFindings(locusStats);
-
-    const std::string& variantId = locusDescription.variantId(0); // Access the first and only variant ID
+    GenotypeFilter genotypeFilter = GenotypeFilter();
+    if (hasInsufficientBreakpointCoverage(
+            locusStats.alleleCount(), locusSpec.genotyperParameters().minBreakpointSpanningReads,
+            numReadsSpanningLeftBreakpoint, numReadsSpanningRightBreakpoint)) {
+        genotypeFilter = genotypeFilter | GenotypeFilter::kLowDepth;
+    }
 
 	const CountTable countsOfSpanningReads = countReadsByRepeatSizeInUnits(allele_size_spanning_read_votes, locusMotifSize);
 	// one-flank-anchored reads; see read loop above
@@ -1151,9 +1232,9 @@ bool processLocusFast(
 		repeatGenotype->setLongAlleleSizeInUnitsCi(longLo, longHi);
 	}
 
-    // Apply --skip-hom-ref before building findings, so skipped loci don't pay the allocation. Fast
-    // genotyping always produces a called genotype here (missing genotypes fall back to full genotyping),
-    // so --skip-missing-genotypes never applies on this path.
+    // Apply --skip-hom-ref before building findings, so skipped loci don't pay the allocation. Past the
+    // low-depth branch above, fast genotyping always produces a called genotype, so --skip-missing-genotypes
+    // does not apply here.
     if (params.skipHomRef() && repeatGenotype) {
         const int referenceSizeInUnits = locusReferenceRegion.length() / locusMotifSize;
         if (isRepeatGenotypeHomRef(*repeatGenotype, referenceSizeInUnits)) {
@@ -1249,9 +1330,7 @@ bool processLocusFast(
 
 	auto repeatFindingsPtr = std::make_unique<RepeatFindings>(
 		countsOfSpanningReads, countsOfFlankingReads, countsOfInrepeatReads,
-		locusStats.alleleCount(), repeatGenotype, GenotypeFilter());
-	repeatFindingsPtr->setQuickGenotype(true);  // genotyped via the fast path
-	repeatFindingsPtr->setReservoirSampling(reservoirSampled);  // read set capped by --max-depth
+		locusStats.alleleCount(), repeatGenotype, genotypeFilter);
 
 	// Stop the genotyping clock at the same point it stopped before consensus output existed, and keep
 	// the consensus build below outside it: that build is output annotation, not genotyping, and is on
@@ -1264,13 +1343,7 @@ bool processLocusFast(
 	//     processRead to save a handful of integer comparisons per CIGAR operation.
 	//   - the one flag-gated part inside the interval is the per-read push_back into
 	//     spanning_read_tracts, so the number does also shift a little with the flag.
-	if (recordGenotypingTime) {
-		timespec genotypingEnd{};
-		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &genotypingEnd);
-		repeatFindingsPtr->setGenotypingTimeMillis(
-			(genotypingEnd.tv_sec - genotypingStart.tv_sec) * 1e3
-			+ (genotypingEnd.tv_nsec - genotypingStart.tv_nsec) / 1e6);
-	}
+	annotateFastPathFindings(*repeatFindingsPtr);
 	if (qualityMetrics.hasMetrics) {
 		repeatFindingsPtr->setAlleleQualityMetrics(qualityMetrics);
 		repeatFindingsPtr->setCountsOfHighQualityUnambiguousReads(countsOfHighQualityUnambiguousReads);
@@ -1431,14 +1504,7 @@ bool processLocusFast(
     // Called only after the last `return false` above. A locus this fast path declines is re-genotyped by the
     // full genotyper, which adds its own motif composition (HtsLowMemStreamingSampleAnalysis.cpp), so computing
     // it any earlier would be wasted work for that locus.
-    addMotifComposition(params, reference, locusSpec, locusFindings, readPairs, typicalReadLength);
-
-    jsonWriter.addRecord(locusSpec, locusFindings);
-    for (const auto& variantIdAndFindings : locusFindings.findingsForEachVariant)
-    {
-        const string& variantId = variantIdAndFindings.first;
-        vcfWriter.addRecord(variantId, locusSpec, locusFindings);
-    }
+    writeRecords();
 
     return true;
 }

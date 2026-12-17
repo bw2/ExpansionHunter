@@ -27,9 +27,9 @@
 namespace ehunter
 {
 
-// Small variants found in the two flanks of a repeat locus by --output-flanking-variants, with the reads of each
+// Small variants found in the two flanks of a repeat locus by --output-flanking-variants, with the read pairs of each
 // repeat allele that show each variant's REF and ALT allele. The variants are phased with the repeat alleles by
-// the reads themselves: a read only counts toward an allele when its read pair's alignment score in the REViewer
+// the reads themselves: a read pair only counts toward an allele when its alignment score in the REViewer
 // step is best on that allele's path alone (see reviewer/FlankingVariantsByAllele.hh).
 
 // A SNV or indel in VCF form: the 0-based position of the first REF base (for an indel, the base before the
@@ -55,8 +55,8 @@ struct FlankingVariant
 struct FlankingVariantReadCounts
 {
     FlankingVariant variant;
-    int refReads = 0;  // reads of this repeat allele that show the REF allele
-    int altReads = 0;  // reads of this repeat allele that show the ALT allele
+    int refReads = 0;  // read pairs of this repeat allele that show the REF allele
+    int altReads = 0;  // read pairs of this repeat allele that show the ALT allele
 };
 
 // The FlankingVariants entry of one repeat allele
@@ -64,7 +64,7 @@ struct AlleleFlankingVariants
 {
     int alleleSize = 0;  // repeat units, as in the genotype
     // From the outermost left-flank position to the outermost right-flank position covered by at least
-    // reviewer::kMinReadsToCoverFlankPosition of this allele's reads, including the repeat in between. When only one flank
+    // reviewer::kMinFragmentsToCoverFlankPosition of this allele's read pairs, including the repeat in between. When only one flank
     // has such a position the region stops at the repeat edge on the other side. Unset when neither flank has one.
     std::optional<GenomicRegion> haplotypeRegion;
     // Every variant listed for the locus, in the same order under each allele

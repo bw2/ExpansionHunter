@@ -92,3 +92,20 @@ TEST(ReadLogliks, LargeAlleleDoesNotOverflowInt32)
     EXPECT_TRUE(std::isfinite(ll));
     EXPECT_LT(ll, 0.0);
 }
+
+TEST(ReadLogliks, IrrPairLoglikIsSymmetricInReadAndMate)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CAG)*ATGTCG"));
+    AlignMatrix alignMatrix(1);
+    GraphAlignment irr2 = decodeGraphAlignment(0, "1[3M]1[3M]", &graph);
+    GraphAlignment irr4 = decodeGraphAlignment(0, "1[3M]1[3M]1[3M]1[3M]", &graph);
+    alignMatrix.add(irr2, irr4);
+    alignMatrix.add(irr4, irr2);
+
+    FragLogliks logliks(/*motifLen=*/3, /*readLen=*/12, /*fragLen=*/400, &alignMatrix);
+    for (int alleleSize : { 2, 3, 4, 5, 10, 25 })
+    {
+        EXPECT_DOUBLE_EQ(logliks.getLoglik(0, alleleSize), logliks.getLoglik(1, alleleSize))
+            << "alleleSize=" << alleleSize;
+    }
+}

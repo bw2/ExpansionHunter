@@ -31,8 +31,10 @@ built"):
      are 1000 bp each, so
          depth = readLen * readCount / (2*1000 - readLen)
      and we need enough read pairs per locus (~90) to clear depth >= 10. The
-     optimized-streaming fast path does not apply this filter, but seeking and
-     the full genotyper (optimized-streaming --genotyping-approach only-full) do.
+     optimized-streaming fast path applies the same filter to the depth it
+     estimates from the BAM alignments: a locus below the threshold falls back
+     to the full genotyper by default, and gets a LowDepth no-call under
+     --genotyping-approach only-quick.
 
 Everything is seeded so the output bytes are identical on every run.
 """

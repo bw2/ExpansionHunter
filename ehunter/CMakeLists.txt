@@ -357,6 +357,7 @@ add_executable(UnitTests
         tests/GreedyAlignmentIntersectorTest.cpp
         tests/HighQualityBaseRunFinderTest.cpp
         tests/HtsLowMemStreamingHelpersTest.cpp
+        tests/HtsStreamingReadPairQueueTest.cpp
         tests/LocusSpecificationPlotTest.cpp
         tests/LocusStatsTest.cpp
         tests/LongestPureSegmentsTest.cpp

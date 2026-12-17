@@ -86,10 +86,11 @@ double FragLogliks::computeLoglik(const StrAlign& readAlign, const StrAlign& mat
     }
     else if (readAlign.type() == StrAlign::Type::kInRepeat && mateAlign.type() == StrAlign::Type::kInRepeat)
     {
-        if (readAlign.numMotifs() < alleleMotifCount)
+        if (readAlign.numMotifs() < alleleMotifCount && mateAlign.numMotifs() < alleleMotifCount)
         {
             const int64_t numReadOrigins = static_cast<int64_t>(alleleMotifCount) - readAlign.numMotifs();
-            numOriginsForThisFrag += numReadOrigins * numReadOrigins / 2;
+            const int64_t numMateOrigins = static_cast<int64_t>(alleleMotifCount) - mateAlign.numMotifs();
+            numOriginsForThisFrag += numReadOrigins * numMateOrigins / 2;
         }
     }
 

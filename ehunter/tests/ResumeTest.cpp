@@ -33,6 +33,7 @@
 #include "core/Parameters.hh"
 #include "core/Reference.hh"
 #include "core/ReferenceContigInfo.hh"
+#include "io/CatalogLoading.hh"
 #include "io/IterativeJsonWriter.hh"
 #include "io/IterativeVcfWriter.hh"
 #include "locus/LocusSpecification.hh"
@@ -387,16 +388,6 @@ TEST_F(ResumeTest, AMultiLineRunSignatureIsRefused)
     EXPECT_THROW(ResumeCheckpointWriter(kTestPrefix, "{\n}", false, 0), std::logic_error);
 }
 
-TEST_F(ResumeTest, ACatalogWithDuplicateLocusIdsIsRejected)
-{
-    LocusDescriptionCatalog catalog = makeCatalog();
-    EXPECT_NO_THROW(assertCatalogIsResumable(catalog));
-
-    // Resume keys on LocusId alone, so finishing one of two entries sharing an id would mark both done.
-    catalog.push_back(makeLocus("L2", 3, 9000));
-    EXPECT_THROW(assertCatalogIsResumable(catalog), std::runtime_error);
-}
-
 TEST_F(ResumeTest, WritersReportTheirFileSizeAfterFlushing)
 {
     const std::string jsonPath = contigTempJsonPath(kTestPrefix, 0);
@@ -447,6 +438,44 @@ TEST_F(ResumeTest, RemovingCompletedLociFromAnEmptyFinishedSetChangesNothing)
     LocusDescriptionCatalog catalog = makeCatalog();
     removeCompletedLoci(catalog, {});
     EXPECT_EQ(catalog.size(), 4u);
+}
+
+TEST_F(ResumeTest, IterativeJsonWriterEscapesSpecialCharactersInLocusId)
+{
+    const std::string jsonPath = contigTempJsonPath(kTestPrefix, 0);
+    const std::string trickyId = "L1\"quote\\slash";
+    {
+        IterativeJsonWriter jsonWriter(sampleParams_, reference_.contigInfo(), jsonPath);
+        jsonWriter.addSkippedRecord(trickyId, "reason");
+        jsonWriter.close();
+    }
+    const nlohmann::json parsed = nlohmann::json::parse(readFile(jsonPath));
+    ASSERT_TRUE(parsed["LocusResults"].contains(trickyId));
+    EXPECT_EQ(parsed["LocusResults"][trickyId]["LocusId"], trickyId);
+}
+
+TEST_F(ResumeTest, CatalogLoadingRejectsDuplicateLocusIds)
+{
+    const std::string catalogPath = std::string(kTestPrefix) + "_dup_catalog.json";
+    {
+        std::ofstream out(catalogPath);
+        out << R"([
+            {"LocusId": "DUP1", "LocusStructure": "(CAG)*", "ReferenceRegion": "chr1:1000-1030", "VariantType": "Repeat"},
+            {"LocusId": "DUP1", "LocusStructure": "(CAG)*", "ReferenceRegion": "chr1:2000-2030", "VariantType": "Repeat"}
+        ])";
+    }
+    InputPaths inputPaths("reads.bam", "ref.fa", catalogPath, "");
+    OutputPaths outputPaths("out.vcf", "out.json", "out.bam", "out.tsv", "out");
+    HeuristicParameters heuristics(1000, 0.5, 20, false, graphtools::AlignerType::DAG_ALIGNER);
+    EXPECT_DOUBLE_EQ(heuristics.minLocusCoverage(), 0.5);
+    GenotyperParameters genotyperParams(heuristics.minLocusCoverage());
+    EXPECT_DOUBLE_EQ(genotyperParams.minLocusCoverage, 0.5);
+
+    ProgramParameters params(
+        inputPaths, SortCatalogBy::kPosition, outputPaths, sampleParams_, heuristics, AnalysisMode::kOptimizedStreaming,
+        "", "", 0, 0, false, false, false, LogLevel::kError, 1, false, false);
+    EXPECT_THROW(loadLocusDescriptions(params, reference_), std::runtime_error);
+    removeIfPresent(catalogPath);
 }
 
 }  // namespace

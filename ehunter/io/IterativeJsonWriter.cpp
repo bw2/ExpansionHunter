@@ -236,7 +236,7 @@ void IterativeJsonWriter::addRecord(const LocusSpecification& locusSpec, const L
     std::string jsonString = indentNewlines(inlineMotifCountObjects(locusRecord.dump(2)));
     if (!firstRecord_)
         outStream_ << ", ";
-    outStream_ << "\n    \"" << locusId << "\": " << jsonString;
+    outStream_ << "\n    " << Json(locusId).dump() << ": " << jsonString;
 
     firstRecord_ = false;
 }
@@ -250,7 +250,7 @@ void IterativeJsonWriter::addSkippedRecord(const std::string& locusId, const std
     std::string jsonString = indentNewlines(locusRecord.dump(2));
     if (!firstRecord_)
         outStream_ << ", ";
-    outStream_ << "\n    \"" << locusId << "\": " << jsonString;
+    outStream_ << "\n    " << Json(locusId).dump() << ": " << jsonString;
 
     firstRecord_ = false;
 }

@@ -37,6 +37,16 @@
 namespace ehunter
 {
 
+// True when the locus has no reads or less coverage than genotyping needs. minLocusCoverage applies to loci with two
+// alleles; the coverage of a locus with one allele is doubled before the comparison.
+bool isLocusLowDepth(const LocusStats& stats, double minLocusCoverage);
+
+// True when fewer reads than required span either breakpoint of a variant. minBreakpointSpanningReads applies to loci
+// with two alleles and is halved for loci with one.
+bool hasInsufficientBreakpointCoverage(
+    AlleleCount alleleCount, int minBreakpointSpanningReads, int numReadsSpanningLeftBreakpoint,
+    int numReadsSpanningRightBreakpoint);
+
 class VariantAnalyzer
 {
 public:
