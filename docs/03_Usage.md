@@ -63,8 +63,10 @@ optional arguments.
 * `--genotyping-approach <auto|only-quick|only-full>` In `optimized-streaming` mode, which
   genotyper(s) run on each locus. `auto` (the default) uses the quick spanning-read heuristic
   where it can confidently resolve a locus and the full graph-based genotyper for larger or more
-  complex alleles. `only-quick` runs only the quick heuristic and writes a `skipped` record for every locus that it
-  is unable to genotype using only spanning reads; it is provided mainly for benchmarking and
+  complex alleles. `only-quick` runs only the quick heuristic. It writes a `LowDepth` no-call (left out by
+  `--skip-missing-genotypes`) for a locus with no reads, and for a locus whose only variant is a repeat when its
+  coverage is below `--min-locus-coverage`; every other locus that it is unable to genotype using only spanning reads
+  gets a `skipped` record. It is provided mainly for benchmarking and
   debugging. `only-full` runs the full genotyper on every locus (previously this was called the `low-mem-streaming`
   analysis mode). Under every approach, `RareRepeat` loci that list `OfftargetRegions` are genotyped as in `seeking`
   mode. See [Optimized-streaming mode](#optimized-streaming-mode) below.
@@ -91,8 +93,8 @@ optional arguments.
   Enabling motif composition output increases runtime by ~2% and doesn't affect memory usage. The output JSON
   file size increases by 5% to 10%.
 * `--output-flanking-variants` Add a `FlankingVariants` section to the JSON output, reporting any SNVs and
-  indels detected in the flanks of each locus, along with the number of read pairs that support each variant
-  allele, phased with the repeat alleles (see [Flanking variants](05_OutputJsonFiles.md#flanking-variants)).
+  indels detected in the flanks of each locus with a single repeat, along with the number of read pairs that support
+  each variant allele, phased with the repeat alleles (see [Flanking variants](05_OutputJsonFiles.md#flanking-variants)).
   In `optimized-streaming` mode, this output is only computed for loci that use the full genotyper; add
   `--genotyping-approach only-full` to genotype every locus that way.
 * `--resume` Make an interrupted run restartable. Works with the `optimized-streaming`
@@ -133,7 +135,8 @@ that can be quickly genotyped using spanning reads, and then runs the full graph
 of loci that appear to have larger expansions. This significantly speeds up analysis of large catalogs
 (> ~10k loci) since the majority of loci can be genotyped using only spanning reads. `--genotyping-approach`
 selects which of the two genotypers are used for a given locus: `auto` (the default) chooses automatically as
-described above, `only-quick` uses only the heuristic approach and skips loci where it can't be confidently applied.
+described above, `only-quick` uses only the heuristic approach, gives loci with no reads, and loci whose only variant is a repeat with
+coverage below `--min-locus-coverage`, a `LowDepth` no-call, and skips other loci where it can't be confidently applied.
 Conversely, `only-full` always runs the full genotyper on every locus (this was previously called the
 `low-mem-streaming` analysis mode). `optimized-streaming` mode (unlike regular `streaming` mode)
 requires that the input BAM or CRAM file is sorted and indexed.
@@ -192,7 +195,7 @@ Things worth knowing:
   the final files directly and skips the merge.
 * Every `LocusId` among the loci a run genotypes must be unique, since resume tells loci apart by their id.
   Duplicate ids among them are rejected when the catalog is loaded, with or without `--resume`. Loci that
-  `--locus`, `--start-with` or `--n-loci` leave out are not checked.
+  `--locus`, `--region`, `--start-with` or `--n-loci` leave out are not checked.
 * `--resume` cannot be combined with `--enable-bamlet-output`. The bamlet is rewritten from scratch
   on every run and carries no record of which loci it covers, so a resumed run would replace it with
   one holding only the loci that run genotyped.

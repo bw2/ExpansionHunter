@@ -653,12 +653,12 @@ void doTheAnalysis(
     // (L.locusAndFlanksStart - farAwayMateDistanceThreshold, L.locusAndFlanksEnd + farAwayMateDistanceThreshold)
     std::list<size_t> locusIndicesCollectingReads;
 
-    // ordered set of locus indices that are entirely to the left of the current read position, meaning that all relevant reads
-    // have been added to their locusCaches, and so they are ready to be analyzed. As reads are parsed, locusIndices
-    // move from the locusIndicesCollectingReads list to this set, and are emitted only once every earlier-indexed
-    // locus has finished collecting reads, so JSON/VCF records are written in catalog order. Each locus's VCF records
-    // are written together, so where loci overlap the VCF can step back to an earlier position at the next locus.
-    std::set<size_t> locusIndicesReadyForAnalysis;
+    // index of the next locus to analyze. Every locus below the earliest one still collecting reads (or below
+    // nextLocusDescriptionIndex, when none is) has all its reads in its locusCache, so it is ready to be analyzed.
+    // Analyzing loci in index order, once every earlier-indexed locus has finished collecting reads, writes the JSON/VCF
+    // records in catalog order. Each locus's VCF records are written together, so where loci overlap the VCF can step
+    // back to an earlier position at the next locus.
+    size_t nextLocusIndexToAnalyze = catalogBegin;
 
     // map of locusIndex to LocusCache object which stores all the read pairs needed to analyze a locus
     unordered_map<size_t, shared_ptr<LocusCache> > locusCachesMap;
@@ -729,18 +729,10 @@ void doTheAnalysis(
     // always the smallest active index; delaying ready loci behind an enclosing earlier-starting locus keeps the
     // records in catalog order.
     auto processReadyLoci = [&]() {
-        if (locusIndicesReadyForAnalysis.empty()) {
-            return;
-        }
         const size_t minInFlightIndex
             = locusIndicesCollectingReads.empty() ? nextLocusDescriptionIndex : locusIndicesCollectingReads.front();
-        while (!locusIndicesReadyForAnalysis.empty()) {
-            const auto readyIt = locusIndicesReadyForAnalysis.begin();
-            const size_t locusIndex = *readyIt;
-            if (locusIndex >= minInFlightIndex) {
-                break;
-            }
-            locusIndicesReadyForAnalysis.erase(readyIt);
+        while (nextLocusIndexToAnalyze < minInFlightIndex) {
+            const size_t locusIndex = nextLocusIndexToAnalyze++;
             // A locus that uses OfftargetRegions is genotyped from reads collected the way seeking mode collects
             // them, not from its streamed reads (see genotypeLocusWithOfftargetRegions). This applies under every
             // --genotyping-approach, including only-quick, and even when no reads were streamed for the locus.
@@ -880,7 +872,7 @@ void doTheAnalysis(
         }
 
         // check if some windows in the active locus list are now to the left of the current read. If yes, move
-        // them out of the active list since read collection is done, and add them to the list of loci to analyze
+        // them out of the active list since read collection is done; processReadyLoci analyzes them in catalog order
 
         //bool activeLociRemoved = false;
         auto i = locusIndicesCollectingReads.begin();
@@ -891,8 +883,7 @@ void doTheAnalysis(
                 locusDescription->locusContigIndex(), locusDescription->locusAndFlanksEnd() + farAwayMateDistanceThreshold,
                 readContigId, readStart))
             {
-                // transfer this locusIndex from locusIndicesCollectingReads to locusIndicesReadyForAnalysis
-                locusIndicesReadyForAnalysis.insert(*i);
+                // this locus has all its reads; processReadyLoci analyzes it once every earlier locus has them too
                 locusIndicesCollectingReads.erase(i++);
             } else {
                 i++;
@@ -914,7 +905,7 @@ void doTheAnalysis(
 
                 //activeLociAdded = true;
             } else {
-                // this locus has no coverage so skip the locusIndicesCollectingReads list and add it directly to the list of loci to analyze.
+                // this locus has no coverage so skip the locusIndicesCollectingReads list; it is ready to be analyzed.
                 //spdlog::warn("Locus {} has zero coverage", nextLocusDescription.locusId);
 
                 /*
@@ -923,7 +914,6 @@ void doTheAnalysis(
                                              nextLocusDescription.locusId, readContigId + 1, readStart, readEnd,
                                 );
                 */
-                locusIndicesReadyForAnalysis.insert(nextLocusDescriptionIndex);
             }
             //std::cout << "Incrementing nextLocusDescriptionIndex from " << nextLocusDescriptionIndex << " to " << nextLocusDescriptionIndex + 1 << std::endl;
             ++nextLocusDescriptionIndex;
@@ -1095,18 +1085,12 @@ void doTheAnalysis(
             locusCache->offerReadPair(readPair, isFlaggedPair, locusCache->maxReadPairs());
         }
 
-		// if all loci have been processed, break out of the loop
-		if (nextLocusDescriptionIndex >= catalogEnd && locusIndicesCollectingReads.empty() && locusIndicesReadyForAnalysis.empty()) {
-            // done processing the locusDescriptionCatalog
-            break;
-        }
-
         // TODO clean up unpairedReadsCache, locusCaches, and mateExtractorCache?
         // every 500 bases, process and then destroy caches that are kExtensionLength to the left of the current read
 
         processReadyLoci();
 
-        if (nextLocusDescriptionIndex >= catalogEnd && locusIndicesCollectingReads.empty() && locusIndicesReadyForAnalysis.empty()) {
+        if (nextLocusIndexToAnalyze >= catalogEnd) {
             // done processing the locusDescriptionCatalog
             break;
         }
@@ -1114,12 +1098,8 @@ void doTheAnalysis(
 
     // EOF reached. Drain any loci that were still in flight so they appear in the output rather than
     // being silently dropped — both loci still collecting reads, and catalog loci the read stream never reached.
-    for (auto locusIndex : locusIndicesCollectingReads) {
-        locusIndicesReadyForAnalysis.insert(locusIndex);
-    }
     locusIndicesCollectingReads.clear();
     while (nextLocusDescriptionIndex < catalogEnd) {
-        locusIndicesReadyForAnalysis.insert(nextLocusDescriptionIndex);
         ++nextLocusDescriptionIndex;
         if (showProgress) { ++(*progressBar); }
     }

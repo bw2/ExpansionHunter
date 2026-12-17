@@ -368,12 +368,15 @@ TEST(FindFlankingVariantsByAlleleTest, LowQualityBasesShowNeitherAllele)
 
     TestReadPairs readPairs;
     const TestRead highQualityAltRead { "GAAAACCTGC", 0, "2[6M1X3M]" };
-    // The same C, but low quality (lower case), and a low-quality reference T
+    // The same C, but low quality (lower case), and a low-quality reference T, each in its own fragment with a mate
+    // in the left flank, so that a fragment showing ALT or REF here could only come from the low-quality base
     const TestRead lowQualityAltRead { "GAAAACcTGC", 0, "2[6M1X3M]" };
     const TestRead lowQualityRefRead { "GAAAACtTGC", 0, "2[10M]" };
+    const TestRead leftFlankRead { kLeftFlank, 0, "0[10M]" };
     readPairs.add("frag1", highQualityAltRead, highQualityAltRead, graph, { { &path, 0 } });
     readPairs.add("frag2", highQualityAltRead, highQualityAltRead, graph, { { &path, 0 } });
-    readPairs.add("frag3", lowQualityAltRead, lowQualityRefRead, graph, { { &path, 0 } });
+    readPairs.add("frag3", leftFlankRead, lowQualityAltRead, graph, { { &path, 0 } });
+    readPairs.add("frag4", leftFlankRead, lowQualityRefRead, graph, { { &path, 0 } });
 
     const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
     ASSERT_TRUE(alleles.has_value());

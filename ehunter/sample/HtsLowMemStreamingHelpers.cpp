@@ -1087,9 +1087,10 @@ bool processLocusFast(
         }
     }
 
-    // Combine spanning and soft-clipped read votes by repeat unit (matching countReadsByRepeatSizeInUnits)
-    // so a 1-bp indel splitting one repeat allele across two bp keys does not under-count its support or
-    // crowd out a second allele. Require at least one exact bp-length bin within a unit to have >= 2 votes
+    // Combine spanning and soft-clipped read votes by repeat unit (bp / motif size, rounded down, matching
+    // countReadsByRepeatSizeInUnits), so the bp sizes from k motifs up to, but not including, k + 1 motifs all count
+    // toward k units. A partial-motif deletion that takes a read's size below a whole number of motifs moves it down a
+    // unit: a 44 bp read of a 45 bp (15 CAG) allele counts toward 14 units. Require at least one exact bp-length bin within a unit to have >= 2 votes
     // so two unrelated 1-read partial-unit indels do not merge into a spurious 2-read allele.
     std::map<int, int> allele_unit_votes;
     std::map<int, int> max_bp_votes_per_unit;

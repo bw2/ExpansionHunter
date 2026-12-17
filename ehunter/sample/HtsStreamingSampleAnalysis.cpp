@@ -23,6 +23,7 @@
 #include "sample/HtsStreamingSampleAnalysis.hh"
 
 #include <memory>
+#include <thread>
 #include <unordered_map>
 
 #include "spdlog/spdlog.h"

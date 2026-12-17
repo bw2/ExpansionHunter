@@ -578,7 +578,9 @@ Limitations:
 
 * In `--analysis-mode optimized-streaming`, the fast path (loci marked `QuickGenotype`) does not output
   FlankingVariants. Add `--genotyping-approach only-full` when running with `--analysis-mode optimized-streaming` in order to apply the full
-  genotyper for every locus and emit FlankingVariants. Loci whose catalog record includes a small variant are not supported either.
+  genotyper for every locus and emit FlankingVariants. Loci whose catalog record includes a small variant are not
+  supported either, nor are loci with more than one repeat (such as the HTT definition in the default catalog, with
+  its CAG and CCG repeats).
 * Variants at the boundary between a flank and the repeat can be placed inside the repeat by the
   aligner, in which case they are not reported, or only partly reported. For example, at FGF14 the
   aligner places most of the 17-bp replacement on the flank and its last bases (`ACCCC`) in the

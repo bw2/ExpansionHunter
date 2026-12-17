@@ -58,7 +58,8 @@ std::string analysisModeToString(AnalysisMode mode);
 enum class OptimizedStreamingGenotypingApproach
 {
     kAuto, // the quick spanning-read heuristic where it resolves the locus, the full graph-based genotyper elsewhere
-    kOnlyQuick, // the quick heuristic only; loci with reads that it cannot resolve get a skipped record
+    kOnlyQuick, // the quick heuristic only; loci whose only variant is a repeat get a LowDepth no-call below the
+                // minimum locus coverage, and other loci with reads that it cannot resolve get a skipped record
     kOnlyFull // the full genotyper on every locus (the former low-mem-streaming analysis mode)
 };
 
@@ -313,8 +314,8 @@ public:
     size_t abortAfterLoci() const { return abortAfterLoci_; }
     // --output-motif-composition: write motif and motif-pair counts for eligible repeat loci to the JSON output.
     MotifCompositionMode motifCompositionMode() const { return motifCompositionMode_; }
-    // --output-flanking-variants: write the small variants in each locus's flanks, with REF and ALT read counts for
-    // each repeat allele, to the JSON output (see reviewer/FlankingVariantsByAllele.hh).
+    // --output-flanking-variants: write the small variants in each locus's flanks, with REF and ALT read-pair counts
+    // for each repeat allele, to the JSON output (see reviewer/FlankingVariantsByAllele.hh).
     bool enableFlankingVariants() const { return enableFlankingVariants_; }
 
     // The genotype-quality model used to annotate output (embedded by default, or loaded

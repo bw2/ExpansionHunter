@@ -526,24 +526,16 @@ std::optional<GenomicRegion> computeHaplotypeRegion(
         {
             const auto& readExt = flank.isRightFlank ? frag.read.extentOnRightFlank : frag.read.extentOnLeftFlank;
             const auto& mateExt = flank.isRightFlank ? frag.mate.extentOnRightFlank : frag.mate.extentOnLeftFlank;
-            if (readExt && mateExt)
+            if (readExt && mateExt && std::max(readExt->first, mateExt->first) <= std::min(readExt->second, mateExt->second))
             {
-                if (std::max(readExt->first, mateExt->first) <= std::min(readExt->second, mateExt->second) + 1)
-                {
-                    addExtent(
-                        { std::min(readExt->first, mateExt->first), std::max(readExt->second, mateExt->second) });
-                }
-                else
-                {
-                    addExtent(*readExt);
-                    addExtent(*mateExt);
-                }
+                addExtent({ std::min(readExt->first, mateExt->first), std::max(readExt->second, mateExt->second) });
+                continue;
             }
-            else if (readExt)
+            if (readExt)
             {
                 addExtent(*readExt);
             }
-            else if (mateExt)
+            if (mateExt)
             {
                 addExtent(*mateExt);
             }

@@ -53,9 +53,10 @@ void filter(AlignMatrix& aligns)
         }
     }
 
+    // A single fragment has no other fragments to be an outlier among, and removing it would leave nothing
     const int maxOutliers = std::max(1, static_cast<int>(numStrReads * 0.20));
-    if (numStrReadsWithIndels == 0 || maxOutliers < numStrReadsWithIndels || numStrReadsWithIndels == numStrReads
-        || longestStrSize == 0)
+    if (aligns.numReads() <= 2 || numStrReadsWithIndels == 0 || maxOutliers < numStrReadsWithIndels
+        || numStrReadsWithIndels == numStrReads || longestStrSize == 0)
     {
         return;
     }

@@ -153,3 +153,21 @@ TEST(FilteringAlignMatrix, SingleStrReadWithIndel_NotRemoved)
     strgt::filter(alignMatrix);
     EXPECT_EQ(alignMatrix.numReads(), 2);
 }
+
+TEST(FilteringAlignMatrix, OnlyFragmentWithAnIndelInOneOfItsStrReads_NotRemoved)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(C)*ATGTCG"));
+    AlignMatrix alignMatrix(1);
+
+    // Both reads of the only fragment are STR reads; the longer one has an insertion inside the repeat node.
+    // Removing that fragment as an outlier would leave nothing to genotype from.
+    GraphAlignment readWithIndel = decodeGraphAlignment(3, "0[3M]1[1M]1[1M1I]2[4M]", &graph);
+    GraphAlignment mate = decodeGraphAlignment(3, "0[3M]1[1M]", &graph);
+    alignMatrix.add(readWithIndel, mate);
+    ASSERT_GT(alignMatrix.getBestAlign(0).numIndels(), 0);
+    ASSERT_NE(alignMatrix.getBestAlign(1).type(), StrAlign::Type::kOutside);
+    ASSERT_EQ(alignMatrix.getBestAlign(1).numIndels(), 0);
+
+    strgt::filter(alignMatrix);
+    EXPECT_EQ(alignMatrix.numReads(), 2);
+}
