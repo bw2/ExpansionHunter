@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -377,27 +378,6 @@ static double computeGraphAlignmentMatchRate(const graphtools::GraphAlignment& g
     return static_cast<double>(matchedBases) / static_cast<double>(totalRefLength);
 }
 
-// Check if the genotype is homozygous or hemizygous (all paths are identical)
-// For such genotypes, all reads are unambiguous by definition since there's only
-// one distinct allele they could support
-static bool isHomozygousOrHemizygous(const GraphPaths& paths)
-{
-    if (paths.size() <= 1)
-    {
-        return true;  // Hemizygous (single allele)
-    }
-
-    // Check if all paths are identical (homozygous)
-    const auto& firstPath = paths.front();
-    for (size_t i = 1; i < paths.size(); ++i)
-    {
-        if (!(paths[i] == firstPath))
-        {
-            return false;  // Heterozygous (different alleles)
-        }
-    }
-    return true;  // All paths identical (homozygous)
-}
 
 // Check if a fragment is unambiguous (only consistent with one haplotype)
 // A fragment is unambiguous when:
@@ -431,6 +411,14 @@ static bool isUnambiguousFragment(const vector<FragPathAlign>& fragPathAligns)
 }
 
 using Genotype = vector<int>;
+
+// Check if a variant's genotype is homozygous or hemizygous (all its alleles are the same size)
+// For such variants, all reads are unambiguous by definition since there's only
+// one distinct allele they could support
+static bool isHomozygousOrHemizygous(const Genotype& genotype)
+{
+    return std::adjacent_find(genotype.begin(), genotype.end(), std::not_equal_to<int>()) == genotype.end();
+}
 
 static map<string, Genotype> getGenotypes(const LocusSpecification& locusSpec, const GraphPaths& hapPaths)
 {
@@ -495,6 +483,7 @@ getAlleleDepths(const LocusSpecification& locusSpec, const GraphPath& hapPath, c
 static AllAccumulators accumulateAllMetrics(
     const LocusSpecification& locusSpec,
     const GraphPaths& paths,
+    const map<string, Genotype>& genotypes,
     const FragById& fragById,
     const FragAssignment& fragAssignment,
     const FragPathAlignsById& fragPathAlignsById)
@@ -517,10 +506,14 @@ static AllAccumulators accumulateAllMetrics(
 
     // Build repeat node map for quick lookup
     map<string, NodeId> repeatNodeByVariant;
+    // Decided per variant, so that at a multi-repeat locus a homozygous repeat next to a heterozygous one still
+    // counts its reads as unambiguous even though the locus's haplotype paths differ
+    map<string, bool> variantIsHomozygousOrHemizygous;
     for (const auto& variantSpec : locusSpec.variantSpecs())
     {
         assert(variantSpec.nodes().size() == 1);
         repeatNodeByVariant[variantSpec.id()] = variantSpec.nodes().front();
+        variantIsHomozygousOrHemizygous[variantSpec.id()] = isHomozygousOrHemizygous(genotypes.at(variantSpec.id()));
     }
 
     // Initialize accumulators
@@ -540,10 +533,9 @@ static AllAccumulators accumulateAllMetrics(
 
         auto& hapAccum = accum.perHaplotype[hapIndex];
 
-        // Check if fragment is unambiguous (for high-quality unambiguous count)
-        // For homozygous/hemizygous (identical paths), all reads are unambiguous by definition
-        // since there's only one distinct allele they could support
-        const bool isUnambiguous = isHomozygousOrHemizygous(paths) || isUnambiguousFragment(fragPathAlignsById.at(fragId));
+        // Check if fragment is unambiguous (for high-quality unambiguous count); a read of a homozygous/hemizygous
+        // variant counts as unambiguous for that variant either way (variantIsHomozygousOrHemizygous)
+        const bool fragIsUnambiguous = isUnambiguousFragment(fragPathAlignsById.at(fragId));
 
         // Process read alignment
         if (fragPathAlign.readAlign.align)
@@ -574,7 +566,8 @@ static AllAccumulators accumulateAllMetrics(
                     varHapAccum.repeatNodeMatchedBases += readPurity.matchedBases;
                     varHapAccum.repeatNodeTotalBases += readPurity.totalBases;
                     // High-quality unambiguous count
-                    if (isUnambiguous && computeGraphAlignmentMatchRate(readAlign) >= matchRateThreshold)
+                    if ((fragIsUnambiguous || variantIsHomozygousOrHemizygous.at(variantSpec.id()))
+                        && computeGraphAlignmentMatchRate(readAlign) >= matchRateThreshold)
                     {
                         varHapAccum.highQualUnambiguousCount++;
                     }
@@ -611,7 +604,8 @@ static AllAccumulators accumulateAllMetrics(
                     varHapAccum.repeatNodeMatchedBases += matePurity.matchedBases;
                     varHapAccum.repeatNodeTotalBases += matePurity.totalBases;
                     // High-quality unambiguous count
-                    if (isUnambiguous && computeGraphAlignmentMatchRate(mateAlign) >= matchRateThreshold)
+                    if ((fragIsUnambiguous || variantIsHomozygousOrHemizygous.at(variantSpec.id()))
+                        && computeGraphAlignmentMatchRate(mateAlign) >= matchRateThreshold)
                     {
                         varHapAccum.highQualUnambiguousCount++;
                     }
@@ -655,7 +649,7 @@ MetricsByVariant getMetrics(
     const auto genotypes = getGenotypes(locusSpec, paths);
 
     // Single-pass accumulation of all metrics data
-    const auto accum = accumulateAllMetrics(locusSpec, paths, fragById, fragAssignment, fragPathAlignsById);
+    const auto accum = accumulateAllMetrics(locusSpec, paths, genotypes, fragById, fragAssignment, fragPathAlignsById);
 
     // Get graph info for flank window sizes
     const auto& graph = locusSpec.regionGraph();

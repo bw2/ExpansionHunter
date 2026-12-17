@@ -14,6 +14,9 @@ __pycache__/
 /ehunter/tests/data/parallel_processing_fixtures/reads.cram
 /ehunter/tests/data/parallel_processing_fixtures/reads.cram.crai
 
+# CRAM indexes that htslib downloads into the working directory when it opens a remote CRAM.
+/*.crai
+
 # Local test runs on samples with known pathogenic repeat expansions (CRAM paths, sample IDs, results).
 /test_local_cases_with_known_pathogenic_expansions/
 

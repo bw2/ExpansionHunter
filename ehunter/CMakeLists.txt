@@ -374,6 +374,7 @@ add_executable(UnitTests
         tests/ReviewerFragLenFilterTest.cpp
         tests/ReviewerGenotypePathsTest.cpp
         tests/ReviewerLanePlotTest.cpp
+        tests/ReviewerMetricsTest.cpp
         tests/ReviewerOriginTest.cpp
         tests/ReviewerPhasingTest.cpp
         tests/ReviewerProjectionTest.cpp

@@ -317,6 +317,44 @@ TEST(ProcessRead, DeletionEndingAtLocusStartDoesNotSuppressTheTract)
     EXPECT_EQ(93, result.repeat_tract_start);
     EXPECT_EQ(7, result.repeat_tract_length);
     EXPECT_EQ("CCCCCCC", sequence.substr(result.repeat_tract_start, result.repeat_tract_length));
+    // The ReadRepeatPurity slice starts at the same read base, so it holds all 7 repeat bases
+    EXPECT_EQ(7, result.repeat_read_bases);
+    EXPECT_EQ(7, result.matched_bases_within_repeat);
+}
+
+// ReadRepeatPurity with a locus start inside a deletion: CIGAR 8M6D42M at ref 90 deletes ref [98, 104), so the
+// locus [100, 130) starts at read index 8 (the first base after the deletion) and ends at read index 34. The 26
+// read bases between them are a pure CAG repeat. Adding the 2 bp reference offset into the deletion would start
+// the slice at index 10, out of phase with the motif.
+TEST(ProcessRead, RepeatPuritySliceStartsAfterADeletionStraddlingTheLocusStart)
+{
+    const std::string repeat = "CAGCAGCAGCAGCAGCAGCAGCAGCA";  // 26 bases
+    const std::string sequence = std::string(8, 'T') + repeat + std::string(16, 'T');
+    FullRead read = makeRead(
+        sequence, /*pos=*/90, {cigarOp(8, BAM_CMATCH), cigarOp(6, BAM_CDEL), cigarOp(42, BAM_CMATCH)});
+
+    FastReadAnalysisResult result = processRead(read, /*locus_start=*/100, /*locus_end=*/130, "CAG");
+
+    EXPECT_TRUE(result.is_spanning_read);
+    EXPECT_EQ(26, result.repeat_read_bases);
+    EXPECT_EQ(26, result.matched_bases_within_repeat);
+}
+
+// Mirror for the locus end: CIGAR 38M6D12M at ref 90 deletes ref [128, 134), so the locus [100, 130) ends at read
+// index 38, the first base after the deletion. The slice is read [10, 38), a pure 28-base CAG repeat. Adding the
+// 2 bp reference offset into the deletion would take in the 2 flank bases after it.
+TEST(ProcessRead, RepeatPuritySliceEndsAtADeletionStraddlingTheLocusEnd)
+{
+    const std::string repeat = "CAGCAGCAGCAGCAGCAGCAGCAGCAGC";  // 28 bases
+    const std::string sequence = std::string(10, 'T') + repeat + std::string(12, 'T');
+    FullRead read = makeRead(
+        sequence, /*pos=*/90, {cigarOp(38, BAM_CMATCH), cigarOp(6, BAM_CDEL), cigarOp(12, BAM_CMATCH)});
+
+    FastReadAnalysisResult result = processRead(read, /*locus_start=*/100, /*locus_end=*/130, "CAG");
+
+    EXPECT_TRUE(result.is_spanning_read);
+    EXPECT_EQ(28, result.repeat_read_bases);
+    EXPECT_EQ(28, result.matched_bases_within_repeat);
 }
 
 // Regression: a locus whose reference length is not a whole multiple of the motif still yields a tract,

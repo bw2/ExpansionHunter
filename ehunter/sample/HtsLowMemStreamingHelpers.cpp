@@ -166,7 +166,11 @@ string computeCanonicalMotif(const string& unit, int includeReverseComplement = 
 }
 
 // Function to count the longest stretch of uninterrupted repeats in a sequence starting either from the
-// left or from the right
+// left or from the right.
+// The comparison is deliberately case-sensitive. Read::sequence() lowercases bases with BQ <= 20, so a low-quality
+// base ends the run, and one in the motif copy next to the flank keeps extendRepeatsIntoFlank's canonical-motif check
+// from matching at all. This works as a base-quality filter: making these comparisons case-insensitive lost 1,018
+// exact calls on HG002 chr22 (93.88% -> 92.53% exact), with every motif-size and GC-content stratum worse.
 int extendRepeatIntoSequence(std::string motif, std::string sequence, bool from_end = false) {
     // If searching from the end, reverse both the sequence and repeat unit
     if (from_end) {
@@ -325,12 +329,16 @@ FastReadAnalysisResult processRead(
             spans_repeats_on_right = true;
         }
 
+        // A deletion consumes no read bases, so a locus edge inside (or at the end of) one maps to the current read
+        // position, the first read base after the deleted stretch, not to a reference offset into the deletion
         if (read_seq_position_0based_locus_start == -1 && op_ref_start_0based <= locus_start_0based && op_ref_end_0based >= locus_start_0based) {
-            read_seq_position_0based_locus_start = read_seq_position_0based + locus_start_0based - op_ref_start_0based;
+            read_seq_position_0based_locus_start
+                = read_seq_position_0based + (op == BAM_CDEL ? 0 : locus_start_0based - op_ref_start_0based);
         }
 
         if (read_seq_position_0based_locus_end == -1 && op_ref_start_0based <= locus_end_0based && op_ref_end_0based >= locus_end_0based) {
-            read_seq_position_0based_locus_end = read_seq_position_0based + locus_end_0based - op_ref_start_0based;
+            read_seq_position_0based_locus_end
+                = read_seq_position_0based + (op == BAM_CDEL ? 0 : locus_end_0based - op_ref_start_0based);
         }
 
         // Consensus-tract edges. One branch per operation that can place an edge -- match, whole-motif
