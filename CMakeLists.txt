@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.13)
+# ExternalProject's DOWNLOAD_EXTRACT_TIMESTAMP (below) needs CMake 3.24; older versions fail later with a misleading
+# "URL is a path (invalid in a list)" error. Checked here rather than by raising cmake_minimum_required, which would
+# also switch on newer policies (e.g. CMP0114) that change how the ExternalProject steps are built.
+if(CMAKE_VERSION VERSION_LESS 3.24)
+  message(FATAL_ERROR "ExpansionHunter requires CMake 3.24 or newer to build; found CMake ${CMAKE_VERSION}")
+endif()
 project(ExpansionHunter)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -135,7 +141,8 @@ endif()
 ExternalProject_Add(ehunter
 	SOURCE_DIR ${CMAKE_SOURCE_DIR}/ehunter
 	BUILD_ALWAYS YES
-	TEST_COMMAND "ctest"
+	# The build runs the unit tests, so print a failing test's output there
+	TEST_COMMAND ctest --output-on-failure
 	CMAKE_ARGS -DCMAKE_INSTALL_PREFIX:PATH=${installDir}
 		-DCMAKE_PREFIX_PATH:PATH=${installDir}
 		-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}

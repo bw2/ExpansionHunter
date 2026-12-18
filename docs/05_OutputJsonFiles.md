@@ -50,6 +50,15 @@ Repeat records contain the following fields.
   `QuickGenotype` variants the allele quality metrics are approximations and some
   are omitted — see
   [AlleleQualityMetrics](07_AlleleQualityMetrics.md#quick-path-quickgenotype-rows).
+* `ReservoirSampling` (optional) Set to `true` when the locus had more read pairs than its `--max-depth` cap,
+  so it was genotyped from a random subset of them (see `--max-depth` in [Usage](03_Usage.md)). Only written
+  in `--analysis-mode optimized-streaming`, and left out otherwise. `RareRepeat` loci with `OfftargetRegions`
+  are never capped, so they never have this field.
+* `GenotypingTimeMillis` (optional) How long it took to analyze the locus after its reads were collected,
+  in milliseconds of thread CPU time. This mostly covers building the locus graph, processing the reads and
+  genotyping. `RareRepeat` loci with `OfftargetRegions` are genotyped the same way as in `seeking` mode, so
+  for them it also includes the time spent fetching their reads. Only written when `--output-genotype-timing`
+  is used with `--analysis-mode optimized-streaming`, for both fast-path and fully genotyped loci.
 * `CountsOfSpanningReads` Summary of identified spanning reads given as a JSON
    string containing comma-separated `(n, m)` entries where `n` is the number of
    repeat units spanned by the spanning read and `m` is the number of such reads
@@ -132,8 +141,10 @@ described above.
 
 When quality metrics are enabled (the default), repeat records will also include
 an `AlleleQualityMetrics` field containing per-allele quality information. This
-provides detailed metrics useful for filtering and quality assessment. See
-[AlleleQualityMetrics](07_AlleleQualityMetrics.md) for full documentation.
+provides detailed metrics useful for filtering and quality assessment. The last four fields in the
+example (`PredictedLengthCorrectionFactor`, `pOk`, `pTooShort` and `pTooLong`) are predictions from the
+genotype-quality model built into the binary (or the one given with `--genotype-quality-model`). See
+[AlleleQualityMetrics](07_AlleleQualityMetrics.md) for full documentation, including when fields are omitted.
 
 Example:
 ```json
@@ -147,11 +158,16 @@ Example:
             "QD": 0.92,
             "MeanInsertedBasesWithinRepeats": 0.0,
             "MeanDeletedBasesWithinRepeats": 0.0,
+            "ReadRepeatPurity": 1.0,
             "StrandBiasBinomialPhred": 0.0,
             "LeftFlankNormalizedDepth": 1.2,
             "RightFlankNormalizedDepth": 1.1,
             "HighQualityUnambiguousReads": 12,
-            "ConfidenceIntervalDividedByAlleleSize": 0.0
+            "ConfidenceIntervalDividedByAlleleSize": 0.0,
+            "PredictedLengthCorrectionFactor": 1.0,
+            "pOk": 0.94,
+            "pTooShort": 0.04,
+            "pTooLong": 0.02
         }
     ]
 }

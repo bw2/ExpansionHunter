@@ -236,7 +236,8 @@ cannot produce read visualizations. To keep images available, plot-eligible loci
 are automatically routed to the full genotyper instead:
 
 * `--plot-all` forces **every** locus through full genotyping (the quick path is
-  skipped entirely).
+  skipped entirely), except under `--genotyping-approach only-quick`, which keeps
+  the quick path and so produces no images for the loci it genotypes.
 * With catalog `PlotReadVisualization` conditions, the quick path still genotypes
   the locus first, then evaluates the conditions against that genotype; if any
   condition fires it re-runs the locus through full genotyping so the image (and

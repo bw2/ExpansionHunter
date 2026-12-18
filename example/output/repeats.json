@@ -1,8 +1,20 @@
 {
+  "SampleParameters": {
+    "SampleId": "variants",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "seeking",
+    "CommandLine": "../build/install/bin/ExpansionHunter --reads input/variants.bam --reference input/reference.fa --catalog input/variants.json --output-prefix output/repeats",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261216",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "9c9e2bf"
+  },
   "LocusResults": {
     "SNV_AND_STR": {
       "AlleleCount": 2,
-      "Coverage": 99.64864864864865,
+      "Coverage": 99.65,
       "FragmentLength": 351,
       "LocusId": "SNV_AND_STR",
       "ReadLength": 150,
@@ -27,6 +39,7 @@
           "Genotype": "2/10",
           "GenotypeConfidenceInterval": "2-2/10-10",
           "ReferenceRegion": "chr1:2005-2008",
+          "ReferenceRepeatPurity": 1.0,
           "RepeatUnit": "CAG",
           "VariantId": "SNV_AND_STR_chr1:2005-2008",
           "VariantSubtype": "Repeat",
@@ -35,8 +48,10 @@
       }
     }
   },
-  "SampleParameters": {
-    "SampleId": "variants",
-    "Sex": "Female"
+  "RunStats": {
+    "Completed": "2026-12-18T07:16:31",
+    "PeakRssMemoryMb": 58.9,
+    "Runtime": "0s",
+    "Started": "2026-12-18T07:16:31"
   }
 }

@@ -28,21 +28,17 @@ jobs:
     - name: Configure CMake
       run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
 
-    - name: Build
+    # Also runs the unit tests (the ehunter ExternalProject's TEST_COMMAND), printing a failing test's output
+    - name: Build and unit tests
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
 
-    - name: Test
-      run: ctest --test-dir ${{github.workspace}}/build/ehunter-prefix/src/ehunter-build --output-on-failure
-
-    # The end-to-end tests run the built binary on the checked-in fixtures. They skip (and pass) when they find no
-    # binary, so check that EH_BINARY exists first.
+    # The end-to-end tests run the built binary on the checked-in fixtures. Naming it in EH_BINARY makes them fail,
+    # rather than skip, if it is missing or not executable.
     - name: End-to-end tests
       working-directory: ${{github.workspace}}/ehunter/tests
       env:
         EH_BINARY: ${{github.workspace}}/build/install/bin/ExpansionHunter
-      run: |
-        test -x "$EH_BINARY"
-        python3 -m unittest cram31_tests resume_tests offtarget_regions_tests motif_composition_modes_tests
+      run: python3 -m unittest cram31_tests resume_tests offtarget_regions_tests motif_composition_modes_tests missing_mates_tests
 
   utils-tests:
     runs-on: ubuntu-24.04

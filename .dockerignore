@@ -4,3 +4,11 @@
 .idea
 tools
 docker
+.claude
+.code_review
+**/.memory
+.stfolder
+.worktrees
+**/__pycache__
+ehunter/.cache
+test_local_cases_with_known_pathogenic_expansions

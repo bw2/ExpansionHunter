@@ -46,7 +46,11 @@ optional arguments.
 * `--region-extension-length <int>` Specifies how far from on/off-target regions
    to search for informative reads. Set to 1000 by default.
 * `--max-depth <int>` In `optimized-streaming` mode,
-   this sets a limit on the number of reads processed per locus using reservoir sampling.
+   this caps the average read depth processed at each locus using reservoir sampling.
+   The cap is turned into a per-locus limit of `max-depth × (W + L) / L` reads (kept as half as many read
+   pairs), where `W` is the width of the locus window (its reference regions plus `--region-extension-length`
+   bases on each side) and `L` is the sample's typical read length, so wider loci keep more reads. For example,
+   with the defaults and 150 bp reads, a 50 bp repeat keeps at most 1,100 read pairs.
    The intention is to bound the memory usage and runtime at extremely high-coverage loci
    (e.g. centromeric/satellite repeats) where millions of reads can pile up and slow down processing.
    At a locus that reaches the limit, read pairs flagged as duplicates (SAM flag 0x400) or as failing quality
