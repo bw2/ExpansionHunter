@@ -97,3 +97,48 @@ python3 generate_multisample_tsv.py --threads 8 --show-progress-bar -o cohort --
   python3 generate_multisample_tsv.py -o cohort batch1.tsv.gz batch2.tsv.gz
   ```
 
+## Other scripts
+
+### Screen for pathogenic RFC1 expansions: `check_for_pathogenic_RFC1_expansions.py`
+
+```
+python3 check_for_pathogenic_RFC1_expansions.py --threads 8 -o rfc1_check.json \
+    --input-paths-file json_paths.txt
+```
+
+- **Input**: ExpansionHunter output JSONs whose catalog has the standard RFC1 locus (`AARRG` at Illumina's RFC1
+  coordinates on hg38, hg19 or CHM13), as local or `gs://` paths. Run ExpansionHunter with
+  `--output-motif-composition all-loci` (or `loci-with-non-ref-motifs`): without MotifComposition, the script falls back
+  to RFC1MotifAnalysis and ConsensusSequences and can miss motifs such as CAGGG and AAAGG. `--require-motif-composition`
+  turns that fallback off.
+- **Output**: a JSON file (default `RFC1_pathogenic_expansions.<N>_samples.json`) with a summary and these lists,
+  based on STRchive's CANVAS_RFC1 motif annotations:
+  - `CandidateDiagnoses`: both alleles expanded with pathogenic motifs (AAGGG, ACAGG, AAAGG, CAGGG)
+  - `BiallelicExpansionsOfUncertainSignificance`: both alleles expanded with non-reference motifs of uncertain
+    significance
+  - `Carriers`: one expanded allele with a non-reference motif
+  - `SamplesWithoutRFC1Call`: samples whose RFC1 record (or JSON) couldn't be assessed
+- **Caveats**: short reads can't tell intermediate expansions from pathogenic ones, so confirm candidate diagnoses
+  orthogonally. Calls that rely on AAAGG are flagged with `PathogenicLabelDependsOnAAAGG`.
+- **Long-read counterpart**: `check_TRGT_vcf_for_pathogenic_RFC1_expansions.py` in
+  [str-analysis](https://github.com/broadinstitute/str-analysis) writes the same sections from TRGT VCFs. Its
+  `CandidateDiagnoses` need both alleles at STRchive's pathogenic size (400 repeat units, 600 with AAAGG), so a sample
+  in `CandidateDiagnoses` here can be in its `BiallelicExpansionsOfUncertainSignificance`. Its `MotifGenotypeCall`
+  joins per-allele labels such as `NO OUTLIER EXPANSION / PATHOGENIC EXPANSION` (see this script's docstring for how
+  they map).
+- `--samples-to-exclude` skips listed samples; the classification thresholds are options too (see `--help`).
+
+### Score LongestPureSegments against truth: `evaluate_longest_pure_segments_vs_truth.py`
+
+```
+python3 evaluate_longest_pure_segments_vs_truth.py --truth HG002.tandem_repeat_genotypes.tsv.gz \
+    --output-tsv per_value.tsv HG002.json.gz
+```
+
+- **Input**: ExpansionHunter JSONs with the `LongestPureSegments` field, and a truth TSV with `LocusId`,
+  `Allele1Sequence` and `Allele2Sequence` columns (and optionally `Zygosity`). Only two-allele calls are scored.
+- **Output**: printed tables of how often each per-allele LPS (longest pure segment) matches the truth haplotype's,
+  how often the truth lies in `LPSRange`, and the mean absolute error. They are grouped by call source (fast path or
+  full genotyper) and by whether the allele's MotifComposition contradicts its consensus sequence
+  (`--min-occurrences-for-contradiction`, `--min-reads-for-contradiction`), and then by truth allele size minus
+  reference size. `--output-tsv` also writes every scored value.
