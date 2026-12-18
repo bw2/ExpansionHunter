@@ -75,6 +75,10 @@ public:
         }
     }
 
+    // Not copyable: a copy would share the aligner and its mutable DP score matrices, which is unsafe across threads
+    AlignerSelector(const AlignerSelector&) = delete;
+    AlignerSelector& operator=(const AlignerSelector&) = delete;
+
     std::list<PathAndAlignment>
     suffixAlign(const Path& seed_path, const std::string& query_piece, size_t extension_len, int& score) const
     {

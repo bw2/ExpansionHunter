@@ -17,16 +17,8 @@ set(USE_MSAN OFF CACHE BOOL "Use clang memory sanitizer")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -D_DEBUG")
 
-if (CMAKE_SYSTEM_PROCESSOR MATCHES "^x86_64$")
-    if (NOT GRAPHTOOLS_AVX2)
-        set(GRAPHTOOLS_VECTORIZATION "-msse4.2")
-    else (NOT GRAPHTOOLS_AVX2)
-        set(GRAPHTOOLS_VECTORIZATION "-mavx2")
-    endif (NOT GRAPHTOOLS_AVX2)
-endif (CMAKE_SYSTEM_PROCESSOR MATCHES "^x86_64$")
-
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    set(GRAPHTOOLS_CXX_OPTIMIZATION_FLAGS "${GRAPHTOOLS_VECTORIZATION} -O2 -ftree-vectorize -finline-functions -fpredictive-commoning -fgcse-after-reload -funswitch-loops -ftree-slp-vectorize -fvect-cost-model -fipa-cp-clone -ftree-phiprop")
+    set(GRAPHTOOLS_CXX_OPTIMIZATION_FLAGS "-O2 -ftree-vectorize -finline-functions -fpredictive-commoning -fgcse-after-reload -funswitch-loops -ftree-slp-vectorize -fvect-cost-model -fipa-cp-clone -ftree-phiprop")
 endif ()
 
 add_compile_options(-Wall -Werror -pedantic -Wsign-compare -Wno-missing-braces -Wno-deprecated-copy -Wno-unknown-warning-option)
