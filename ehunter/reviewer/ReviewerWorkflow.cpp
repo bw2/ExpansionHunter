@@ -301,15 +301,11 @@ std::optional<ReviewerContext> runReviewerWorkflow(
     // which skip them). Each pair is assigned its first placement, the one placeInrepeatPairsByFragLen chose. They stay
     // out of fragIdsPlacedOnOnePathByAlignmentScore, which only the flanking variant search reads, and they have no
     // flank bases. They are drawn only when the genotype counted them (RepeatFindings::offtargetIrrPairsWereCounted).
-    const auto& variantSpecs = locusSpec.variantSpecs();
-    const bool offtargetIrrPairsWereCounted
-        = std::any_of(variantSpecs.begin(), variantSpecs.end(), [&findings](const VariantSpecification& variantSpec) {
-              const auto findingsIt = findings.findingsForEachVariant.find(variantSpec.id());
-              const auto* repeatFindings = findingsIt == findings.findingsForEachVariant.end()
-                  ? nullptr
-                  : dynamic_cast<const RepeatFindings*>(findingsIt->second.get());
-              return repeatFindings && repeatFindings->offtargetIrrPairsWereCounted();
-          });
+    const bool offtargetIrrPairsWereCounted = std::any_of(
+        findings.findingsForEachVariant.begin(), findings.findingsForEachVariant.end(), [](const auto& idAndFindings) {
+            const auto* repeatFindings = dynamic_cast<const RepeatFindings*>(idAndFindings.second.get());
+            return repeatFindings && repeatFindings->offtargetIrrPairsWereCounted();
+        });
     std::mt19937 inrepeatRng(14345);
     auto inrepeatFragPathAlignsById = offtargetIrrPairsWereCounted
         ? placeInrepeatPairsByFragLen(effectiveMeanFragLen, topDiplotype, inrepeatFragById, inrepeatRng)
