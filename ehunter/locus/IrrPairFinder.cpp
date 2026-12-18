@@ -98,11 +98,14 @@ IrrPairFinder::IrrPairFinder(string motif)
 {
 }
 
+bool IrrPairFinder::isInrepeatRead(const string& read) const
+{
+    return purityCalculator_.score(read) >= purityCutoff_;
+}
+
 bool IrrPairFinder::check(const string& read, const string& mate) const
 {
-    const bool isFirstReadIrr = purityCalculator_.score(read) >= purityCutoff_;
-    const bool isSecondReadIrr = purityCalculator_.score(mate) >= purityCutoff_;
-    return isFirstReadIrr && isSecondReadIrr;
+    return isInrepeatRead(read) && isInrepeatRead(mate);
 }
 
 }

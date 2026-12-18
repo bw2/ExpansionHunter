@@ -102,8 +102,32 @@ bool addMateToRegionIfNearby(
     return isNearby;
 }
 
+// Whether to recover the far-away mate of a read collected without it. A primary mate that overlaps one of the locus's
+// regions is collected with the read, so the pair gets the read's own region type. An off-target pair counts only when
+// each read is an in-repeat read (IrrPairFinder::check), so the mate of a read that isn't one is not recovered. Such
+// mates often sit in satellite pileups, where one lookup can read hundreds of thousands of reads (at TNRC6A's TTTCA
+// off-target region in one genome, 303 of 304 lookups were for reads that aren't in-repeat reads). Motif composition,
+// whose own test for off-target reads is looser, gets only the off-target pairs recovered this way.
+bool shouldRecoverMate(
+    const FullRead& read, const vector<unique_ptr<LocusAnalyzer>>& locusAnalyzers,
+    const AnalyzerFinder& analyzerFinder)
+{
+    for (const AnalyzerBundle& bundle :
+         analyzerFinder.query(read.s.chromId, read.s.pos, read.s.pos + read.r.sequence().length()))
+    {
+        const auto& irrPairFinder = locusAnalyzers[bundle.locusIndex]->irrPairFinder();
+        if (bundle.regionType == locus::RegionType::kTarget || !irrPairFinder
+            || irrPairFinder->isInrepeatRead(read.r.sequence()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void recoverMates(
-    htshelpers::MateExtractor& mateExtractor, FullReadPairs& readPairs)
+    htshelpers::MateExtractor& mateExtractor, FullReadPairs& readPairs,
+    const vector<unique_ptr<LocusAnalyzer>>& locusAnalyzers, const AnalyzerFinder& analyzerFinder)
 {
 
     // compute a vector of MateRegionToRecover structs, each of which represents a GenomicRegion + a vector of
@@ -121,7 +145,8 @@ void recoverMates(
 
         const FullRead& read = readPair.firstMate ? *readPair.firstMate : *readPair.secondMate;
 
-        if (checkIfMatesWereMappedNearby(read.s)) {
+        if (checkIfMatesWereMappedNearby(read.s)
+            || !shouldRecoverMate(read, locusAnalyzers, analyzerFinder)) {
             continue;
         }
 
@@ -159,7 +184,8 @@ void recoverMates(
 
 FullReadPairs collectCandidateReads(
     const vector<GenomicRegion>& targetRegions, const vector<GenomicRegion>& offtargetRegions,
-    HtsFileSeeker& htsFileSeeker, htshelpers::MateExtractor& mateExtractor)
+    HtsFileSeeker& htsFileSeeker, htshelpers::MateExtractor& mateExtractor,
+    const vector<unique_ptr<LocusAnalyzer>>& locusAnalyzers, const AnalyzerFinder& analyzerFinder)
 {
     vector<GenomicRegion> regionsWithReads = combineRegions(targetRegions, offtargetRegions);
     FullReadPairs readPairs;
@@ -187,7 +213,7 @@ FullReadPairs collectCandidateReads(
     }
 
     const int numReadsBeforeRecovery = readPairs.NumReads();
-    recoverMates(mateExtractor, readPairs);
+    recoverMates(mateExtractor, readPairs, locusAnalyzers, analyzerFinder);
     const int numReadsAfterRecovery = readPairs.NumReads() - numReadsBeforeRecovery;
     spdlog::debug("Recovered {} reads", numReadsAfterRecovery);
 
@@ -394,7 +420,7 @@ LocusFindings genotypeLocusWithSeekingModeReads(
 
     FullReadPairs readPairs = collectCandidateReads(
         locusSpec.targetReadExtractionRegions(), locusSpec.offtargetReadExtractionRegions(), htsFileSeeker,
-        mateExtractor);
+        mateExtractor, locusAnalyzers, analyzerFinder);
 
     // Copies of the reads for motif composition, taken before graph alignment reverse-complements them in place. Only
     // the reads the analyzer uses are copied (see findRegionTypeGivenToAnalyzer): the ones it is given as target

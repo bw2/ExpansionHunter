@@ -49,6 +49,8 @@ public:
     explicit IrrPairFinder(std::string motif);
 
     const std::string& targetMotif() const { return targetMotif_; }
+    bool isInrepeatRead(const std::string& read) const;
+    // Whether both reads are in-repeat reads
     bool check(const std::string& read, const std::string& mate) const;
 
 private:
