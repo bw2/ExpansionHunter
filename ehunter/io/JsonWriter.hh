@@ -99,8 +99,14 @@ private:
 
 std::ostream& operator<<(std::ostream& out, JsonWriter& jsonWriter);
 
-// Locus-level "RepeatAllelePhasing" record, shared by JsonWriter and IterativeJsonWriter
+// Locus-level "RepeatAllelePhasing" record, written by buildLocusRecord
 nlohmann::json encodeRepeatAllelePhasing(const RepeatAllelePhasing& phasing);
+
+// The LocusResults record of one locus, shared by JsonWriter and IterativeJsonWriter. With copyCatalogFields, the
+// locus's extra catalog fields are copied in first, so a computed field wins over a catalog field of the same name.
+nlohmann::json buildLocusRecord(
+    const ReferenceContigInfo& contigInfo, const LocusSpecification& locusSpec, const LocusFindings& locusFindings,
+    bool copyCatalogFields, const gq::GenotypeQualityModel* qualityModel);
 
 // Every output JSON holds these top-level records in this order: SampleParameters, RunInfo, LocusResults
 // (left out by JsonWriter when there are no loci) and RunStats. RunInfo, which says how ExpansionHunter was run,

@@ -71,6 +71,12 @@ FastaReference::~FastaReference() {
 
 string FastaReference::getSequence(const string& contigName, int64_t start, int64_t end)
 {
+    const auto extractionError = [&]() {
+        return std::runtime_error(
+            "Unable to extract " + contigName + ":" + to_string(start) + "-" + to_string(end) + " from "
+            + referencePath_);
+    };
+
 	// Use find() rather than operator[] on the cache-hit path: operator[] default-inserts on a miss,
 	// which structurally mutates the map. Keeping reads non-mutating lets multiple worker threads call
 	// getSequence() concurrently on an already-loaded contig (the cached string itself is immutable
@@ -78,7 +84,13 @@ string FastaReference::getSequence(const string& contigName, int64_t start, int6
 	const auto cachedContig = contigCache_.find(contigName);
 	if (cachedContig != contigCache_.end())
 	{
-		return cachedContig->second.substr(start, end - start);
+		// Fail like the uncached path below, rather than letting substr truncate at the contig end
+		const string& contig = cachedContig->second;
+		if (start < 0 || end < start || end > static_cast<int64_t>(contig.size()))
+		{
+			throw extractionError();
+		}
+		return contig.substr(start, end - start);
 	}
 
 	//std::cout << "getSequence cache miss: " << contigName << ":" << start << "-" << end << std::endl;
@@ -92,9 +104,8 @@ string FastaReference::getSequence(const string& contigName, int64_t start, int6
 
     if (!sequencePtr || extractedLength < 0 || extractedLength < end - start)
     {
-        const string encoding(contigName + ":" + to_string(start) + "-" + to_string(end));
-        const string message = "Unable to extract " + encoding + " from " + referencePath_;
-        throw std::runtime_error(message);
+        free(sequencePtr);
+        throw extractionError();
     }
 
     string sequence(sequencePtr);

@@ -68,11 +68,12 @@ constexpr int kMergeDifferencesCloserThan = 5;
 /// The left flank is the graph's first node and the right flank its last node. Each read's differences from the
 /// flank's reference sequence are merged into variants as described for kMergeDifferencesCloserThan. Mismatched
 /// bases that are low quality (lower case) or N, and insertions that contain one, are not differences, so they
-/// neither give a variant nor merge with one. A read shows the ALT allele of a variant when it
-/// carries that variant. It shows the REF allele of an SNV or a longer substitution when it has the high-quality
-/// (upper case) reference bases there, and the REF allele of an indel when it aligns through every position the
-/// indel could be placed at without an insertion or deletion there. A read pair shows the allele its reads show, as
-/// described at the top of this file.
+/// neither give a variant nor merge with one, and no variant merges the differences on either side of one. A read
+/// shows the ALT allele of a variant when it carries that variant. It shows the REF allele of an SNV or a longer
+/// substitution when it has the high-quality (upper case) reference bases there (and, for a substitution that changes
+/// the length, aligns the base on each side with nothing inserted next to it), and the REF allele of an indel when it
+/// aligns through every position the indel could be placed at without an insertion or deletion there. A read pair
+/// shows the allele its reads show, as described at the top of this file.
 ///
 /// @param graph Locus graph
 /// @param referenceRegionOfEachNode Reference region of each graph node; must include both flank nodes
@@ -80,7 +81,8 @@ constexpr int kMergeDifferencesCloserThan = 5;
 /// @param referenceBaseBeforeRightFlank Reference base just before the right flank, used as the VCF anchor base of
 ///        an indel at the very start of the right flank ('N' when unknown, in which case such indels are skipped).
 ///        These two bases also show which indels at the edge of a flank could equally well be placed in the
-///        repeat; such indels change the repeat sequence as much as the flank, and are not reported.
+///        repeat; such indels change the repeat sequence as much as the flank, and are not reported unless the
+///        read has another difference between them and the repeat.
 /// @param repeatNode The repeat's graph node
 /// @param genotype The repeat's genotype
 /// @param diplotype The haplotype paths chosen by the REViewer step

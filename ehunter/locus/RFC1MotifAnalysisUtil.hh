@@ -82,6 +82,13 @@ template <typename T> double mean(T begin, T end)
     return (std::accumulate(begin, end, 0.0) / std::distance(begin, end));
 }
 
+/// \brief Extract basecall quality information from EH read string
+///
+/// In EH, the read string encodes a binary low and high quality state using case. This routine extracts a binary
+/// quality string from the read: 1 for uppercase (high-quality) bases, 0 otherwise.
+///
+std::vector<uint8_t> getBinaryQuals(const std::string& read);
+
 /// \brief Return the lexicographical minimum rotation from all rotations of \p str
 ///
 std::string getMinRotation(std::string str);

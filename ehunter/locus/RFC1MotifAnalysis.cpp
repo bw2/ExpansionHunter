@@ -93,18 +93,6 @@ std::vector<unsigned> getAlleleRepeatMotifCounts(const RepeatFindings& repeatFin
     return counts;
 }
 
-/// \brief Extract basecall quality information from EH read string
-///
-/// In EH, the read string encodes a binary low and high quality state using case. This routine extracts a binary
-/// quality string from the read.
-///
-std::vector<uint8_t> getBinaryQuals(const std::string& read)
-{
-    std::vector<uint8_t> binaryQuals(read.size());
-    std::transform(read.begin(), read.end(), binaryQuals.begin(), [](unsigned char c) { return std::isupper(c); });
-    return binaryQuals;
-}
-
 using MotifsWithQualWeight_t = std::vector<std::pair<std::string, double>>;
 
 /// \brief Given a single EH alignment record, return all repeat motifs with quality information

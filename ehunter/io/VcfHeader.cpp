@@ -122,12 +122,10 @@ void FieldDescriptionWriter::visit(const RepeatFindings* repeatFindingsPtr)
 	}
 }
 
-void FieldDescriptionWriter::visit(const SmallVariantFindings* smallVariantFindingsPtr)
+// Unconditional, like the repeat visitor: buildSmallVariantVcfRecordElements writes the same keys (and possibly
+// FILTER=LowDepth) for a variant without a genotype
+void FieldDescriptionWriter::visit(const SmallVariantFindings*)
 {
-    if (!smallVariantFindingsPtr->optionalGenotype())
-    {
-        return;
-    }
     addCommonFieldDescriptions(fieldDescriptions_);
     addSmallVariantFieldDescriptions(fieldDescriptions_);
     if (variantSpec_.classification().subtype == VariantSubtype::kSMN)

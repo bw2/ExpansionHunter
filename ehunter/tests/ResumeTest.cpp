@@ -354,7 +354,15 @@ TEST_F(ResumeTest, RunSignatureMismatchesAreDescribed)
 
     EXPECT_NE(describeSignatureMismatch(R"({"A":1,"B":2})", R"({"A":1})").find("B"), std::string::npos);
     EXPECT_NE(describeSignatureMismatch(R"({"A":1})", R"({"A":1,"B":2})").find("B"), std::string::npos);
-    EXPECT_FALSE(describeSignatureMismatch("not json", R"({"A":1})").empty());
+}
+
+TEST_F(ResumeTest, AnUnreadableRunSignatureIsRejectedAsCorrupt)
+{
+    // Corrupt rather than a different run's, so the caller starts over instead of stopping with an error.
+    EXPECT_THROW(describeSignatureMismatch(kSignature, R"({"Catalog":)"), ResumeCheckpointCorruptError);
+    EXPECT_THROW(describeSignatureMismatch(kSignature, "not json"), ResumeCheckpointCorruptError);
+    EXPECT_THROW(describeSignatureMismatch(kSignature, "[1, 2]"), ResumeCheckpointCorruptError);
+    EXPECT_THROW(describeSignatureMismatch(kSignature, "null"), ResumeCheckpointCorruptError);
 }
 
 TEST_F(ResumeTest, TheRunSignatureSurvivesRepeatedResumes)

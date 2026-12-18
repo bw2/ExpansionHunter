@@ -21,121 +21,11 @@
 
 #include "gtest/gtest.h"
 
-#include <string>
-#include <vector>
-
-#include "thirdparty/json/json.hpp"
-#include "locus/LocusSpecification.hh"
+#include "io/CatalogLoading.hh"
 
 using Json = nlohmann::json;
-using std::string;
-using std::vector;
 
 using namespace ehunter;
-
-namespace
-{
-
-// Helper functions that mirror the static functions in CatalogLoading.cpp
-// These are duplicated here for testing purposes since the originals are static
-
-PlotThresholdAppliedTo decodePlotThresholdAppliedTo(const string& encoding)
-{
-    if (encoding == "ShortAllele")
-    {
-        return PlotThresholdAppliedTo::kShortAllele;
-    }
-    if (encoding == "LongAllele")
-    {
-        return PlotThresholdAppliedTo::kLongAllele;
-    }
-    throw std::logic_error("PlotReadVisualization 'If' field must be 'ShortAllele' or 'LongAllele', got: " + encoding);
-}
-
-PlotThresholdComparisonOp decodePlotThresholdComparisonOp(const string& encoding)
-{
-    if (encoding == "<")
-    {
-        return PlotThresholdComparisonOp::kLessThan;
-    }
-    if (encoding == "<=")
-    {
-        return PlotThresholdComparisonOp::kLessThanOrEqual;
-    }
-    if (encoding == "=" || encoding == "==")
-    {
-        return PlotThresholdComparisonOp::kEqual;
-    }
-    if (encoding == "!=" || encoding == "<>")
-    {
-        return PlotThresholdComparisonOp::kNotEqual;
-    }
-    if (encoding == ">=")
-    {
-        return PlotThresholdComparisonOp::kGreaterThanOrEqual;
-    }
-    if (encoding == ">")
-    {
-        return PlotThresholdComparisonOp::kGreaterThan;
-    }
-    throw std::logic_error("PlotReadVisualization 'Is' field must be '<', '<=', '=', '==', '!=', '<>', '>=', or '>', got: " + encoding);
-}
-
-bool checkIfFieldExists(const Json& record, const string& fieldName)
-{
-    return record.find(fieldName) != record.end();
-}
-
-// Parse PlotReadVisualization array from JSON, mirroring CatalogLoading.cpp logic
-vector<PlotReadVisualization> parsePlotReadVisualization(const Json& locusJson)
-{
-    vector<PlotReadVisualization> plotConditions;
-    static const string plotReadVisualizationKey("PlotReadVisualization");
-
-    if (!checkIfFieldExists(locusJson, plotReadVisualizationKey))
-    {
-        return plotConditions;
-    }
-
-    const Json& record(locusJson[plotReadVisualizationKey]);
-    if (!record.is_array())
-    {
-        std::stringstream out;
-        out << record;
-        throw std::logic_error(
-            "Key '" + plotReadVisualizationKey + "' must be an array, observed value is '" + out.str() + "'");
-    }
-
-    plotConditions.reserve(record.size());
-    for (const auto& conditionJson : record)
-    {
-        if (!conditionJson.is_object())
-        {
-            std::stringstream out;
-            out << conditionJson;
-            throw std::logic_error(
-                "Each element in '" + plotReadVisualizationKey + "' must be an object with 'If', 'Is', and 'Threshold' fields, got: " + out.str());
-        }
-        if (!checkIfFieldExists(conditionJson, "If") ||
-            !checkIfFieldExists(conditionJson, "Is") ||
-            !checkIfFieldExists(conditionJson, "Threshold"))
-        {
-            std::stringstream out;
-            out << conditionJson;
-            throw std::logic_error(
-                "Each element in '" + plotReadVisualizationKey + "' must have 'If', 'Is', and 'Threshold' fields, got: " + out.str());
-        }
-        PlotReadVisualization condition;
-        condition.appliedTo = decodePlotThresholdAppliedTo(conditionJson["If"].get<string>());
-        condition.op = decodePlotThresholdComparisonOp(conditionJson["Is"].get<string>());
-        condition.threshold = conditionJson["Threshold"].get<int>();
-        plotConditions.push_back(condition);
-    }
-
-    return plotConditions;
-}
-
-} // anonymous namespace
 
 
 // Tests for decodePlotThresholdAppliedTo
@@ -200,9 +90,9 @@ TEST(DecodePlotThresholdComparisonOp, InvalidValue_Throws)
 }
 
 
-// Tests for PlotReadVisualization JSON parsing
+// Tests for decodePlotReadVisualization
 
-TEST(ParsePlotReadVisualization, SingleCondition_ParsedCorrectly)
+TEST(DecodePlotReadVisualization, SingleCondition_ParsedCorrectly)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -210,7 +100,7 @@ TEST(ParsePlotReadVisualization, SingleCondition_ParsedCorrectly)
         ]
     })");
 
-    auto conditions = parsePlotReadVisualization(locusJson);
+    auto conditions = decodePlotReadVisualization(locusJson);
 
     ASSERT_EQ(1, conditions.size());
     EXPECT_EQ(PlotThresholdAppliedTo::kLongAllele, conditions[0].appliedTo);
@@ -218,7 +108,7 @@ TEST(ParsePlotReadVisualization, SingleCondition_ParsedCorrectly)
     EXPECT_EQ(100, conditions[0].threshold);
 }
 
-TEST(ParsePlotReadVisualization, MultipleConditions_ParsedCorrectly)
+TEST(DecodePlotReadVisualization, MultipleConditions_ParsedCorrectly)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -227,7 +117,7 @@ TEST(ParsePlotReadVisualization, MultipleConditions_ParsedCorrectly)
         ]
     })");
 
-    auto conditions = parsePlotReadVisualization(locusJson);
+    auto conditions = decodePlotReadVisualization(locusJson);
 
     ASSERT_EQ(2, conditions.size());
 
@@ -240,7 +130,7 @@ TEST(ParsePlotReadVisualization, MultipleConditions_ParsedCorrectly)
     EXPECT_EQ(50, conditions[1].threshold);
 }
 
-TEST(ParsePlotReadVisualization, MissingIfField_Throws)
+TEST(DecodePlotReadVisualization, MissingIfField_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -248,10 +138,10 @@ TEST(ParsePlotReadVisualization, MissingIfField_Throws)
         ]
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }
 
-TEST(ParsePlotReadVisualization, MissingIsField_Throws)
+TEST(DecodePlotReadVisualization, MissingIsField_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -259,10 +149,10 @@ TEST(ParsePlotReadVisualization, MissingIsField_Throws)
         ]
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }
 
-TEST(ParsePlotReadVisualization, MissingThresholdField_Throws)
+TEST(DecodePlotReadVisualization, MissingThresholdField_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -270,19 +160,19 @@ TEST(ParsePlotReadVisualization, MissingThresholdField_Throws)
         ]
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }
 
-TEST(ParsePlotReadVisualization, NotAnArray_Throws)
+TEST(DecodePlotReadVisualization, NotAnArray_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": {"If": "LongAllele", "Is": ">=", "Threshold": 100}
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }
 
-TEST(ParsePlotReadVisualization, ArrayElementNotObject_Throws)
+TEST(DecodePlotReadVisualization, ArrayElementNotObject_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -290,32 +180,32 @@ TEST(ParsePlotReadVisualization, ArrayElementNotObject_Throws)
         ]
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }
 
-TEST(ParsePlotReadVisualization, NoPlotReadVisualizationField_ReturnsEmpty)
+TEST(DecodePlotReadVisualization, NoPlotReadVisualizationField_ReturnsEmpty)
 {
     Json locusJson = Json::parse(R"({
         "LocusId": "TestLocus"
     })");
 
-    auto conditions = parsePlotReadVisualization(locusJson);
+    auto conditions = decodePlotReadVisualization(locusJson);
 
     EXPECT_TRUE(conditions.empty());
 }
 
-TEST(ParsePlotReadVisualization, EmptyArray_ReturnsEmpty)
+TEST(DecodePlotReadVisualization, EmptyArray_ReturnsEmpty)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": []
     })");
 
-    auto conditions = parsePlotReadVisualization(locusJson);
+    auto conditions = decodePlotReadVisualization(locusJson);
 
     EXPECT_TRUE(conditions.empty());
 }
 
-TEST(ParsePlotReadVisualization, AllComparisonOperators_ParsedCorrectly)
+TEST(DecodePlotReadVisualization, AllComparisonOperators_ParsedCorrectly)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -330,7 +220,7 @@ TEST(ParsePlotReadVisualization, AllComparisonOperators_ParsedCorrectly)
         ]
     })");
 
-    auto conditions = parsePlotReadVisualization(locusJson);
+    auto conditions = decodePlotReadVisualization(locusJson);
 
     ASSERT_EQ(8, conditions.size());
     EXPECT_EQ(PlotThresholdComparisonOp::kLessThan, conditions[0].op);
@@ -343,7 +233,7 @@ TEST(ParsePlotReadVisualization, AllComparisonOperators_ParsedCorrectly)
     EXPECT_EQ(PlotThresholdComparisonOp::kGreaterThan, conditions[7].op);
 }
 
-TEST(ParsePlotReadVisualization, InvalidAppliedTo_Throws)
+TEST(DecodePlotReadVisualization, InvalidAppliedTo_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -351,10 +241,10 @@ TEST(ParsePlotReadVisualization, InvalidAppliedTo_Throws)
         ]
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }
 
-TEST(ParsePlotReadVisualization, InvalidComparisonOp_Throws)
+TEST(DecodePlotReadVisualization, InvalidComparisonOp_Throws)
 {
     Json locusJson = Json::parse(R"({
         "PlotReadVisualization": [
@@ -362,5 +252,5 @@ TEST(ParsePlotReadVisualization, InvalidComparisonOp_Throws)
         ]
     })");
 
-    EXPECT_THROW(parsePlotReadVisualization(locusJson), std::logic_error);
+    EXPECT_THROW(decodePlotReadVisualization(locusJson), std::logic_error);
 }

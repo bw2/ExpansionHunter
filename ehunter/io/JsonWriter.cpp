@@ -107,6 +107,54 @@ std::string formatAsTopLevelValue(const Json& record)
     return indented;
 }
 
+Json buildLocusRecord(
+    const ReferenceContigInfo& contigInfo, const LocusSpecification& locusSpec, const LocusFindings& locusFindings,
+    bool copyCatalogFields, const gq::GenotypeQualityModel* qualityModel)
+{
+    Json locusRecord;
+
+    // Copy extra annotation fields from input catalog first (if enabled),
+    // so computed values take precedence in case of field name collisions
+    if (copyCatalogFields && locusSpec.extraFields().has_value())
+    {
+        const nlohmann::json& extraFields = locusSpec.extraFields().value();
+        for (auto it = extraFields.begin(); it != extraFields.end(); ++it)
+        {
+            locusRecord[it.key()] = it.value();
+        }
+    }
+
+    locusRecord["LocusId"] = locusSpec.locusId();
+    // One value for both the emitted field and the model's `coverage` feature, so the number
+    // the model sees at inference is exactly the one the training parquets were built from.
+    const double locusCoverage = std::round(locusFindings.stats.depth() * 100) / 100.0;
+    locusRecord["Coverage"] = locusCoverage;
+    locusRecord["ReadLength"] = locusFindings.stats.meanReadLength();
+    locusRecord["FragmentLength"] = locusFindings.stats.meanFragLength();
+    locusRecord["AlleleCount"] = static_cast<int>(locusFindings.stats.alleleCount());
+
+    Json variantRecords;
+    for (const auto& variantIdAndFindings : locusFindings.findingsForEachVariant)
+    {
+        const string& variantId = variantIdAndFindings.first;
+        const VariantSpecification& variantSpec = locusSpec.getVariantSpecById(variantId);
+
+        VariantJsonWriter variantWriter(contigInfo, locusSpec, variantSpec, qualityModel, locusCoverage);
+        variantIdAndFindings.second->accept(&variantWriter);
+        variantRecords[variantId] = variantWriter.record();
+    }
+
+    if (!variantRecords.empty())
+    {
+        locusRecord["Variants"] = variantRecords;
+    }
+    if (locusFindings.repeatAllelePhasing)
+    {
+        locusRecord["RepeatAllelePhasing"] = encodeRepeatAllelePhasing(*locusFindings.repeatAllelePhasing);
+    }
+    return locusRecord;
+}
+
 JsonWriter::JsonWriter(
     const SampleParameters& sampleParams, const ReferenceContigInfo& contigInfo, const RegionCatalog& regionCatalog,
     const SampleFindings& sampleFindings, bool copyCatalogFields, const gq::GenotypeQualityModel* qualityModel,
@@ -135,51 +183,8 @@ void JsonWriter::write(std::ostream& out)
     for (unsigned locusIndex(0); locusIndex < locusCount; ++locusIndex)
     {
         const LocusSpecification& locusSpec = regionCatalog_[locusIndex];
-        const LocusFindings& locusFindings = sampleFindings_[locusIndex];
-        const std::string& locusId(locusSpec.locusId());
-
-        Json locusRecord;
-
-        // Copy extra annotation fields from input catalog first (if enabled),
-        // so computed values take precedence in case of field name collisions
-        if (copyCatalogFields_ && locusSpec.extraFields().has_value())
-        {
-            const nlohmann::json& extraFields = locusSpec.extraFields().value();
-            for (auto it = extraFields.begin(); it != extraFields.end(); ++it)
-            {
-                locusRecord[it.key()] = it.value();
-            }
-        }
-
-        locusRecord["LocusId"] = locusId;
-        // One value for both the emitted field and the model's `coverage` feature, so the number
-        // the model sees at inference is exactly the one the training parquets were built from.
-        const double locusCoverage = std::round(locusFindings.stats.depth() * 100) / 100.0;
-        locusRecord["Coverage"] = locusCoverage;
-        locusRecord["ReadLength"] = locusFindings.stats.meanReadLength();
-        locusRecord["FragmentLength"] = locusFindings.stats.meanFragLength();
-        locusRecord["AlleleCount"] = static_cast<int>(locusFindings.stats.alleleCount());
-
-        Json variantRecords;
-        for (const auto& variantIdAndFindings : locusFindings.findingsForEachVariant)
-        {
-            const string& variantId = variantIdAndFindings.first;
-            const VariantSpecification& variantSpec = locusSpec.getVariantSpecById(variantId);
-
-            VariantJsonWriter variantWriter(contigInfo_, locusSpec, variantSpec, qualityModel_, locusCoverage);
-            variantIdAndFindings.second->accept(&variantWriter);
-            variantRecords[variantId] = variantWriter.record();
-        }
-
-        if (!variantRecords.empty())
-        {
-            locusRecord["Variants"] = variantRecords;
-        }
-        if (locusFindings.repeatAllelePhasing)
-        {
-            locusRecord["RepeatAllelePhasing"] = encodeRepeatAllelePhasing(*locusFindings.repeatAllelePhasing);
-        }
-        resultsRecord[locusId] = locusRecord;
+        resultsRecord[locusSpec.locusId()] = buildLocusRecord(
+            contigInfo_, locusSpec, sampleFindings_[locusIndex], copyCatalogFields_, qualityModel_);
     }
 
     // Written field by field because a nlohmann::json object sorts its keys, which would put LocusResults first.

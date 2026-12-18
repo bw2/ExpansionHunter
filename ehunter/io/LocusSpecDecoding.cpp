@@ -114,9 +114,10 @@ static vector<GenomicRegion> addReferenceRegionsForInterruptions(const GraphBlue
     {
         if (feature.type == GraphBlueprintFeatureType::kInterruption)
         {
+            // regionIndex has already moved past the region of the feature left of the interruption
             assert(regionIndex != 0 && regionIndex < static_cast<int>(referenceRegions.size()));
-            const auto& leftRegion = referenceRegions[regionIndex];
-            const auto& rightRegion = referenceRegions[regionIndex + 1];
+            const auto& leftRegion = referenceRegions[regionIndex - 1];
+            const auto& rightRegion = referenceRegions[regionIndex];
             completedReferenceRegions.emplace_back(leftRegion.contigIndex(), leftRegion.end(), rightRegion.start());
         }
         else

@@ -26,6 +26,7 @@
 #include "gtest/gtest.h"
 
 #include "graphalign/GraphAlignment.hh"
+#include "graphalign/GraphAlignmentOperations.hh"
 #include "graphalign/LinearAlignment.hh"
 #include "graphcore/Graph.hh"
 #include "graphcore/Path.hh"
@@ -318,7 +319,35 @@ TEST_F(GenerateBlueprintTest, TwoHaplotypePaths_ProducesTwoLanePlots)
     EXPECT_THROW(generateBlueprint(paths, fragById, fragAssignment, fragPathAlignsById), std::runtime_error);
 }
 
-// Note: Full integration tests for generateBlueprint with actual fragments
-// would require setting up ReadPathAlign which needs complex graph alignment
-// projection. The struct tests above cover the core data structure behavior.
-// Additional integration testing is recommended at a higher level.
+TEST_F(GenerateBlueprintTest, ReadOverhangingBothEndsOfPlotIsTrimmedToIt)
+{
+    // 50 bp of each flank are plotted, so the plotted haplotype spans left flank offset 50 to right flank offset 50
+    // (106 bp). The read starts at left flank offset 60 (plot position 10) after a 20 bp soft clip, so it begins
+    // 10 bp before the plot; it ends at right flank offset 50 (the plot's end) followed by a 10 bp soft clip.
+    const Path path(graph_.get(), 0, { 0, 1, 1, 2 }, 100);
+    const string readBases = string(20, 'G') + string(40, 'A') + "CAGCAG" + string(50, 'T') + string(10, 'G');
+    auto readAlign = std::make_shared<GraphAlignment>(
+        graphtools::decodeGraphAlignment(60, "0[20S40M]1[3M]1[3M]2[50M10S]", graph_.get()));
+    // The mate lies in the right flank alone, so it isn't plotted
+    auto mateAlign = std::make_shared<GraphAlignment>(graphtools::decodeGraphAlignment(50, "2[50M]", graph_.get()));
+
+    FragById fragById;
+    fragById.emplace(
+        "frag",
+        Frag(
+            ReadWithAlign(Read(ReadId("frag", MateNumber::kFirstMate), readBases, false), *readAlign),
+            ReadWithAlign(Read(ReadId("frag", MateNumber::kSecondMate), string(50, 'T'), false), *mateAlign)));
+    FragPathAlignsById fragPathAlignsById;
+    fragPathAlignsById["frag"].emplace_back(ReadPathAlign(path, 0, 0, readAlign), ReadPathAlign(path, 0, 3, mateAlign));
+
+    const auto lanePlots = generateBlueprint({ path }, fragById, FragAssignment({ "frag" }, { 0 }), fragPathAlignsById);
+
+    // Label lane, haplotype path lane and one read lane
+    ASSERT_EQ(1u, lanePlots.size());
+    ASSERT_EQ(3u, lanePlots[0].size());
+    EXPECT_EQ(106, lanePlots[0][1].segments.front().end);
+    ASSERT_EQ(1u, lanePlots[0][2].segments.size());
+    const Segment readSegment = lanePlots[0][2].segments.front();
+    EXPECT_EQ(0, readSegment.start);
+    EXPECT_EQ(106, readSegment.end);
+}

@@ -178,9 +178,8 @@ struct GenotypeQualityModel
 GenotypeQualityModel loadGenotypeQualityModel(const std::string& path);
 
 // Loads the model compiled into the binary at build time from the gzip named by
-// GQ_MODEL_FILE in ehunter/CMakeLists.txt. Returns nullptr when no model was
-// embedded (the checked-in placeholder is empty until the trained model is dropped
-// in), so the caller emits no quality fields by default. Throws on a corrupt blob.
+// GQ_MODEL_FILE in ehunter/CMakeLists.txt. Returns nullptr only if that file is
+// empty, in which case the caller emits no quality fields. Throws on a corrupt blob.
 std::shared_ptr<const GenotypeQualityModel> loadEmbeddedGenotypeQualityModel();
 
 } // namespace gq

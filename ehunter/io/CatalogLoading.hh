@@ -46,6 +46,16 @@ RegionCatalog convertLocusDescriptionsToLocusSpecs(
 // not an array of strings.
 std::vector<std::string> decodeKnownMotifs(const nlohmann::json& locusJson, const std::string& locusId);
 
+// The optional "PlotReadVisualization" field of a catalog locus record: the allele-size conditions for drawing the
+// locus's REViewer plot (empty if the field is absent). Throws if the field is not an array of objects with "If", "Is"
+// and "Threshold" fields, or if an "If" or "Is" value is invalid.
+std::vector<PlotReadVisualization> decodePlotReadVisualization(const nlohmann::json& locusJson);
+
+// Decode the "If" ("ShortAllele" or "LongAllele") and "Is" ("<", "<=", "=", "==", "!=", "<>", ">=" or ">") values of
+// a PlotReadVisualization condition. Throw std::logic_error on any other value.
+PlotThresholdAppliedTo decodePlotThresholdAppliedTo(const std::string& encoding);
+PlotThresholdComparisonOp decodePlotThresholdComparisonOp(const std::string& encoding);
+
 // Whether to run the RFC1 motif analysis at a catalog locus: true for the RFC1 locus as defined in Illumina's catalog
 // (a single "Repeat" variant with LocusStructure "(AARRG)*" at its hg38 coordinates, or their liftover to hg19 or
 // CHM13 v2.0, with or without the "chr" prefix), unless the record sets "RFC1MotifAnalysis": false. Other values of

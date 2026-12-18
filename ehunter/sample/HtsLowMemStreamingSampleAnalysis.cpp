@@ -22,7 +22,6 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include "sample/HtsLowMemStreamingSampleAnalysis.hh"
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -31,10 +30,14 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include <ctime>
 #include <exception>
 #include <fstream>
+#include <functional>
+#include <limits>
 #include <list>
 #include <memory>
+#include <queue>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -46,7 +49,6 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include "core/HtsHelpers.hh"
 #include "core/Parameters.hh"
 #include "core/Reference.hh"
-#include "core/WorkerThreads.hh"
 #include "genotype_quality/GenotypeQualityModel.hh"
 #include "io/BamletWriter.hh"
 #include "io/CatalogLoading.hh"
@@ -96,6 +98,12 @@ FullRead decodeRead(const htshelpers::HtsFileStreamer& readStreamer) {
 
 // the UnpairedReadsCache is used to store reads for which the mate is yet to be found
 using UnpairedReadsCache = std::unordered_map<FragmentId, FullRead>;
+
+// The fragment ids of the reads parked in an UnpairedReadsCache, ordered by their mate's (contig, start), so the reads
+// whose mate the stream has passed without finding are quick to find. Entries whose read was paired since are skipped.
+using MatePositionAndFragmentId = std::tuple<int32_t, int64_t, FragmentId>;
+using UnpairedReadsByMatePosition = std::priority_queue<MatePositionAndFragmentId,
+    std::vector<MatePositionAndFragmentId>, std::greater<MatePositionAndFragmentId>>;
 
 
 // Result of genotyping one locus, produced by genotypeLocusFull() (possibly on a worker thread) and
@@ -389,49 +397,6 @@ GenomicRegion clampedContigRegion(int32_t contigIndex, int64_t minStart, int64_t
     return GenomicRegion(contigIndex, begin, end);
 }
 
-// Runs workerCount threads that share a queue of items 0..itemCount-1. Each thread calls worker(w, claimNext)
-// once, so it can set up per-worker resources and reuse them across the items it claims; claimNext(item) sets
-// item to the next unclaimed one and returns false when none is left. The first worker failure is rethrown
-// after every thread has joined.
-template <typename Worker>
-void runWorkQueue(int workerCount, size_t itemCount, const std::string& phaseName, Worker worker)
-{
-    std::atomic<size_t> nextItem(0);
-    const auto claimNext = [&nextItem, itemCount](size_t& item) {
-        item = nextItem.fetch_add(1, std::memory_order_relaxed);
-        return item < itemCount;
-    };
-    std::vector<std::exception_ptr> exceptions(workerCount);
-    // The workers read the BAM/CRAM file, so they need a LargeStackThread's stack.
-    std::vector<LargeStackThread> threads;
-    threads.reserve(workerCount);
-    for (int w = 0; w < workerCount; ++w)
-    {
-        threads.emplace_back([&, w]() {
-            try
-            {
-                worker(w, claimNext);
-            }
-            catch (...)
-            {
-                exceptions[w] = std::current_exception();
-            }
-        });
-    }
-    for (LargeStackThread& thread : threads)
-    {
-        thread.join();
-    }
-    for (int w = 0; w < workerCount; ++w)
-    {
-        if (exceptions[w])
-        {
-            spdlog::error("{} worker {} failed", phaseName, w);
-            std::rethrow_exception(exceptions[w]);
-        }
-    }
-}
-
 // One per loci-bearing contig: the [catalogBegin, catalogEnd) range of the position-sorted catalog holding
 // that contig's loci, plus the read-streamer region covering them (with the activation halo). Requires the
 // catalog to be position-sorted (--sort-catalog-by position), so each contig's loci form one contiguous run
@@ -665,6 +630,7 @@ void doTheAnalysis(
 
     // unpaired read cache
     UnpairedReadsCache unpairedReadsCache;
+    UnpairedReadsByMatePosition unpairedReadsByMatePosition;
 
     // keep track of the previous chromosome id to make sure that the read input file has the same chromosome ordering
     // as the reference fasta
@@ -804,6 +770,73 @@ void doTheAnalysis(
         }
     };
 
+    // Add the fragment, as a pair with fullMate or as a single-ended read when fullMate is null, to the LocusCache of
+    // every active locus whose window isInLocusWindow accepts. The loci share one FullReadPair, built when the first
+    // of them admits the fragment.
+    auto offerFragment = [&](const FullRead& fullRead, const FullRead* fullMate, const auto& isInLocusWindow) {
+        shared_ptr<FullReadPair> readPair = nullptr;
+        const bool isFlaggedPair = isFlaggedAsDuplicateOrFailingQualityChecks(fullRead.s)
+            || (fullMate != nullptr && isFlaggedAsDuplicateOrFailingQualityChecks(fullMate->s));
+        for (auto const& locusIndex : locusIndicesCollectingReads) {
+            const LocusDescription* locusDescription = &locusDescriptionCatalog[locusIndex];
+            if (!isInLocusWindow(*locusDescription)) {
+                continue;
+            }
+            if (locusCachesMap.find(locusIndex) == locusCachesMap.end()) {
+                locusCachesMap[locusIndex] = std::make_shared<LocusCache>(
+                    locusIndex,
+                    GenomicRegion {
+                        locusDescription->locusContigIndex(),
+                        locusDescription->locusAndFlanksStart(),
+                        locusDescription->locusAndFlanksEnd()
+                    },
+                    locusDescription->locusId(), params.maxDepth(), typicalReadLength);
+            }
+            shared_ptr<LocusCache> locusCache = locusCachesMap[locusIndex];
+            // skip if this fragment was already added to this locus (e.g. a far-away pair whose upstream and
+            // downstream ends are both contained in this locus window are streamed, and processed, in two separate
+            // iterations)
+            if (!locusCache->admitFragment(fullRead.r.fragmentId(), isFlaggedPair, locusCache->maxReadPairs())) {
+                continue;
+            }
+            if (readPair == nullptr) {
+                readPair = std::make_shared<FullReadPair>();
+                readPair->firstMate = fullRead;
+                if (fullMate != nullptr) {
+                    readPair->secondMate = *fullMate;
+                }
+            }
+            locusCache->offerReadPair(readPair, isFlaggedPair, locusCache->maxReadPairs());
+        }
+    };
+
+    // Add a read that will never be paired as single-ended evidence to every active locus whose window contains it,
+    // mirroring seeking mode's processMates(read, nullptr) handling of a read whose mate it doesn't find.
+    auto offerSingleEndedRead = [&](const FullRead& fullRead) {
+        const int64_t readEnd = fullRead.s.pos + static_cast<int64_t>(fullRead.r.sequence().length());
+        offerFragment(fullRead, nullptr, [&](const LocusDescription& locusDescription) {
+            return doesAcontainB(
+                locusDescription.locusContigIndex(), locusDescription.locusAndFlanksStart(),
+                locusDescription.locusAndFlanksEnd(), fullRead.s.chromId, fullRead.s.pos, readEnd);
+        });
+    };
+
+    // Offer single-ended, and drop from unpairedReadsCache, every parked read whose mate would have been streamed
+    // before (contigId, position) but wasn't, e.g. because the file is a region subset or was filtered by MAPQ.
+    // Such a mate can no longer arrive, so without this the read would be dropped, and would stay in the cache.
+    auto offerReadsWhoseMateWasNotStreamed = [&](int32_t contigId, int64_t position) {
+        while (!unpairedReadsByMatePosition.empty()
+            && isAToTheLeftOfB(std::get<0>(unpairedReadsByMatePosition.top()),
+                std::get<1>(unpairedReadsByMatePosition.top()), contigId, position)) {
+            const auto unpairedReadIter = unpairedReadsCache.find(std::get<2>(unpairedReadsByMatePosition.top()));
+            unpairedReadsByMatePosition.pop();
+            if (unpairedReadIter != unpairedReadsCache.end()) {
+                offerSingleEndedRead(unpairedReadIter->second);
+                unpairedReadsCache.erase(unpairedReadIter);
+            }
+        }
+    };
+
     if (showProgress) {
         spdlog::info("Starting to process {} loci", add_commas_at_thousands(catalogEnd - catalogBegin));
     }
@@ -870,6 +903,11 @@ void doTheAnalysis(
         if (genomeQuery.analyzerFinder.query(readContigId, readStart, readEnd, mateContigId, mateStart, mateEnd).empty()) {
             continue;
         }
+
+        // This must come before the loci containing such a read stop collecting reads just below. It always does: a
+        // parked read's mate starts less than farAwayMateDistanceThreshold past the read, so before the end of any
+        // locus window containing the read plus farAwayMateDistanceThreshold.
+        offerReadsWhoseMateWasNotStreamed(readContigId, readStart);
 
         // check if some windows in the active locus list are now to the left of the current read. If yes, move
         // them out of the active list since read collection is done; processReadyLoci analyzes them in catalog order
@@ -940,41 +978,11 @@ void doTheAnalysis(
         // A read whose mate is unmapped (htslib reports mtid<0) has no mate record to pair with: the
         // unmapped mate either never appears in the coordinate-sorted stream or arrives with contig -1,
         // which ends streaming (HtsFileStreamer::isStreamingAlignedReads). Parking the read in
-        // unpairedReadsCache to await a pair that never completes would silently drop it (only completed
-        // pairs are added to the locus caches below). Instead add it now as single-ended evidence to every
-        // active locus whose window contains it, mirroring seeking mode's processMates(read, nullptr)
-        // handling of such singletons.
+        // unpairedReadsCache to await a pair that never completes would only delay it. Instead add it now as
+        // single-ended evidence to every active locus whose window contains it, mirroring seeking mode's
+        // processMates(read, nullptr) handling of such singletons.
         if (!isMateMapped) {
-            shared_ptr<FullReadPair> singleEndedRead = nullptr;
-            const bool isFlaggedPair = isFlaggedAsDuplicateOrFailingQualityChecks(fullRead.s);
-            for (auto const& locusIndex : locusIndicesCollectingReads) {
-                const LocusDescription* locusDescription = &locusDescriptionCatalog[locusIndex];
-                if (!doesAcontainB(
-                        locusDescription->locusContigIndex(), locusDescription->locusAndFlanksStart(),
-                        locusDescription->locusAndFlanksEnd(), readContigId, readStart, readEnd)) {
-                    continue;
-                }
-                if (locusCachesMap.find(locusIndex) == locusCachesMap.end()) {
-                    locusCachesMap[locusIndex] = std::make_shared<LocusCache>(
-                        locusIndex,
-                        GenomicRegion {
-                            locusDescription->locusContigIndex(),
-                            locusDescription->locusAndFlanksStart(),
-                            locusDescription->locusAndFlanksEnd()
-                        },
-                        locusDescription->locusId(), params.maxDepth(), typicalReadLength);
-                }
-                shared_ptr<LocusCache> locusCache = locusCachesMap[locusIndex];
-                // de-duplicate in case the same fragment is encountered more than once for this locus
-                if (!locusCache->admitFragment(fullRead.r.fragmentId(), isFlaggedPair, locusCache->maxReadPairs())) {
-                    continue;
-                }
-                if (singleEndedRead == nullptr) {
-                    singleEndedRead = std::make_shared<FullReadPair>();
-                    singleEndedRead->firstMate = fullRead;
-                }
-                locusCache->offerReadPair(singleEndedRead, isFlaggedPair, locusCache->maxReadPairs());
-            }
+            offerSingleEndedRead(fullRead);
             continue;
         }
 
@@ -987,7 +995,7 @@ void doTheAnalysis(
             //auto mateGenomicRegion = GenomicRegion(mateContigId, mateStart, mateStart + 1);
             auto mateNumber = fullRead.r.readId().mateNumber() == MateNumber::kFirstMate ? MateNumber::kSecondMate : MateNumber::kFirstMate;
             auto mateReadId = ReadId(fullRead.r.fragmentId(), mateNumber);
-            // NOTE: For smaller catalogs, the "prepare cache" step is skipped, and far-away mates are retrieved on the fly
+            // NOTE: A far-away mate that the "prepare cache" step did not cache is retrieved on the fly
             // using the mateExtractor. In that case, when the mateExtractor retrieves a far-away mate, it's useful to fetch
             // reads not just at the exact genomic position of the mate, but also in a window around it, whose size is set by
             // mateExtractorWindowSize. The reason is that far-away mates from different repetitive loci often mismap to the
@@ -997,7 +1005,9 @@ void doTheAnalysis(
             auto mateGenomicRegion = GenomicRegion(mateContigId, mateStart - mateExtractorWindowSize, mateStart + mateExtractorWindowSize + 1);
             boost::optional<FullRead> extractedMate = mateExtractor.extractMate(mateReadId, mateGenomicRegion);
             if (extractedMate == boost::none) {
-                spdlog::warn("No mate found for read {}", fullRead.r.fragmentId());
+                // The mate isn't in the file (extractMate logs it), so analyze the read on its own, as seeking mode
+                // does when it fails to recover a mate
+                offerSingleEndedRead(fullRead);
                 continue;
             }
             unpairedReadsCache.emplace(fullRead.r.fragmentId(), std::move(*extractedMate));
@@ -1008,16 +1018,15 @@ void doTheAnalysis(
         auto unpairedReadIter = unpairedReadsCache.find(fullRead.r.fragmentId());
         if (unpairedReadIter == unpairedReadsCache.end())
         {
-            // confirm that the mate is to the right of the read and is < farAwayMateDistanceThreshold away
             if (isMateFarAway) {
                 spdlog::error("Mate not found in unpairedReadsCache even though it is far away from the read");
-            } else if (not isAToTheLeftOfB(readContigId, readStart, mateContigId, mateStart, true)) {
-                spdlog::error("Mate not found in unpairedReadsCache even though it is to the left of the read");
             }
-            // here we know the mate is to the right of the read and is < farAwayMateDistanceThreshold away, so we can
-            // wait for the read position to reach it and all active locusDescriptions that contain this read will
-            // still be in the locusIndicesCollectingReads list so this read and its mate will be added to their LocusCaches
-            // when the mate is reached
+            // here the mate is < farAwayMateDistanceThreshold away, so we can wait for the read position to reach it
+            // and all active locusDescriptions that contain this read will still be in the locusIndicesCollectingReads
+            // list so this read and its mate will be added to their LocusCaches when the mate is reached. If the stream
+            // passes the mate's position without reaching it (including a mate to the left of the read, which was not
+            // streamed), offerReadsWhoseMateWasNotStreamed adds this read on its own instead.
+            unpairedReadsByMatePosition.emplace(mateContigId, mateStart, fullRead.r.fragmentId());
             unpairedReadsCache.emplace(fullRead.r.fragmentId(), std::move(fullRead));
             continue;
         }
@@ -1038,54 +1047,17 @@ void doTheAnalysis(
             mateEnd = mateStart + mateSequenceLength;
         }
 
-        // iterate over locusIndicesCollectingReads and, for each locus, add the current read pair to its LocusCache
-        shared_ptr<FullReadPair> readPair = nullptr;
-        const bool isFlaggedPair = isFlaggedAsDuplicateOrFailingQualityChecks(fullRead.s)
-            || isFlaggedAsDuplicateOrFailingQualityChecks(fullMate.s);
-        for (auto const& locusIndex : locusIndicesCollectingReads) {
-            const LocusDescription* locusDescription = &locusDescriptionCatalog[locusIndex];
+        // add the read pair to every active locus whose window fully contains the read or its mate
+        offerFragment(fullRead, &fullMate, [&](const LocusDescription& locusDescription) {
+            return doesAcontainB(
+                       locusDescription.locusContigIndex(), locusDescription.locusAndFlanksStart(),
+                       locusDescription.locusAndFlanksEnd(), readContigId, readStart, readEnd)
+                || doesAcontainB(
+                       locusDescription.locusContigIndex(), locusDescription.locusAndFlanksStart(),
+                       locusDescription.locusAndFlanksEnd(), mateContigId, mateStart, mateEnd);
+        });
 
-            // make sure this locusDescription window fully contains the read or its mate
-            if ( !doesAcontainB(
-                        locusDescription->locusContigIndex(), locusDescription->locusAndFlanksStart(), locusDescription->locusAndFlanksEnd(),
-                        readContigId, readStart, readEnd)
-                && !doesAcontainB(
-                        locusDescription->locusContigIndex(), locusDescription->locusAndFlanksStart(), locusDescription->locusAndFlanksEnd(),
-                        mateContigId, mateStart, mateEnd) ) {
-                continue;
-            }
-
-            //if the LocusCache object doesn't exist yet for the current locusIndex, create it
-            shared_ptr<LocusCache> locusCache;
-            if (locusCachesMap.find(locusIndex) == locusCachesMap.end()) {
-                //create a new LocusCache object add it to the locusCachesMap and locusCaches list
-                locusCache = std::make_shared<LocusCache>(locusIndex,
-                    GenomicRegion {
-                        locusDescription->locusContigIndex(),
-                        locusDescription->locusAndFlanksStart(),
-                        locusDescription->locusAndFlanksEnd()
-                    },
-                    locusDescription->locusId(), params.maxDepth(), typicalReadLength);
-                locusCachesMap[locusIndex] = locusCache;
-            }
-
-            locusCache = locusCachesMap[locusIndex];
-
-            // skip if this fragment's pair was already added to this locus (e.g. a far-away pair whose
-            // upstream and downstream ends are both contained in this locus window are streamed, and
-            // processed, in two separate iterations)
-            if (!locusCache->admitFragment(fullRead.r.fragmentId(), isFlaggedPair, locusCache->maxReadPairs())) {
-                continue;
-            }
-
-            if (readPair == nullptr) {
-                readPair = std::make_shared<FullReadPair>(fullRead, fullMate);
-            }
-
-            locusCache->offerReadPair(readPair, isFlaggedPair, locusCache->maxReadPairs());
-        }
-
-        // TODO clean up unpairedReadsCache, locusCaches, and mateExtractorCache?
+        // TODO clean up locusCaches and mateExtractorCache?
         // every 500 bases, process and then destroy caches that are kExtensionLength to the left of the current read
 
         processReadyLoci();
@@ -1096,8 +1068,10 @@ void doTheAnalysis(
         }
     }
 
-    // EOF reached. Drain any loci that were still in flight so they appear in the output rather than
+    // EOF reached. No parked read's mate can arrive now, so add those reads on their own while their loci still
+    // collect reads. Then drain any loci that were still in flight so they appear in the output rather than
     // being silently dropped — both loci still collecting reads, and catalog loci the read stream never reached.
+    offerReadsWhoseMateWasNotStreamed(std::numeric_limits<int32_t>::max(), 0);
     locusIndicesCollectingReads.clear();
     while (nextLocusDescriptionIndex < catalogEnd) {
         ++nextLocusDescriptionIndex;
@@ -1211,16 +1185,14 @@ void htsLowMemStreamingSampleAnalysis(
 
     // initialize the mateExtractor for caching far-away mates
     //
-    // NOTE: For large catalogs, two-pass analysis mode does a two-pass traversal of the bam/cram file.
-    // On the first pass, it reads the file from start to finnish, looking for read pairs where mates are
-    // aligned far away from each other. It caches these mates in memory within the mateExtractor.
-    // On the second pass, it performs the core ExpansionHunter analysis without having to do any seek i/o operations
-    // since all distant mates are already in the cache.
-    // For small catalogs, it skips the first pass and just does a single-pass analysis just like the original
-    // ExpansionHunter streaming mode, retrieving distant mates on the fly via seek i/o operations using mateExtractor.
+    // NOTE: Whatever the catalog size, this mode does a two-pass traversal of the bam/cram file.
+    // On the first pass, it reads every contig from start to finish, looking for read pairs where mates are
+    // aligned far away from each other. It caches the mates near catalog loci in memory within the mateExtractor.
+    // On the second pass, it performs the core ExpansionHunter analysis, seeking in the file only for a distant mate
+    // that is not in the cache (e.g. one missing from the file). Only a resumed run with nothing left to genotype
+    // skips the first pass.
     // There is a trade-off where increasing the farAwayMateDistanceThreshold will reduce memory requirements of the
-    // "prepare cache" step for large catalogs, and will reduce i/o seeks for small catalogs during the main traversal.
-    // The downside is that it may increase memory requirements for both large and small catalogs during the main
+    // "prepare cache" step. The downside is that it may increase memory requirements during the main
     // traversal because it will lead to a larger active region which extends from the start of the flank of the
     // nearest-to-the-left locusDescription (eg. L) minus farAwayMateDistanceThreshold to the the start of the current
     // read, (eg. (current read position - (L.locusAndFlanksStart - farAwayMateDistanceThreshold))

@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,22 @@ namespace dagAligner
 
     typedef signed short Score;
     static const Score SCORE_MIN = std::numeric_limits<Score>::min();
+
+    // Lowest first-row/first-column score the align matrices accept. The matrix fill adds Scores without saturation,
+    // so the int16 cells wrap around once they pass SCORE_MIN. With mismatch >= gap open + extend (as in EH), every
+    // cell stays within a few gap steps of the lowest boundary score, and this floor leaves room for those steps. With
+    // EH's gap open + extend of -10, it allows queries and target paths of up to 3000 bases.
+    static const int MIN_BOUNDARY_SCORE = -30000;
+
+    inline void checkBoundaryScore(int boundaryScore, int queryLen, int targetLen)
+    {
+        if (boundaryScore < MIN_BOUNDARY_SCORE)
+        {
+            throw std::length_error(
+                "DAG aligner: aligning a " + std::to_string(queryLen) + " bp query to a " + std::to_string(targetLen)
+                + " bp target would overflow its 16-bit alignment scores (limit is about 3000 bp)");
+        }
+    }
 
     /**
      * \brief Contains information about graph edges between the target sequence characters

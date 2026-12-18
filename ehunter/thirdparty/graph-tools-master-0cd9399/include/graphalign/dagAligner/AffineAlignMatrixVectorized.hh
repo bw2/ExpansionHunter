@@ -206,6 +206,7 @@ namespace dagAligner
                         vt = std::max(vt, static_cast<Score>(v_.at(-1, p) + gapOpenExt));
                         ft = std::max(vt, static_cast<Score>(f_.at(-1, p) + gapOpenExt));
                     }
+                    checkBoundaryScore(vt, qLen, tLen);
                     v_.at(-1, t) = vt;
                     f_.at(-1, t) = ft;
                 }
@@ -217,6 +218,7 @@ namespace dagAligner
             }
 
             // First row (t == -1) penalizes for insertion.
+            checkBoundaryScore(qLen * gapOpenExt, qLen, tLen); // its lowest score
             Score rowVal = 0;
             Score* vRowNeg1 = v_.row(0, -1);
             Score* eRowNeg1 = e_.row(0, -1);

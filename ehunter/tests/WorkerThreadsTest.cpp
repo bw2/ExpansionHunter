@@ -16,11 +16,17 @@
 
 #include "core/WorkerThreads.hh"
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include "gtest/gtest.h"
+
+#include "sample/HtsLowMemStreamingSampleAnalysis.hh"
 
 using namespace ehunter;
 
@@ -70,4 +76,42 @@ TEST(LargeStackThread, PassesArgumentsInStdRefByReferenceAndCanBeMovedInAVector)
     }
     EXPECT_EQ(1, firstSum);
     EXPECT_EQ(2, secondSum);
+}
+
+TEST(RunWorkQueue, StopsClaimingItemsOnceAWorkerFailsAndRethrowsItsException)
+{
+    // Worker 0 fails on its first item. Worker 1 starts claiming items only then, and spends a millisecond on each, so
+    // without the failure flag it would work through all the other items.
+    const std::size_t itemCount = 1000;
+    std::atomic<bool> isWorker0Failing(false);
+    std::atomic<std::size_t> itemsDoneByWorker1(0);
+    const auto worker = [&](int w, const auto& claimNext) {
+        std::size_t item = 0;
+        if (w == 0)
+        {
+            claimNext(item);
+            isWorker0Failing.store(true);
+            throw std::runtime_error("worker 0 failed");
+        }
+        while (!isWorker0Failing.load())
+        {
+            std::this_thread::yield();
+        }
+        while (claimNext(item))
+        {
+            ++itemsDoneByWorker1;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+
+    try
+    {
+        runWorkQueue(2, itemCount, "Test", worker);
+        FAIL() << "runWorkQueue did not rethrow the worker's exception";
+    }
+    catch (const std::runtime_error& e)
+    {
+        EXPECT_STREQ("worker 0 failed", e.what());
+    }
+    EXPECT_LT(itemsDoneByWorker1.load(), itemCount - 1);
 }

@@ -61,22 +61,31 @@ struct Flank
 // or a substitution of several bases, these are the positions it covers, where the read must also have the
 // reference bases (in upper case, so that a low-quality base never counts). For an indel they are every position
 // the indel can be shifted across without changing the sequence (the same indel can be placed anywhere in a
-// homopolymer or short tandem repeat), plus, for an insertion, the base on each side of that stretch.
+// homopolymer or short tandem repeat), plus, for an insertion, the base on each side of that stretch. A substitution
+// that changes the length, such as AAC>TTGG, also takes the base on each side, since reads can align the same change
+// as an insertion next to it plus mismatches.
 struct PositionsShowingRefAllele
 {
     int64_t first;
     int64_t last;
-    string referenceBases;  // the reference bases at [first, last] that the read must have; empty for an indel
+    string referenceBases;  // the reference bases the read must have, from referenceBasesStart on; empty for an indel
+    int64_t referenceBasesStart = 0;
 };
 
 // One difference between a read and a flank's reference sequence, at flank offsets [start, end): a mismatched base
 // (end = start + 1, altBases = the read's base), a deletion (altBases empty) or an insertion just before offset
 // `start` (end = start). Mismatches and insertions with a low-quality or N base are not recorded as differences.
+// Insertions and deletions that could equally well be placed in the repeat, such as the repeat units that projecting a
+// read onto a 0-unit allele inserts at the end of the left flank, are recorded with canShiftIntoRepeat set, and
+// addVariantsFromDifferences leaves them out unless the read has another difference between them and the repeat.
+// Merged with a nearby SNV, such an insertion would make a substitution, which the check for this in addInsertion never
+// sees.
 struct FlankDifference
 {
     int start;
     int end;
     string altBases;
+    bool canShiftIntoRepeat = false;  // an indel that could equally well be placed in the repeat
 };
 
 // What one read shows in the two flanks, in genomic coordinates
@@ -136,12 +145,26 @@ std::optional<std::pair<int64_t, char>> getAnchorBase(const Flank& flank, int st
     return std::nullopt;
 }
 
+// Whether a deletion of flank.sequence[start, end) could equally well be placed in the repeat: it shifts to the flank's
+// edge next to the repeat, and its base there matches the repeat's base
+bool deletionCanShiftIntoRepeat(const Flank& flank, int start, int end)
+{
+    const int length = end - start;
+    const int leftmostStart = shiftDeletionLeft(flank.sequence, start, end);
+    const int rightmostStart = shiftDeletionRight(flank.sequence, leftmostStart, leftmostStart + length);
+    return flank.isRightFlank
+        ? leftmostStart == 0 && flank.sequence[length - 1] == flank.referenceBaseOnRepeatSide
+        : rightmostStart + length == static_cast<int>(flank.sequence.size())
+            && flank.sequence[rightmostStart] == flank.referenceBaseOnRepeatSide;
+}
+
 // Records a deletion of flank.sequence[start, end), together with the positions that show its REF allele. A deletion
 // that could equally well be placed in the repeat, such as the deletion of a G at the start of the right flank next to
-// a CAG repeat, is not recorded: it changes the repeat sequence as much as the flank, and reads that place it in the
-// repeat would show neither allele correctly.
+// a CAG repeat, is not recorded when the read has no other difference between it and the repeat
+// (noDifferenceBetweenItAndRepeat): it changes the repeat sequence as much as the flank, and reads that place it in
+// the repeat would show neither allele correctly.
 void addDeletion(
-    const Flank& flank, int start, int end, ReadFlankObservations& observations,
+    const Flank& flank, int start, int end, bool noDifferenceBetweenItAndRepeat, ReadFlankObservations& observations,
     std::map<FlankingVariant, PositionsShowingRefAllele>& positionsShowingRefAlleleByVariant)
 {
     const int flankLength = static_cast<int>(flank.sequence.size());
@@ -152,12 +175,10 @@ void addDeletion(
     const int length = end - start;
     const int leftmostStart = shiftDeletionLeft(flank.sequence, start, end);
     const int rightmostStart = shiftDeletionRight(flank.sequence, leftmostStart, leftmostStart + length);
-    const bool canShiftIntoRepeat = flank.isRightFlank
-        ? leftmostStart == 0 && flank.sequence[length - 1] == flank.referenceBaseOnRepeatSide
-        : rightmostStart + length == flankLength && flank.sequence[rightmostStart] == flank.referenceBaseOnRepeatSide;
     const auto anchor = getAnchorBase(flank, leftmostStart);
     const string deletedBases = flank.sequence.substr(leftmostStart, length);
-    if (canShiftIntoRepeat || !anchor || !areAllUpperCaseNucleotides(deletedBases))
+    if ((noDifferenceBetweenItAndRepeat && deletionCanShiftIntoRepeat(flank, start, end)) || !anchor
+        || !areAllUpperCaseNucleotides(deletedBases))
     {
         return;
     }
@@ -170,10 +191,27 @@ void addDeletion(
                                     flank.region.start() + rightmostStart + length - 1, string() });
 }
 
+// Whether an insertion of insertedBases (not empty) just before flank.sequence[start] could equally well be placed in
+// the repeat: it shifts to the flank's edge next to the repeat, and its base there matches the repeat's base
+bool insertionCanShiftIntoRepeat(const Flank& flank, int start, const string& insertedBases)
+{
+    if (flank.isRightFlank)
+    {
+        const auto leftmostStartAndBases = shiftInsertionLeft(flank.sequence, start, insertedBases);
+        return leftmostStartAndBases.first == 0
+            && leftmostStartAndBases.second.back() == flank.referenceBaseOnRepeatSide;
+    }
+    const auto rightmostStartAndBases = shiftInsertionRight(flank.sequence, start, insertedBases);
+    return rightmostStartAndBases.first == static_cast<int>(flank.sequence.size())
+        && rightmostStartAndBases.second.front() == flank.referenceBaseOnRepeatSide;
+}
+
 // Records an insertion of insertedBases just before flank.sequence[start], together with the positions that show its
-// REF allele. As with deletions, an insertion that could equally well be placed in the repeat is not recorded.
+// REF allele. As with deletions, an insertion that could equally well be placed in the repeat is not recorded when the
+// read has no other difference between it and the repeat.
 void addInsertion(
-    const Flank& flank, int start, const string& insertedBases, ReadFlankObservations& observations,
+    const Flank& flank, int start, const string& insertedBases, bool noDifferenceBetweenItAndRepeat,
+    ReadFlankObservations& observations,
     std::map<FlankingVariant, PositionsShowingRefAllele>& positionsShowingRefAlleleByVariant)
 {
     if (!areAllUpperCaseNucleotides(insertedBases))
@@ -182,15 +220,9 @@ void addInsertion(
     }
     const auto leftmostStartAndBases = shiftInsertionLeft(flank.sequence, start, insertedBases);
     const int leftmostStart = leftmostStartAndBases.first;
-    const auto rightmostStartAndBases
-        = shiftInsertionRight(flank.sequence, leftmostStart, leftmostStartAndBases.second);
-    const int rightmostStart = rightmostStartAndBases.first;
-    const bool canShiftIntoRepeat = flank.isRightFlank
-        ? leftmostStart == 0 && leftmostStartAndBases.second.back() == flank.referenceBaseOnRepeatSide
-        : rightmostStart == static_cast<int>(flank.sequence.size())
-            && rightmostStartAndBases.second.front() == flank.referenceBaseOnRepeatSide;
+    const int rightmostStart = shiftInsertionRight(flank.sequence, leftmostStart, leftmostStartAndBases.second).first;
     const auto anchor = getAnchorBase(flank, leftmostStart);
-    if (canShiftIntoRepeat || !anchor)
+    if ((noDifferenceBetweenItAndRepeat && insertionCanShiftIntoRepeat(flank, start, insertedBases)) || !anchor)
     {
         return;
     }
@@ -218,9 +250,12 @@ void addSubstitution(
     const int64_t position = flank.region.start() + start;
     const FlankingVariant variant { position, refAllele, altAllele };
     observations.variants.insert(variant);
+    const int64_t baseOnEachSide = refAllele.size() == altAllele.size() ? 0 : 1;
     positionsShowingRefAlleleByVariant.emplace(
         variant,
-        PositionsShowingRefAllele { position, position + static_cast<int64_t>(refAllele.size()) - 1, refAllele });
+        PositionsShowingRefAllele { position - baseOnEachSide,
+                                    position + static_cast<int64_t>(refAllele.size()) - 1 + baseOnEachSide, refAllele,
+                                    position });
 }
 
 // Records the variant that a group of nearby differences between a read and a flank's reference sequence add up to:
@@ -228,7 +263,8 @@ void addSubstitution(
 // either end. Reads that split the same change into different SNVs and indels then still give the same variant. A
 // single difference gives an SNV or an indel.
 void addVariantFromDifferences(
-    const Flank& flank, const vector<FlankDifference>& differences, ReadFlankObservations& observations,
+    const Flank& flank, const vector<FlankDifference>& differences, bool noDifferenceBetweenThemAndRepeat,
+    ReadFlankObservations& observations,
     std::map<FlankingVariant, PositionsShowingRefAllele>& positionsShowingRefAlleleByVariant)
 {
     // The differences are in reference order and don't overlap, so the read's sequence over [start, end) is the
@@ -271,13 +307,15 @@ void addVariantFromDifferences(
     }
     if (refAllele.empty())
     {
-        addInsertion(flank, trimmedStart, altAllele, observations, positionsShowingRefAlleleByVariant);
+        addInsertion(
+            flank, trimmedStart, altAllele, noDifferenceBetweenThemAndRepeat, observations,
+            positionsShowingRefAlleleByVariant);
     }
     else if (altAllele.empty())
     {
         addDeletion(
-            flank, trimmedStart, trimmedStart + static_cast<int>(refAllele.size()), observations,
-            positionsShowingRefAlleleByVariant);
+            flank, trimmedStart, trimmedStart + static_cast<int>(refAllele.size()), noDifferenceBetweenThemAndRepeat,
+            observations, positionsShowingRefAlleleByVariant);
     }
     else
     {
@@ -285,27 +323,43 @@ void addVariantFromDifferences(
     }
 }
 
-// Splits a read's differences on one flank into groups of differences less than kMergeDifferencesCloserThan bases
-// apart, and records the variant each group adds up to
+// Records the variants that a read's differences on one flank, in reference order, add up to. An indel that could
+// equally well be placed in the repeat is left out when the read has no other difference between it and the repeat,
+// since the read's sequence is then the same with the indel in the repeat. The other differences are split into
+// groups of differences less than kMergeDifferencesCloserThan bases apart, with no group spanning a break (given by
+// the number of differences before it), and each group gives a variant.
 void addVariantsFromDifferences(
-    const Flank& flank, const vector<FlankDifference>& differences, ReadFlankObservations& observations,
+    const Flank& flank, const vector<FlankDifference>& differences, const std::set<size_t>& breaks,
+    ReadFlankObservations& observations,
     std::map<FlankingVariant, PositionsShowingRefAllele>& positionsShowingRefAlleleByVariant)
 {
-    size_t groupStart = 0;
-    while (groupStart < differences.size())
+    const auto canShiftIntoRepeat = [](const FlankDifference& difference) { return difference.canShiftIntoRepeat; };
+    // The indels left out are those before the first difference that can't be placed in the repeat on the right
+    // flank, or after the last one on the left flank
+    const size_t first = flank.isRightFlank
+        ? std::find_if_not(differences.begin(), differences.end(), canShiftIntoRepeat) - differences.begin()
+        : 0;
+    const size_t last = flank.isRightFlank
+        ? differences.size()
+        : std::find_if_not(differences.rbegin(), differences.rend(), canShiftIntoRepeat).base() - differences.begin();
+
+    size_t groupStart = first;
+    while (groupStart < last)
     {
         size_t groupEnd = groupStart + 1;
         int groupEndOffset = differences[groupStart].end;
         // The distance from the group's last reference base to the next difference, so that 2 SNVs at offsets 10 and
         // 14 are 4 bases apart
-        while (groupEnd < differences.size()
+        while (groupEnd < last && !breaks.count(groupEnd)
                && differences[groupEnd].start - groupEndOffset + 1 < kMergeDifferencesCloserThan)
         {
             groupEndOffset = std::max(groupEndOffset, differences[groupEnd].end);
             ++groupEnd;
         }
         const vector<FlankDifference> group(differences.begin() + groupStart, differences.begin() + groupEnd);
-        addVariantFromDifferences(flank, group, observations, positionsShowingRefAlleleByVariant);
+        // Only the group nearest the repeat has no other difference between it and the repeat
+        const bool isNearestToRepeat = flank.isRightFlank ? groupStart == first : groupEnd == last;
+        addVariantFromDifferences(flank, group, isNearestToRepeat, observations, positionsShowingRefAlleleByVariant);
         groupStart = groupEnd;
     }
 }
@@ -379,6 +433,10 @@ ReadFlankObservations observeReadInFlanks(
         }
 
         vector<FlankDifference> differences;
+        // Where the read differs from the reference by a low-quality or N base, or a deletion past the flank's end,
+        // given by the number of differences before it. No variant merges the differences on either side of one,
+        // which would put the reference sequence in its place in the merged ALT allele.
+        std::set<size_t> breaks;
         int offset = static_cast<int>(nodeAlignment.referenceStart());
         for (const graphtools::Operation& operation : nodeAlignment.operations())
         {
@@ -401,6 +459,11 @@ ReadFlankObservations observeReadInFlanks(
                     {
                         differences.push_back({ offset, offset + 1, string(1, readBase) });
                     }
+                    else if (!isUpperCaseNucleotide(readBase)
+                             && std::toupper(static_cast<unsigned char>(readBase)) != referenceBase)
+                    {
+                        breaks.insert(differences.size());
+                    }
                     extendExtent(extent, offset);
                 }
                 break;
@@ -411,7 +474,12 @@ ReadFlankObservations observeReadInFlanks(
                 observations.positionsWithInsertionBefore.insert(flank.region.start() + offset);
                 if (areAllUpperCaseNucleotides(insertedBases))
                 {
-                    differences.push_back({ offset, offset, insertedBases });
+                    differences.push_back(
+                        { offset, offset, insertedBases, insertionCanShiftIntoRepeat(flank, offset, insertedBases) });
+                }
+                else
+                {
+                    breaks.insert(differences.size());
                 }
                 queryPosition += length;
                 break;
@@ -419,7 +487,12 @@ ReadFlankObservations observeReadInFlanks(
             case graphtools::OperationType::kDeletionFromRef:
                 if (offset + length <= flankLength)
                 {
-                    differences.push_back({ offset, offset + length, string() });
+                    differences.push_back({ offset, offset + length, string(),
+                                            deletionCanShiftIntoRepeat(flank, offset, offset + length) });
+                }
+                else
+                {
+                    breaks.insert(differences.size());
                 }
                 extendExtent(extent, offset);
                 extendExtent(extent, std::min(offset + length, flankLength) - 1);
@@ -434,7 +507,7 @@ ReadFlankObservations observeReadInFlanks(
                 break;
             }
         }
-        addVariantsFromDifferences(flank, differences, observations, positionsShowingRefAlleleByVariant);
+        addVariantsFromDifferences(flank, differences, breaks, observations, positionsShowingRefAlleleByVariant);
 
         if (isLeftFlank && offset == flankLength && nodeIndex + 1 < nodeIds.size()
             && nodeAlignments[nodeIndex + 1].numOperations() > 0)
@@ -461,8 +534,9 @@ bool showsRefAllele(const ReadFlankObservations& observations, const PositionsSh
         {
             return false;
         }
-        if (!positions.referenceBases.empty()
-            && alignedBase->second != positions.referenceBases[position - positions.first])
+        const int64_t referenceBaseIndex = position - positions.referenceBasesStart;
+        if (0 <= referenceBaseIndex && referenceBaseIndex < static_cast<int64_t>(positions.referenceBases.size())
+            && alignedBase->second != positions.referenceBases[referenceBaseIndex])
         {
             return false;
         }

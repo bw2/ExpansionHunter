@@ -162,6 +162,35 @@ const FlankingVariantReadCounts* findCounts(const AlleleFlankingVariants& allele
     return nullptr;
 }
 
+// The variants shown by two read pairs, each with `read` as both mates, at a locus whose left flank TTTCGACCCCC ends in
+// 5 C's and right flank GGGGGACTTGC (starting at kRightFlankOfRunsStart) starts with 5 G's, next to the first C and
+// last G of a CAG repeat with 2 reference units, so that a base deleted from either run could equally well be deleted
+// from the repeat
+const int64_t kRightFlankOfRunsStart = kLeftFlankStart + 11 + 3 * kReferenceRepeatUnits;
+vector<FlankingVariant> findVariantsNextToRunsOfRepeatBases(const TestRead& read)
+{
+    const Graph graph = makeRegionGraph(decodeFeaturesFromRegex("TTTCGACCCCC(CAG)*GGGGGACTTGC"));
+    NodeToRegionAssociation regions;
+    regions.emplace(0, GenomicRegion(0, kLeftFlankStart, kLeftFlankStart + 11));
+    regions.emplace(1, GenomicRegion(0, kLeftFlankStart + 11, kRightFlankOfRunsStart));
+    regions.emplace(2, GenomicRegion(0, kRightFlankOfRunsStart, kRightFlankOfRunsStart + 11));
+    const Path path(&graph, 0, { 0, 1, 1, 2 }, 11);
+    TestReadPairs readPairs;
+    readPairs.add("frag1", read, read, graph, { { &path, 0 } });
+    readPairs.add("frag2", read, read, graph, { { &path, 0 } });
+
+    const auto alleles = findFlankingVariantsByAllele(
+        graph, regions, 'C', 'G', 1, RepeatGenotype(3, { 2 }), { path }, readPairs.fragById,
+        readPairs.fragPathAlignsById, readPairs.assignFirstAlignment(),
+        readPairs.fragIdsPlacedOnOnePathByAlignmentScore);
+    vector<FlankingVariant> variants;
+    for (const auto& counts : alleles->at(0).variants)
+    {
+        variants.push_back(counts.variant);
+    }
+    return variants;
+}
+
 }  // namespace
 
 TEST(ShiftDeletionLeftTest, MovesDeletionToStartOfHomopolymer)
@@ -594,4 +623,130 @@ TEST(FindFlankingVariantsByAlleleTest, OverlappingMatesOfOneFragmentCountOnce)
     EXPECT_EQ((FlankingVariant { kRightFlankStart + 6, "T", "C" }), multiAlleles->at(0).variants[0].variant);
     EXPECT_EQ(2, multiAlleles->at(0).variants[0].altReads);
     EXPECT_EQ(1, multiAlleles->at(0).variants[0].refReads);
+}
+
+TEST(FindFlankingVariantsByAlleleTest, RepeatUnitsInsertedAtTheEndOfTheLeftFlankDontMergeWithAnSnv)
+{
+    const Graph graph = makeLocusGraph();
+    // Projecting a read with 2 CAG units onto a 0-unit allele's path turns them into an insertion at the end of the
+    // left flank
+    const Path path = makeHaplotypePath(graph, 0);
+    const Diplotype diplotype = { path };
+    const RepeatGenotype genotype(3, { 0 });
+
+    TestReadPairs readPairs;
+    // An SNV at left flank offset 7 (G>A), 3 bases before the inserted CAGCAG
+    const TestRead read { "TTTCGATACA" "CAGCAG" "GAAAA", 0, "0[10M6I]2[5M]" };
+    readPairs.add("frag1", read, read, graph, { { &path, 0 } });
+    readPairs.add("frag2", read, read, graph, { { &path, 0 } });
+
+    const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
+    ASSERT_TRUE(alleles.has_value());
+    ASSERT_EQ(1u, alleles->at(0).variants.size());
+    EXPECT_EQ((FlankingVariant { kLeftFlankStart + 7, "G", "A" }), alleles->at(0).variants[0].variant);
+    EXPECT_EQ(2, alleles->at(0).variants[0].altReads);
+}
+
+TEST(FindFlankingVariantsByAlleleTest, DeletionThatCouldBeInTheRepeatDoesntMergeWithAnSnv)
+{
+    const Graph graph = makeLocusGraph();
+    const Path path = makeHaplotypePath(graph, 2);
+    const Diplotype diplotype = { path };
+    const RepeatGenotype genotype(3, { 2 });
+
+    TestReadPairs readPairs;
+    // The right flank's first G deleted, which could equally well be the repeat's last G, and an SNV 2 bases later (A>T)
+    const TestRead read { "CAGCAG" "ATAACTTGC", 0, "1[3M]1[3M]2[1D1M1X7M]" };
+    readPairs.add("frag1", read, read, graph, { { &path, 0 } });
+    readPairs.add("frag2", read, read, graph, { { &path, 0 } });
+
+    const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
+    ASSERT_TRUE(alleles.has_value());
+    ASSERT_EQ(1u, alleles->at(0).variants.size());
+    EXPECT_EQ((FlankingVariant { kRightFlankStart + 2, "A", "T" }), alleles->at(0).variants[0].variant);
+}
+
+TEST(FindFlankingVariantsByAlleleTest, DeletionThatCouldBeInTheRepeatIsKeptWhenTheReadDiffersBetweenItAndTheRepeat)
+{
+    // A C deleted from the left flank's CCCCC (offsets 6-10) could be the repeat's first C
+    EXPECT_TRUE(
+        findVariantsNextToRunsOfRepeatBases({ "TTTCGACCCC" "CAGCAG" "GGGGG", 0, "0[6M1D4M]1[3M]1[3M]2[5M]" }).empty());
+    // Unless the read also has a C>A between it and the repeat (offset 9). The two then make CC>A at offset 8; the C>A
+    // alone is neither the read's sequence with the repeat intact nor with the C deleted from the repeat.
+    EXPECT_EQ(
+        (vector<FlankingVariant> { { kLeftFlankStart + 8, "CC", "A" } }),
+        findVariantsNextToRunsOfRepeatBases({ "TTTCGACCAC" "CAGCAG" "GGGGG", 0, "0[6M1D2M1X1M]1[3M]1[3M]2[5M]" }));
+}
+
+TEST(FindFlankingVariantsByAlleleTest, DeletionThatCouldBeInTheRepeatIsKeptWhenTheReadDiffersBetweenTheRepeatAndIt)
+{
+    // A G deleted from the right flank's GGGGG (offsets 0-4) could be the repeat's last G
+    EXPECT_TRUE(findVariantsNextToRunsOfRepeatBases({ "CAGCAG" "GGGGACTTGC", 0, "1[3M]1[3M]2[4M1D6M]" }).empty());
+    // Unless the read also has a G>A between the repeat and it (offset 1), which together make GG>A at offset 1
+    EXPECT_EQ(
+        (vector<FlankingVariant> { { kRightFlankOfRunsStart + 1, "GG", "A" } }),
+        findVariantsNextToRunsOfRepeatBases({ "CAGCAG" "GAGGACTTGC", 0, "1[3M]1[3M]2[1M1X2M1D6M]" }));
+}
+
+TEST(FindFlankingVariantsByAlleleTest, DifferencesOnEitherSideOfALowQualityDifferenceDontMerge)
+{
+    const Graph graph = makeLocusGraph();
+    const Path path = makeHaplotypePath(graph, 3);
+    const Diplotype diplotype = { path };
+    const RepeatGenotype genotype(3, { 3 });
+
+    // Each read has SNVs at right flank offsets 1 (A>T) and 5 (C>G), 4 bases apart, and something else between them
+    auto findVariantsOfTwoFragments = [&](const TestRead& read) {
+        TestReadPairs readPairs;
+        readPairs.add("frag1", read, read, graph, { { &path, 0 } });
+        readPairs.add("frag2", read, read, graph, { { &path, 0 } });
+        const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
+        vector<FlankingVariant> variants;
+        for (const auto& counts : alleles->at(0).variants)
+        {
+            variants.push_back(counts.variant);
+        }
+        return variants;
+    };
+    const vector<FlankingVariant> separateSnvs
+        = { { kRightFlankStart + 1, "A", "T" }, { kRightFlankStart + 5, "C", "G" } };
+
+    // A low-quality c read in place of the A at offset 3. A variant merging the SNVs would have the reference A there.
+    EXPECT_EQ(separateSnvs, findVariantsOfTwoFragments(TestRead { "GTAcAGTTGC", 0, "2[1M1X1M1X1M1X4M]" }));
+    // A low-quality g inserted before offset 3, which a variant merging the SNVs would leave out
+    EXPECT_EQ(separateSnvs, findVariantsOfTwoFragments(TestRead { "GTAgAAGTTGC", 0, "2[1M1X1M1I2M1X4M]" }));
+    // A low-quality a read in place of the A at offset 3 agrees with the reference, so the SNVs still merge
+    EXPECT_EQ(
+        (vector<FlankingVariant> { { kRightFlankStart + 1, "AAAAC", "TAAAG" } }),
+        findVariantsOfTwoFragments(TestRead { "GTAaAGTTGC", 0, "2[1M1X3M1X4M]" }));
+}
+
+TEST(FindFlankingVariantsByAlleleTest, SubstitutionThatChangesTheLengthNeedsTheBaseOnEachSideForItsRefAllele)
+{
+    const Graph graph = makeLocusGraph();
+    const Path path = makeHaplotypePath(graph, 3);
+    const Diplotype diplotype = { path };
+    const RepeatGenotype genotype(3, { 3 });
+
+    TestReadPairs readPairs;
+    // Two fragments replace the AAC at right flank offsets 3-5 (GAA[AAC]TTGC) with TTGG
+    const TestRead leftFlankRead { kLeftFlank, 0, "0[10M]" };
+    const TestRead altRead { "GAATTGGTTGC", 0, "2[3M3X1I4M]" };
+    readPairs.add("alt1", leftFlankRead, altRead, graph, { { &path, 0 } });
+    readPairs.add("alt2", leftFlankRead, altRead, graph, { { &path, 0 } });
+    // Of the fragments with the reference AAC, only the one aligned through offsets 2-6 with nothing inserted shows
+    // the REF allele. A T inserted just before the AAC or a G just after it changes the sequence there, and a read
+    // that starts at the AAC can't show whether something was inserted before it.
+    readPairs.add("ref", leftFlankRead, kRightFlankRead, graph, { { &path, 0 } });
+    readPairs.add("insBefore", leftFlankRead, TestRead { "GAATAACTTGC", 0, "2[3M1I7M]" }, graph, { { &path, 0 } });
+    readPairs.add("insAfter", leftFlankRead, TestRead { "GAAAACGTTGC", 0, "2[6M1I4M]" }, graph, { { &path, 0 } });
+    readPairs.add("startsAtAac", leftFlankRead, TestRead { "AACTTGC", 3, "2[7M]" }, graph, { { &path, 0 } });
+
+    const auto alleles = findVariants(graph, genotype, diplotype, readPairs);
+    ASSERT_TRUE(alleles.has_value());
+    const FlankingVariantReadCounts* counts
+        = findCounts(alleles->at(0), FlankingVariant { kRightFlankStart + 3, "AAC", "TTGG" });
+    ASSERT_NE(nullptr, counts);
+    EXPECT_EQ(2, counts->altReads);
+    EXPECT_EQ(1, counts->refReads);
 }

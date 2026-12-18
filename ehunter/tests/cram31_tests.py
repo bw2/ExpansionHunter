@@ -51,9 +51,6 @@ class Cram31Test(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = find_binary()
-        print(f"\nTesting binary: {cls.binary}")
-        if cls.binary is None:
-            raise unittest.SkipTest("no ExpansionHunter binary found under ehunter/build*/")
 
     def setUp(self):
         self.work_dir = tempfile.mkdtemp(prefix="eh_cram31_test_")

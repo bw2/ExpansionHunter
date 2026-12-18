@@ -22,8 +22,12 @@
 
 #include "sample/HtsStreamingSampleAnalysis.hh"
 
+#include <functional>
+#include <limits>
 #include <memory>
+#include <queue>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 
 #include "spdlog/spdlog.h"
@@ -242,18 +246,86 @@ SampleFindings htsStreamingSampleAnalysis(
 
     spdlog::info("Streaming reads");
 
-    using ReadCatalog = std::unordered_map<FragmentId, Read>;
+    // A read's (mate contig, mate start, read contig, read start, fragment id)
+    using UnpairedReadPositions = std::tuple<int32_t, int64_t, int32_t, int64_t, FragmentId>;
+    // The reads awaiting their mate, with their positions
+    using ReadCatalog = std::unordered_map<FragmentId, std::pair<Read, UnpairedReadPositions>>;
     ReadCatalog unpairedReads;
     unpairedReads.reserve(1000);
 
+    // The positions of the reads in unpairedReads, soonest mate first, so the reads whose mate the stream has passed
+    // without finding are quick to find. Entries whose read was paired since are skipped. Reads are added as they are
+    // parked only if the input is coordinate-sorted: otherwise nothing is popped before the end of the file, so the
+    // heap would hold an entry for every read in the file.
+    std::priority_queue<UnpairedReadPositions, vector<UnpairedReadPositions>, std::greater<UnpairedReadPositions>>
+        unpairedReadsByMatePosition;
+
+    // Queues the read on its own for every analyzer whose regions contain it, as seeking mode's processMates(read,
+    // nullptr) does for a read whose mate it doesn't find
+    auto sendSingleEndedRead = [&](const Read& read, int32_t contigId, int64_t position) {
+        vector<AnalyzerBundle> singleEndedBundles
+            = genomeQuery.analyzerFinder.query(contigId, position, position + read.sequence().length());
+        for (auto& bundle : singleEndedBundles)
+        {
+            // The mate slot is required by ReadPair but ignored for kReadOnly (the worker calls
+            // processMates(read, nullptr)); pass a copy of the read to satisfy Read's non-default
+            // constructor. Force kReadOnly because the single-ended query returns kBothReads bundles.
+            HtsStreamingReadPairQueue::ReadPair readPair{
+                bundle.regionType, AnalyzerInputType::kReadOnly, read, read
+            };
+            if (locusAnalyzerThreadSharedData.readPairQueue.insertReadPair(bundle.locusIndex, std::move(readPair)))
+            {
+                pool.push(
+                    processLocusAnalyzerQueue, std::ref(locusAnalyzerThreadSharedData),
+                    std::ref(locusAnalyzerThreadLocalDataPool), bundle.locusIndex);
+            }
+        }
+    };
+
+    // Sends single-ended, and drops from unpairedReads, every read whose mate would have been streamed before
+    // (contigId, position) but wasn't, e.g. because the file is a region subset or was filtered by MAPQ. In a
+    // coordinate-sorted file such a mate can no longer arrive, so without this the read would be dropped, and would
+    // stay in unpairedReads.
+    auto sendReadsWhoseMateWasNotStreamed = [&](int32_t contigId, int64_t position) {
+        while (!unpairedReadsByMatePosition.empty()
+               && std::make_pair(std::get<0>(unpairedReadsByMatePosition.top()),
+                      std::get<1>(unpairedReadsByMatePosition.top())) < std::make_pair(contigId, position))
+        {
+            const UnpairedReadPositions& positions = unpairedReadsByMatePosition.top();
+            const auto unpairedReadIterator = unpairedReads.find(std::get<4>(positions));
+            if (unpairedReadIterator != unpairedReads.end())
+            {
+                sendSingleEndedRead(
+                    unpairedReadIterator->second.first, std::get<2>(positions), std::get<3>(positions));
+                unpairedReads.erase(unpairedReadIterator);
+            }
+            unpairedReadsByMatePosition.pop();
+        }
+    };
+
     const unsigned htsDecompressionThreads(std::min(threadCount, 12));
     htshelpers::HtsFileStreamer readStreamer(inputPaths.htsFile(), inputPaths.reference(), htsDecompressionThreads);
-    while (readStreamer.tryReadingNextPrimaryAlignment() && readStreamer.isStreamingAlignedReads())
+    // Streaming mode also accepts files that aren't coordinate-sorted, where a mate can come after reads at later
+    // positions, so their unpaired reads wait until the end of the file, and unplaced reads (contig -1) can come
+    // anywhere rather than only in a block at the end
+    const bool isCoordinateSorted = readStreamer.isCoordinateSorted();
+    while (readStreamer.tryReadingNextPrimaryAlignment()
+           && (readStreamer.isStreamingAlignedReads() || !isCoordinateSorted))
     {
         // Stop processing reads if an exception is thrown in the worker pool:
         if (locusAnalyzerThreadSharedData.isWorkerThreadException.load())
         {
             break;
+        }
+
+        if (readStreamer.currentReadContigId() == -1)
+        {
+            continue;
+        }
+
+        if (isCoordinateSorted)
+        {
+            sendReadsWhoseMateWasNotStreamed(readStreamer.currentReadContigId(), readStreamer.currentReadPosition());
         }
 
         const bool isReadNearTargetRegion = genomeQuery.targetRegionMask.query(
@@ -273,7 +345,7 @@ SampleFindings htsStreamingSampleAnalysis(
         // A read whose mate has no alignment coordinate (mtid < 0) will never be paired in the
         // coordinate-sorted stream: such a mate is either absent or sits in the trailing unmapped block
         // (contig -1), which ends streaming (HtsFileStreamer::isStreamingAlignedReads). Parking the read in
-        // unpairedReads to await a mate that never arrives would silently drop it, so analyze it single-ended
+        // unpairedReads to await a mate that never arrives would only delay it, so analyze it single-ended
         // now, mirroring optimized-streaming mode (isMateMapped = currentMateContigId() >= 0) and seeking mode's
         // processMates(read, nullptr).
         //
@@ -282,26 +354,8 @@ SampleFindings htsStreamingSampleAnalysis(
         // be preserved by letting this read fall through to the normal pairing path below.
         if (readStreamer.currentMateContigId() < 0)
         {
-            Read singleRead = readStreamer.decodeRead();
-            const int64_t singleReadEnd = readStreamer.currentReadPosition() + singleRead.sequence().length();
-            vector<AnalyzerBundle> singleEndedBundles = genomeQuery.analyzerFinder.query(
-                readStreamer.currentReadContigId(), readStreamer.currentReadPosition(), singleReadEnd);
-            for (auto& bundle : singleEndedBundles)
-            {
-                // The mate slot is required by ReadPair but ignored for kReadOnly (the worker calls
-                // processMates(read, nullptr)); pass a copy of the read to satisfy Read's non-default
-                // constructor. Force kReadOnly because the single-ended query returns kBothReads bundles.
-                HtsStreamingReadPairQueue::ReadPair readPair{
-                    bundle.regionType, AnalyzerInputType::kReadOnly, singleRead, singleRead
-                };
-                if (locusAnalyzerThreadSharedData.readPairQueue.insertReadPair(
-                        bundle.locusIndex, std::move(readPair)))
-                {
-                    pool.push(
-                        processLocusAnalyzerQueue, std::ref(locusAnalyzerThreadSharedData),
-                        std::ref(locusAnalyzerThreadLocalDataPool), bundle.locusIndex);
-                }
-            }
+            sendSingleEndedRead(
+                readStreamer.decodeRead(), readStreamer.currentReadContigId(), readStreamer.currentReadPosition());
             continue;
         }
 
@@ -309,10 +363,18 @@ SampleFindings htsStreamingSampleAnalysis(
         const auto mateIterator = unpairedReads.find(read.fragmentId());
         if (mateIterator == unpairedReads.end())
         {
-            unpairedReads.emplace(read.fragmentId(), std::move(read));
+            // If the stream passes the mate's position without reaching it, sendReadsWhoseMateWasNotStreamed sends
+            // this read on its own
+            UnpairedReadPositions positions(readStreamer.currentMateContigId(), readStreamer.currentMatePosition(),
+                readStreamer.currentReadContigId(), readStreamer.currentReadPosition(), read.fragmentId());
+            if (isCoordinateSorted)
+            {
+                unpairedReadsByMatePosition.push(positions);
+            }
+            unpairedReads.try_emplace(read.fragmentId(), std::move(read), std::move(positions));
             continue;
         }
-        Read mate = mateIterator->second;
+        Read mate = mateIterator->second.first;
         unpairedReads.erase(mateIterator);
 
         const int64_t readEnd = readStreamer.currentReadPosition() + read.sequence().length();
@@ -346,6 +408,17 @@ SampleFindings htsStreamingSampleAnalysis(
             }
         }
     }
+
+    // No mate of a read still in unpairedReads will be streamed now. If the input isn't coordinate-sorted, the heap
+    // gets those reads only now, so that they are sent in the same order as for sorted input.
+    if (!isCoordinateSorted)
+    {
+        for (const auto& fragmentIdAndRead : unpairedReads)
+        {
+            unpairedReadsByMatePosition.push(fragmentIdAndRead.second.second);
+        }
+    }
+    sendReadsWhoseMateWasNotStreamed(std::numeric_limits<int32_t>::max(), 0);
 
     pool.stop(true);
 

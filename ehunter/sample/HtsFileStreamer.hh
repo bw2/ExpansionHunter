@@ -96,6 +96,9 @@ public:
 
     bool isStreamingAlignedReads() const;
 
+    // Whether the header declares the file coordinate-sorted (@HD SO:coordinate)
+    bool isCoordinateSorted() const;
+
     Read decodeRead() const;
     Read decodeRead(LinearAlignmentStats& alignmentStats) const;
 

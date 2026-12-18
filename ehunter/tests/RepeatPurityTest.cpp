@@ -82,3 +82,19 @@ TEST(ComputeRepeatSequencePurity, EmptySequence_ReturnsZeroTotal)
     EXPECT_EQ(purity.matchedBases, 0);
     EXPECT_EQ(purity.totalBases, 0);
 }
+
+TEST(ComputeRepeatSequencePurity, IupacMotif_MatchesEveryBaseItStandsFor)
+{
+    // RFC1's AARRG: R is A or G
+    EXPECT_EQ(computeRepeatSequencePurity("AAAAGAAGGGaagag", "AARRG").matchedBases, 15);
+    EXPECT_EQ(computeRepeatSequencePurity("AACCG", "AARRG").matchedBases, 3);
+    // PHOX2B's GCN: N is any base
+    EXPECT_EQ(computeRepeatSequencePurity("GCAGCCGCGGCT", "GCN").matchedBases, 12);
+}
+
+TEST(ComputeRepeatSequencePurity, NBaseNeverMatches)
+{
+    const auto purity = computeRepeatSequencePurity("GCNGCnNCA", "GCN");
+    EXPECT_EQ(purity.matchedBases, 6);
+    EXPECT_EQ(purity.totalBases, 9);
+}

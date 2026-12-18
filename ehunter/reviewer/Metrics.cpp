@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <map>
 #include <vector>
 
@@ -357,28 +356,6 @@ static void accumulateFlankDepth(
     }
 }
 
-// Compute match rate for an entire GraphAlignment (across all nodes)
-// matchRate = matchedBases / referenceLength
-// Returns 0.0 if referenceLength is 0 (treat as low quality)
-static double computeGraphAlignmentMatchRate(const graphtools::GraphAlignment& graphAlign)
-{
-    size_t matchedBases = 0;
-    size_t totalRefLength = 0;
-
-    for (const auto& nodeAlign : graphAlign.alignments())
-    {
-        matchedBases += nodeAlign.numMatched();
-        totalRefLength += nodeAlign.referenceLength();
-    }
-
-    if (totalRefLength == 0)
-    {
-        return 0.0;  // Treat as low quality if no reference alignment
-    }
-    return static_cast<double>(matchedBases) / static_cast<double>(totalRefLength);
-}
-
-
 // Check if a fragment is unambiguous (only consistent with one haplotype)
 // A fragment is unambiguous when:
 // 1. All of its possible alignments have the same pathIndex
@@ -414,10 +391,15 @@ using Genotype = vector<int>;
 
 // Check if a variant's genotype is homozygous or hemizygous (all its alleles are the same size)
 // For such variants, all reads are unambiguous by definition since there's only
-// one distinct allele they could support
-static bool isHomozygousOrHemizygous(const Genotype& genotype)
+// one distinct allele they could support. Decided from the called genotype rather than the haplotype paths, whose
+// repeat lengths are capped (see capLengths in GenotypePaths.cpp): two different alleles that both exceed the cap
+// have identical paths, but reads still can't tell which of the two they come from.
+static bool isHomozygousOrHemizygous(const LocusFindings& findings, const string& variantId)
 {
-    return std::adjacent_find(genotype.begin(), genotype.end(), std::not_equal_to<int>()) == genotype.end();
+    const RepeatGenotype& genotype = dynamic_cast<const RepeatFindings&>(*findings.findingsForEachVariant.at(variantId))
+                                         .optionalGenotype()
+                                         .value();
+    return genotype.numAlleles() == 1 || genotype.isHomozygous();
 }
 
 static map<string, Genotype> getGenotypes(const LocusSpecification& locusSpec, const GraphPaths& hapPaths)
@@ -482,8 +464,8 @@ getAlleleDepths(const LocusSpecification& locusSpec, const GraphPath& hapPath, c
 // Single-pass function to accumulate all metrics data
 static AllAccumulators accumulateAllMetrics(
     const LocusSpecification& locusSpec,
+    const LocusFindings& findings,
     const GraphPaths& paths,
-    const map<string, Genotype>& genotypes,
     const FragById& fragById,
     const FragAssignment& fragAssignment,
     const FragPathAlignsById& fragPathAlignsById)
@@ -513,7 +495,7 @@ static AllAccumulators accumulateAllMetrics(
     {
         assert(variantSpec.nodes().size() == 1);
         repeatNodeByVariant[variantSpec.id()] = variantSpec.nodes().front();
-        variantIsHomozygousOrHemizygous[variantSpec.id()] = isHomozygousOrHemizygous(genotypes.at(variantSpec.id()));
+        variantIsHomozygousOrHemizygous[variantSpec.id()] = isHomozygousOrHemizygous(findings, variantSpec.id());
     }
 
     // Initialize accumulators
@@ -537,55 +519,21 @@ static AllAccumulators accumulateAllMetrics(
         // variant counts as unambiguous for that variant either way (variantIsHomozygousOrHemizygous)
         const bool fragIsUnambiguous = isUnambiguousFragment(fragPathAlignsById.at(fragId));
 
-        // Process read alignment
-        if (fragPathAlign.readAlign.align)
+        // Process the read and mate alignments
+        for (const GraphAlignPtr* alignPtr : { &fragPathAlign.readAlign.align, &fragPathAlign.mateAlign.align })
         {
-            const auto& readAlign = *fragPathAlign.readAlign.align;
-
-            // Depth: collect alignment (includes all reads for depth calculation)
-            hapAccum.alignments.push_back(fragPathAlign.readAlign.align);
-
-            // Flank depth (includes all reads - intentionally about flanks)
-            accumulateFlankDepth(
-                readAlign, leftFlankNode, rightFlankNode,
-                leftWindowStart, leftWindowEnd, rightWindowStart, rightWindowEnd,
-                hapAccum.leftFlankCoveredBases, hapAccum.rightFlankCoveredBases);
-
-            // Per-variant metrics (only for reads overlapping the repeat)
-            for (const auto& variantSpec : locusSpec.variantSpecs())
+            if (!*alignPtr)
             {
-                const auto repeatNodeId = repeatNodeByVariant.at(variantSpec.id());
-                if (readAlign.overlapsNode(repeatNodeId))
-                {
-                    auto& varHapAccum = accum.perVariantHaplotype[variantSpec.id()][hapIndex];
-                    varHapAccum.numReadsOverlappingRepeat++;
-                    varHapAccum.qualitySum += computeReadQuality(readAlign);
-                    varHapAccum.totalInsertedBases += countRepeatNodeInsertions(readAlign, repeatNodeId).insertedBases;
-                    varHapAccum.totalDeletedBases += countRepeatNodeDeletions(readAlign, repeatNodeId).deletedBases;
-                    const auto readPurity = countRepeatNodeMatchAndBases(readAlign, repeatNodeId);
-                    varHapAccum.repeatNodeMatchedBases += readPurity.matchedBases;
-                    varHapAccum.repeatNodeTotalBases += readPurity.totalBases;
-                    // High-quality unambiguous count
-                    if ((fragIsUnambiguous || variantIsHomozygousOrHemizygous.at(variantSpec.id()))
-                        && computeGraphAlignmentMatchRate(readAlign) >= matchRateThreshold)
-                    {
-                        varHapAccum.highQualUnambiguousCount++;
-                    }
-                }
+                continue;
             }
-        }
-
-        // Process mate alignment
-        if (fragPathAlign.mateAlign.align)
-        {
-            const auto& mateAlign = *fragPathAlign.mateAlign.align;
+            const auto& align = **alignPtr;
 
             // Depth: collect alignment (includes all reads for depth calculation)
-            hapAccum.alignments.push_back(fragPathAlign.mateAlign.align);
+            hapAccum.alignments.push_back(*alignPtr);
 
             // Flank depth (includes all reads - intentionally about flanks)
             accumulateFlankDepth(
-                mateAlign, leftFlankNode, rightFlankNode,
+                align, leftFlankNode, rightFlankNode,
                 leftWindowStart, leftWindowEnd, rightWindowStart, rightWindowEnd,
                 hapAccum.leftFlankCoveredBases, hapAccum.rightFlankCoveredBases);
 
@@ -593,19 +541,21 @@ static AllAccumulators accumulateAllMetrics(
             for (const auto& variantSpec : locusSpec.variantSpecs())
             {
                 const auto repeatNodeId = repeatNodeByVariant.at(variantSpec.id());
-                if (mateAlign.overlapsNode(repeatNodeId))
+                if (align.overlapsNode(repeatNodeId))
                 {
                     auto& varHapAccum = accum.perVariantHaplotype[variantSpec.id()][hapIndex];
                     varHapAccum.numReadsOverlappingRepeat++;
-                    varHapAccum.qualitySum += computeReadQuality(mateAlign);
-                    varHapAccum.totalInsertedBases += countRepeatNodeInsertions(mateAlign, repeatNodeId).insertedBases;
-                    varHapAccum.totalDeletedBases += countRepeatNodeDeletions(mateAlign, repeatNodeId).deletedBases;
-                    const auto matePurity = countRepeatNodeMatchAndBases(mateAlign, repeatNodeId);
-                    varHapAccum.repeatNodeMatchedBases += matePurity.matchedBases;
-                    varHapAccum.repeatNodeTotalBases += matePurity.totalBases;
-                    // High-quality unambiguous count
+                    const double quality = computeReadQuality(align);
+                    varHapAccum.qualitySum += quality;
+                    varHapAccum.totalInsertedBases += countRepeatNodeInsertions(align, repeatNodeId).insertedBases;
+                    varHapAccum.totalDeletedBases += countRepeatNodeDeletions(align, repeatNodeId).deletedBases;
+                    const auto purity = countRepeatNodeMatchAndBases(align, repeatNodeId);
+                    varHapAccum.repeatNodeMatchedBases += purity.matchedBases;
+                    varHapAccum.repeatNodeTotalBases += purity.totalBases;
+                    // High-quality unambiguous count. The match rate is per read base, so that soft-clipped and
+                    // inserted bases, which have no reference base, count against it.
                     if ((fragIsUnambiguous || variantIsHomozygousOrHemizygous.at(variantSpec.id()))
-                        && computeGraphAlignmentMatchRate(mateAlign) >= matchRateThreshold)
+                        && quality >= matchRateThreshold)
                     {
                         varHapAccum.highQualUnambiguousCount++;
                     }
@@ -642,14 +592,14 @@ static AllAccumulators accumulateAllMetrics(
 }
 
 MetricsByVariant getMetrics(
-    const LocusSpecification& locusSpec, const GraphPaths& paths, const FragById& fragById,
-    const FragAssignment& fragAssignment, const FragPathAlignsById& fragPathAlignsById)
+    const LocusSpecification& locusSpec, const LocusFindings& findings, const GraphPaths& paths,
+    const FragById& fragById, const FragAssignment& fragAssignment, const FragPathAlignsById& fragPathAlignsById)
 {
     MetricsByVariant metricsByVariant;
     const auto genotypes = getGenotypes(locusSpec, paths);
 
     // Single-pass accumulation of all metrics data
-    const auto accum = accumulateAllMetrics(locusSpec, paths, genotypes, fragById, fragAssignment, fragPathAlignsById);
+    const auto accum = accumulateAllMetrics(locusSpec, findings, paths, fragById, fragAssignment, fragPathAlignsById);
 
     // Get graph info for flank window sizes
     const auto& graph = locusSpec.regionGraph();

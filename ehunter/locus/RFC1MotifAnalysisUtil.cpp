@@ -22,6 +22,7 @@
 #include "RFC1MotifAnalysisUtil.hh"
 
 #include <algorithm>
+#include <cctype>
 
 namespace ehunter
 {
@@ -114,6 +115,16 @@ boost::optional<unsigned> findLastUsableReadCycle(const std::vector<uint8_t>& bi
     return (cycleIndex + qualWinSize - 2);
 }
 
+}
+
+std::vector<uint8_t> getBinaryQuals(const std::string& read)
+{
+    std::vector<uint8_t> binaryQuals(read.size());
+    // isupper returns an unspecified nonzero value for true (glibc: 256, which truncates to 0 as uint8_t)
+    std::transform(
+        read.begin(), read.end(), binaryQuals.begin(),
+        [](unsigned char c) { return static_cast<uint8_t>(std::isupper(c) != 0); });
+    return binaryQuals;
 }
 
 std::string getMinRotation(std::string str)

@@ -886,6 +886,12 @@ bool processLocusFast(
     const auto repeatNodeId = locusSpec.variantSpecs().front().nodes().front();
     const string& locusMotif = locusSpec.regionGraph().nodeSeq(repeatNodeId);
     const int locusMotifSize = locusMotif.size();
+    // The soft-clip checks compare read bases to the motif literally, so they never match an IUPAC motif such as
+    // PHOX2B's GCN, and expansion reads would go unnoticed. The full genotyper's graph alignment handles IUPAC codes.
+    // Under only-quick the fast genotype is kept, as for --plot-all above.
+    if (locusMotif.find_first_not_of("ACGT") != string::npos && !onlyQuick) {
+        return false;
+    }
 
     // Coverage/ReadLength/FragmentLength are measured over the reference flanks, the same way the full
     // genotyper measures them from graph alignments, so the emitted fields mean the same thing in both
@@ -1075,6 +1081,9 @@ bool processLocusFast(
 
     int num_soft_clipped_reads_supporting_larger_allele_than_any_spanning_read = 0;
 
+    // Bins with a single spanning read count too. Matching clips only to bins with at least 2 spanning reads, so a stray
+    // spanning read can't absorb them, was measured on HG002 chr22 (2026-12-18): 184 calls changed, 54 closer to truth
+    // and 125 farther (net -42 exact), mostly by sending loci to the full genotyper.
     for (int soft_clipped_read_repeat_sequence_size : soft_clipped_read_repeat_sequence_sizes) {
         //
         std::vector<int> consistent_with_repeat_sequence_sizes;
@@ -1102,7 +1111,10 @@ bool processLocusFast(
     // The evidence for such an allele is in-repeat reads, which the full genotyper uses and this fast path doesn't:
     // without this check, expansions such as a 67-repeat ATXN3 allele were called homozygous for the normal allele.
     // In-repeat reads mean nothing, though, where the reference near the locus is itself a stretch of the motif
-    // longer than a read (e.g. a short locus inside a long VNTR), since every read from that stretch is one.
+    // longer than a read (e.g. a short locus inside a long VNTR), since every read from that stretch is one. This
+    // exemption also covers FGF14, whose reference is ~150 bp of GAA, so there only soft-clipped reads hand an
+    // expansion to the full genotyper. Dropping the exemption was measured on HG002 chr22 (2026-12-18): 378 calls
+    // changed, 16 closer to truth and 361 farther (net -307 exact), with no change on known pathogenic cases.
     if (hasEnoughInRepeatReadsForFullGenotyping(readPairs, locusMotif)) {
         const int64_t regionExtensionLength = params.heuristics().regionExtensionLength();
         const int64_t contigSize = reference.contigInfo().getContigSize(locusReferenceRegion.contigIndex());
@@ -1155,6 +1167,9 @@ bool processLocusFast(
 
     const AlleleCount alleleCount = determineExpectedAlleleCount(locusDescription.chromType(), params.sample().sex());
     const int maxAlleles = alleleCount == AlleleCount::kOne ? 1 : 2;
+    // The top 2 are taken before the stutter collapse below, so a 3rd allele is dropped when a stutter peak ranks 2nd.
+    // Removing stutter shadows from the whole list first, which promotes that allele, was measured on HG002 chr22
+    // (2026-12-18): 20 calls changed, 4 closer to truth and 16 farther (net -11 exact).
     std::vector<std::pair<int, int>> top_genotypes;
     size_t top_genotypes_count = std::min<size_t>(maxAlleles, allele_unit_votes_list.size());
     if (top_genotypes_count > 0) {
@@ -1667,11 +1682,10 @@ bool writeZeroCoverageRecord(
     {
         // extendFlanks=false builds the graph from the locus structure alone, skipping the
         // (~regionExtensionLength) reference flank reads. The repeat unit comes from the structure regex,
-        // so RepeatUnit and all other catalog-derived fields still match seeking's output exactly. This is
-        // only safe for single-region (single-repeat) loci — the same loci processLocusFast handles with
-        // extendFlanks=false. The flankless graph build is unsupported for multi-region loci (interruptions
-        // or multiple repeats) and corrupts the blueprint there, so those fall back to the flank-extending
-        // decode (a small reference read), which matches seeking exactly.
+        // so RepeatUnit and all other catalog-derived fields still match seeking's output exactly. It is used
+        // only for single-region (single-repeat) loci, as in processLocusFast. Multi-region loci
+        // (interruptions or multiple repeats) use the flank-extending decode (a small reference read), the
+        // same decode seeking uses.
         const bool extendFlanks = locusDescription.numReferenceRegions() != 1;
         LocusSpecification locusSpec
             = decodeLocusSpecification(locusDescription, reference, params.heuristics(), extendFlanks);

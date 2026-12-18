@@ -360,6 +360,7 @@ static list<Segment> trimSegments(const Path& hapPath, const list<Segment>& segm
             {
                 trimmedFeatures.back().label = featureIter->label->substr(static_cast<size_t>(-segmentPos), static_cast<size_t>(trimmedLen));
             }
+            segmentPos += featureIter->length;
             ++featureIter;
         }
 

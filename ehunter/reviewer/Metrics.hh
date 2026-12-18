@@ -27,6 +27,7 @@
 
 #include "core/CountTable.hh"
 #include "graphalign/GraphAlignment.hh"
+#include "locus/LocusFindings.hh"
 #include "locus/LocusSpecification.hh"
 #include "reviewer/Aligns.hh"
 
@@ -79,8 +80,10 @@ struct Metrics
     // Right flank depth (20 bp window) normalized by allele depth, per haplotype
     std::vector<double> rightFlankNormalizedDepth;
     // Count of high-quality unambiguous reads per haplotype
-    // High-quality: matchRate >= 0.9 (same threshold as overhang filtering)
-    // Unambiguous: fragment is consistent with only one haplotype (singlePath == true)
+    // High-quality: matchRate >= 0.9 (same threshold as overhang filtering), where matchRate is the read quality
+    // above (matched bases / read length)
+    // Unambiguous: fragment is consistent with only one haplotype (singlePath == true), or the variant's called
+    // genotype is homozygous or hemizygous
     std::vector<int> highQualityUnambiguousReads;
 };
 
@@ -88,6 +91,7 @@ using MetricsByVariant = std::vector<Metrics>;
 
 /// Calculate metrics for all variants in a locus
 /// @param locusSpec Locus specification
+/// @param findings Locus findings with the called genotype of each variant
 /// @param paths Haplotype paths
 /// @param fragById Map of fragments by ID
 /// @param fragAssignment Fragment origin assignment
@@ -95,6 +99,7 @@ using MetricsByVariant = std::vector<Metrics>;
 /// @return Metrics for each variant
 MetricsByVariant getMetrics(
     const LocusSpecification& locusSpec,
+    const LocusFindings& findings,
     const GraphPaths& paths,
     const FragById& fragById,
     const FragAssignment& fragAssignment,

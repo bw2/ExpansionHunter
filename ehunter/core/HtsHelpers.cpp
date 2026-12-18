@@ -60,7 +60,7 @@ static std::pair<std::string, std::string> splitPathAndUrlSuffix(const std::stri
     return {pathOrUrl.substr(0, suffixPos), pathOrUrl.substr(suffixPos)};
 }
 
-/* Open a local or remote .bai or .crai index file. This supports direct access to files in Google Storage or S3.
+/* Open a local or remote .bai, .csi or .crai index file. This supports direct access to files in Google Storage or S3.
  *
  * @param htsFilePtr pointer to an already open .bam or .cram file
  * @param htsFilePath path of the .bam or .cram file (may be a presigned URL with a query string)
@@ -78,10 +78,12 @@ hts_idx_t* openHtsIndex(htsFile* htsFilePtr, std::string htsFilePath, const std:
     // (e.g. an S3/GCS signature) is preserved unchanged when we manipulate the extension.
     const auto [pathComponent, urlSuffix] = splitPathAndUrlSuffix(htsFilePath);
 
+    // Attempts 1 and 2 don't log a miss (for a BAM; htslib's CRAM index loader always logs), since one is expected
+    // whenever the index uses another name. Attempt 3 reports the failure if nothing is found.
     // Attempt 1: append .bai/.crai to the full path (gives <file>.bam.bai / <file>.cram.crai).
     std::string indexFilePath = pathComponent + indexExt + urlSuffix;
     hts_idx_t* htsIndexPtr_ = sam_index_load3(
-        htsFilePtr, htsFilePath.c_str(), indexFilePath.c_str(), HTS_IDX_SAVE_REMOTE);
+        htsFilePtr, htsFilePath.c_str(), indexFilePath.c_str(), HTS_IDX_SAVE_REMOTE | HTS_IDX_SILENT_FAIL);
 
     if (!htsIndexPtr_)
     {
@@ -93,8 +95,15 @@ hts_idx_t* openHtsIndex(htsFile* htsFilePtr, std::string htsFilePath, const std:
         {
             indexFilePath = pathComponent.substr(0, pathComponent.size() - dataExt.size()) + indexExt + urlSuffix;
             htsIndexPtr_ = sam_index_load3(
-                htsFilePtr, htsFilePath.c_str(), indexFilePath.c_str(), HTS_IDX_SAVE_REMOTE);
+                htsFilePtr, htsFilePath.c_str(), indexFilePath.c_str(), HTS_IDX_SAVE_REMOTE | HTS_IDX_SILENT_FAIL);
         }
+    }
+
+    if (!htsIndexPtr_)
+    {
+        // Attempt 3: let htslib search for the index. Only its own search finds a .csi (<file>.bam.csi or
+        // <file>.csi); given an explicit index path, as above, it never looks for one.
+        htsIndexPtr_ = sam_index_load3(htsFilePtr, htsFilePath.c_str(), nullptr, HTS_IDX_SAVE_REMOTE);
     }
 
     return htsIndexPtr_;

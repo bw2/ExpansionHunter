@@ -20,8 +20,9 @@
 
 #pragma once
 
+// ExpansionHunter's copy of nlohmann/json (ehunter/thirdparty/json), shared to avoid bundling a second one
 // cppcheck-suppress missingInclude
-#include "nlohmann/json.hpp"
+#include "../../../json/json.hpp"
 
 #include "graphcore/Graph.hh"
 #include "graphcore/GraphReferenceMapping.hh"

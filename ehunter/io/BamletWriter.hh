@@ -54,6 +54,10 @@ public:
 
     virtual void initLocusSpec(const LocusSpecification& locusSpec);
 
+    /// Drops what initLocusSpec stored for a locus, whose alignments are then no longer written. Must not run
+    /// while write() for that locus is in progress, since write() uses the stored mapping after unlocking.
+    virtual void removeLocusSpec(const std::string& locusId);
+
     void write(
         const std::string& locusId, const std::string& fragmentName, const std::string& query, bool isFirstMate,
         bool isReversed, bool isMateReversed, const graphtools::GraphAlignment& alignment) override;
@@ -73,12 +77,14 @@ public:
         const std::string& bamletPath, const ReferenceContigInfo& contigInfo, const RegionCatalog& regionCatalog);
     ~BamletWriterImpl() override;
 
-    // Join the writer thread and rethrow any exception it captured (e.g. a failed bam_write1). Must be
-    // called once after all write()s are done, on a path where throwing is allowed — the destructor cannot
-    // rethrow because destructors are implicitly noexcept (rethrowing there would call std::terminate).
+    // Join the writer thread and rethrow any exception it captured (e.g. a failed bam_write1), then close the
+    // file, throwing if that fails. Must be called once after all write()s are done, on a path where throwing
+    // is allowed — the destructor cannot rethrow because destructors are implicitly noexcept (rethrowing there
+    // would call std::terminate).
     void finish() override;
 
     void initLocusSpec(const LocusSpecification& locusSpec) override;
+    void removeLocusSpec(const std::string& locusId) override;
 
     /// Thread safe
     void write(
@@ -108,9 +114,9 @@ private:
 
     ConcurrentQueue<bam1_t*> writeQueue_;
     std::thread writeThread_;
-    // Captures any exception thrown on writeThread_ so it can be re-raised on the main thread in the
-    // destructor; an exception escaping the thread's top-level function would otherwise call std::terminate.
-    // Written only by writeThread_ and read by the destructor after join(), so no synchronization is needed.
+    // Captures the first failure on writeThread_ so it can be re-raised on the main thread by finish(); an
+    // exception escaping the thread's top-level function would otherwise call std::terminate.
+    // Used only by writeThread_ until join(), so no synchronization is needed.
     std::exception_ptr writeThreadException_;
 };
 

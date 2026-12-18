@@ -156,6 +156,15 @@ bool HtsFileStreamer::isStreamingAlignedReads() const
     return status_ != Status::kFinishedStreaming && currentReadContigId() != -1;
 }
 
+bool HtsFileStreamer::isCoordinateSorted() const
+{
+    kstring_t sortOrder = KS_INITIALIZE;
+    const bool isSorted
+        = sam_hdr_find_tag_hd(htsHeaderPtr_, "SO", &sortOrder) == 0 && std::string(ks_str(&sortOrder)) == "coordinate";
+    ks_free(&sortOrder);
+    return isSorted;
+}
+
 Read HtsFileStreamer::decodeRead() const { return htshelpers::decodeRead(htsAlignmentPtr_); }
 
 Read HtsFileStreamer::decodeRead(LinearAlignmentStats& alignmentStats) const

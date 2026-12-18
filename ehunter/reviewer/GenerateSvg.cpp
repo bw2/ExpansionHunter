@@ -130,7 +130,12 @@ static void drawText(ofstream& out, int x, int y, int width, int height, const s
     const int letterWidth = width / static_cast<int>(text.length());
     for (size_t letterIndex = 0; letterIndex != text.length(); ++letterIndex)
     {
-        drawLetter(out, x + letterWidth * static_cast<int>(letterIndex), y, letterWidth, height, text[letterIndex]);
+        // A blank letter draws nothing, and reads label every matched base with one, so writing these <text>
+        // elements made up most of each SVG's size
+        if (text[letterIndex] != ' ')
+        {
+            drawLetter(out, x + letterWidth * static_cast<int>(letterIndex), y, letterWidth, height, text[letterIndex]);
+        }
     }
 }
 

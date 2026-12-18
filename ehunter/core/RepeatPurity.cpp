@@ -22,6 +22,8 @@
 #include <cctype>
 #include <cstddef>
 
+#include "graphutils/BaseMatching.hh"
+
 namespace ehunter
 {
 
@@ -37,9 +39,8 @@ RepeatSequencePurity computeRepeatSequencePurity(const std::string& sequence, co
     result.totalBases = static_cast<long>(sequence.length());
     for (std::size_t index = 0; index < sequence.length(); ++index)
     {
-        const char seqBase = static_cast<char>(std::toupper(static_cast<unsigned char>(sequence[index])));
         const char motifBase = static_cast<char>(std::toupper(static_cast<unsigned char>(motif[index % motifLength])));
-        if (seqBase == motifBase)
+        if (graphtools::checkIfReferenceBaseMatchesQueryBase(motifBase, sequence[index]))
         {
             ++result.matchedBases;
         }

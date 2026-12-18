@@ -27,13 +27,14 @@ namespace ehunter
 // Result of comparing a sequence against a perfect consecutive repeat sequence of a motif.
 struct RepeatSequencePurity
 {
-    long matchedBases = 0; // bases of `sequence` equal to the motif base at the same (mod-length) phase
+    long matchedBases = 0; // bases of `sequence` matching the motif base at the same (mod-length) phase
     long totalBases = 0;   // length of `sequence`
 };
 
 // Count how many bases of `sequence` match a perfect consecutive repeat sequence of `motif` anchored at sequence[0]
-// (i.e. sequence[i] is compared to motif[i % motif.length()]). Both sides are upper-cased, so
-// soft-masked (lowercase) reference still matches; an 'N' counts as a mismatch. Returns {0, 0}
+// (i.e. sequence[i] is compared to motif[i % motif.length()]). The motif may contain IUPAC codes (e.g. AARRG at RFC1,
+// GCN at PHOX2B), which match every base they stand for. Case is ignored, so soft-masked (lowercase) reference still
+// matches; a base of `sequence` other than A, C, G or T (e.g. 'N') never matches. Returns {0, 0}
 // when `motif` is empty. The caller's purity is matchedBases / totalBases.
 //
 // This is a flat, gap-free comparison: a single indel relative to the motif shifts the phase for

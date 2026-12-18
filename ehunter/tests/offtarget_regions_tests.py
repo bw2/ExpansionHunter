@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import unittest
 
-from resume_tests import find_binary
+from resume_tests import find_binary, read_processed_loci
 
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -48,9 +48,6 @@ class OfftargetRegionsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = find_binary()
-        print(f"\nTesting binary: {cls.binary}")
-        if cls.binary is None:
-            raise unittest.SkipTest("no ExpansionHunter binary found under ehunter/build*/")
 
     def setUp(self):
         self.work_dir = tempfile.mkdtemp(prefix="eh_offtarget_regions_test_")
@@ -154,8 +151,9 @@ class OfftargetRegionsTest(unittest.TestCase):
     def test_resumed_run_matches_seeking_for_locus_with_offtarget_regions(self):
         expected_record = self.locus_results(self.run_eh("seeking", ["--analysis-mode", "seeking"]))[OFFTARGET_LOCUS_ID]
         resume_args = ["--analysis-mode", "optimized-streaming", "--resume"]
-        # The catalog is sorted by position, so C9LIKE (chr1) is the first locus checkpointed.
-        self.run_eh("resumed", resume_args + ["--internal-abort-after-loci", "1"], expect_success=False)
+        aborted_prefix = self.run_eh("resumed", resume_args + ["--internal-abort-after-loci", "1"], expect_success=False)
+        # A run that wasn't aborted would have finished and removed its processed-loci list
+        self.assertEqual(len(read_processed_loci(aborted_prefix)), 1)
         prefix = self.run_eh("resumed", resume_args)
         self.assertEqual(expected_record, self.locus_results(prefix)[OFFTARGET_LOCUS_ID])
 

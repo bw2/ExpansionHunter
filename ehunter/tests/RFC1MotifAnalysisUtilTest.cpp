@@ -44,6 +44,14 @@ TEST(RFC1MotifAnalysisTests, MinRotationTest)
     EXPECT_EQ("GGGGT", getMinRotation("GGGGT"));
 }
 
+// Regression: glibc's isupper returns 256 for true, which truncated to 0 and made every base low quality on Linux
+TEST(RFC1MotifAnalysisTests, GetBinaryQuals_UppercaseIsOneLowercaseIsZero)
+{
+    const std::vector<uint8_t> expected { 1, 0, 1, 0, 1, 1, 0, 0 };
+    EXPECT_EQ(expected, getBinaryQuals("AaCcGTgt"));
+    EXPECT_TRUE(getBinaryQuals("").empty());
+}
+
 TEST(RFC1MotifAnalysisTests, FindUsableBaseRange_Test)
 {
     // Test fwd orientation

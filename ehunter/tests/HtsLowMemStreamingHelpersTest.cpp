@@ -162,6 +162,18 @@ TEST(ProcessRead, ImpureSpanningReadRepeatPurityCountsMismatch)
     EXPECT_EQ(5, result.matched_bases_within_repeat);
 }
 
+// ReadRepeatPurity at a locus with an IUPAC catalog motif (PHOX2B's GCN): every base matches the N.
+TEST(ProcessRead, SpanningReadRepeatPurityMatchesIupacMotif)
+{
+    const std::string sequence = std::string(10, 'T') + "GCAGCCGCG" + std::string(11, 'T');
+    FullRead read = makeRead(sequence, /*pos=*/90, {cigarOp(30, BAM_CMATCH)});
+
+    FastReadAnalysisResult result = processRead(read, /*locus_start=*/100, /*locus_end=*/109, "GCN");
+
+    EXPECT_EQ(9, result.repeat_read_bases);
+    EXPECT_EQ(9, result.matched_bases_within_repeat);
+}
+
 // Consensus tract: a clean spanning read with a single M op. Read [90, 140) with 50M; locus
 // [100, 130). Both locus edges fall inside the M op, so the tract is read-seq [10, 40) -- the
 // 30 bases the read carries between the locus edges -- and it equals the vote size.

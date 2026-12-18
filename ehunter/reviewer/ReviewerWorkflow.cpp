@@ -187,9 +187,8 @@ std::optional<ReviewerContext> runReviewerWorkflow(
 
     spdlog::debug("REViewer workflow: Processing locus {}", locusId);
 
-    // Check that the locus has at most one repeat variant.
     // Consensus building with multiple repeat variants would produce a mixed consensus
-    // that doesn't correspond to any single variant.
+    // that doesn't correspond to any single variant, so it is skipped for such loci.
     int repeatVariantCount = 0;
     for (const auto& variantSpec : locusSpec.variantSpecs())
     {
@@ -200,7 +199,7 @@ std::optional<ReviewerContext> runReviewerWorkflow(
     }
     if (buildConsensus && repeatVariantCount > 1)
     {
-        spdlog::warn("REViewer workflow: Locus {} has {} repeat variants; consensus building only supports single repeat variant loci",
+        spdlog::warn("REViewer workflow: Locus {} has {} repeat variants; skipping consensus building, which only supports single repeat variant loci",
                      locusId, repeatVariantCount);
     }
 
@@ -243,8 +242,11 @@ std::optional<ReviewerContext> runReviewerWorkflow(
     }
     spdlog::debug("REViewer workflow: Generated {} candidate diplotypes", candidateDiplotypes.size());
 
-    // Score diplotypes by alignment support
-    auto scoredDiplotypes = scoreDiplotypes(fragById, candidateDiplotypes);
+    // Score diplotypes by alignment support. A lone candidate, as at every single-repeat locus, gets an unused
+    // placeholder score instead, since scoring it would project every fragment onto it only to rank it against nothing.
+    const ScoredDiplotypes scoredDiplotypes = candidateDiplotypes.size() == 1
+        ? ScoredDiplotypes { { candidateDiplotypes.front(), 0 } }
+        : scoreDiplotypes(fragById, candidateDiplotypes);
     const DiplotypeChoiceSupport diplotypeChoiceSupport = compareTopTwoDiplotypes(fragById, scoredDiplotypes);
     auto topDiplotype = scoredDiplotypes.front().first;
     spdlog::debug("REViewer workflow: Top diplotype has {} haplotype paths", topDiplotype.size());
@@ -280,9 +282,10 @@ std::optional<ReviewerContext> runReviewerWorkflow(
 
     // Build consensus sequences from anchor reads using the same alignment selection as visualization.
     // Skipped (leaving an empty ConsensusResult) when consensus output is disabled via
-    // --dont-output-consensus-sequences, since SVG visualization does not depend on the consensus.
+    // --dont-output-consensus-sequences, since SVG visualization does not depend on the consensus,
+    // and at loci with more than one repeat variant (see above).
     ConsensusResult consensusResult;
-    if (buildConsensus)
+    if (buildConsensus && repeatVariantCount <= 1)
     {
         consensusResult = buildConsensusFromAnchors(topDiplotype, fragById, fragPathAlignsById, fragAssignment);
         spdlog::debug("REViewer workflow: Built consensus from {} anchors ({} total fragments)",

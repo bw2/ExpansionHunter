@@ -6,8 +6,8 @@
 #   IN_FILE  - the binary file to embed
 #   OUT_FILE - the .cpp file to generate
 #
-# An empty IN_FILE (the checked-in placeholder, before the trained model exists)
-# produces a zero-length array so loadEmbeddedGenotypeQualityModel() returns null.
+# An empty IN_FILE produces a zero-length array, for which
+# loadEmbeddedGenotypeQualityModel() returns null (no embedded model).
 
 file(READ "${IN_FILE}" hex HEX)
 string(LENGTH "${hex}" hexLength)

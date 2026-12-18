@@ -67,7 +67,9 @@ double FragLogliks::computeLoglik(const StrAlign& readAlign, const StrAlign& mat
 {
     const int64_t numPossibleStarts
         = static_cast<int64_t>(alleleMotifCount) * static_cast<int64_t>(motifLen_) + fragLen_ + 1;
-    const int64_t numPossibleOrigins = numPossibleStarts * numPossibleStarts / 2;
+    // At least 1: a single possible start (a 0-copy allele with a fragment length of 0) would otherwise give 0 origins
+    // and a log-likelihood of +Inf
+    const int64_t numPossibleOrigins = std::max<int64_t>(1, numPossibleStarts * numPossibleStarts / 2);
     int64_t numOriginsForThisFrag = 1;
 
     if (readAlign.type() != StrAlign::Type::kInRepeat && mateAlign.type() == StrAlign::Type::kInRepeat)

@@ -20,7 +20,8 @@
 
 #include <iostream>
 
-#include "nlohmann/json.hpp"
+// ExpansionHunter's copy of nlohmann/json (ehunter/thirdparty/json), shared to avoid bundling a second one
+#include "../../json/json.hpp"
 #include "gtest/gtest.h"
 
 #include "graphcore/Graph.hh"

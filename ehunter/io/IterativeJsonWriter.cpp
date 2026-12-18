@@ -25,28 +25,17 @@
 #include <cerrno>
 #include <cstring>
 #include <exception>
-#include <iomanip>
 #include <iostream>
 #include <stdexcept>
-#include <vector>
 
-#include <boost/algorithm/string/join.hpp>
 #include <boost/filesystem.hpp>
-#include <boost/optional.hpp>
 
 #include "core/Common.hh"
-#include "core/ReadSupportCalculator.hh"
-#include "genotype_quality/GenotypeQualityModel.hh"
 
 namespace ehunter
 {
 
-using std::map;
-using std::string;
 using Json = nlohmann::json;
-using boost::optional;
-using std::to_string;
-using std::vector;
 
 // Position just past `literal` if `jsonString` has it at `position` (after any spaces), else npos.
 static size_t matchAfterSpaces(const std::string& jsonString, size_t position, const char* literal)
@@ -76,7 +65,8 @@ static size_t matchDigits(const std::string& jsonString, size_t position)
 
 // Puts each MotifComposition count object, which dump(2) spreads over four lines, on one line:
 // { "count": 143, "reads": 26 }. Nothing else in a locus record has this shape. A plain scan rather than a
-// std::regex, which costs several percent of the run time when applied to every locus record.
+// std::regex, which costs several percent of the run time when applied to every locus record. JsonWriter (seeking
+// mode) does not do this, so its count objects stay spread over four lines.
 static std::string inlineMotifCountObjects(const std::string& jsonString)
 {
     if (jsonString.find("\"count\": ") == std::string::npos)
@@ -190,53 +180,11 @@ static std::string indentNewlines(const std::string& input)
 }
 
 void IterativeJsonWriter::addRecord(const LocusSpecification& locusSpec, const LocusFindings& locusFindings) {
-	const std::string& locusId(locusSpec.locusId());
-
-    Json locusRecord;
-
-    // Copy extra annotation fields from input catalog first (if enabled),
-    // so computed values take precedence in case of field name collisions
-    if (copyCatalogFields_ && locusSpec.extraFields().has_value())
-    {
-        const nlohmann::json& extraFields = locusSpec.extraFields().value();
-        for (auto it = extraFields.begin(); it != extraFields.end(); ++it)
-        {
-            locusRecord[it.key()] = it.value();
-        }
-    }
-
-    locusRecord["LocusId"] = locusId;
-    // See JsonWriter::write -- the emitted field and the model's `coverage` feature share one value.
-    const double locusCoverage = std::round(locusFindings.stats.depth() * 100) / 100.0;
-    locusRecord["Coverage"] = locusCoverage;
-    locusRecord["ReadLength"] = locusFindings.stats.meanReadLength();
-    locusRecord["FragmentLength"] = locusFindings.stats.meanFragLength();
-    locusRecord["AlleleCount"] = static_cast<int>(locusFindings.stats.alleleCount());
-
-    Json variantRecords;
-    for (const auto& variantIdAndFindings : locusFindings.findingsForEachVariant)
-    {
-        const string& variantId = variantIdAndFindings.first;
-        const VariantSpecification& variantSpec = locusSpec.getVariantSpecById(variantId);
-
-        VariantJsonWriter variantWriter(contigInfo_, locusSpec, variantSpec, qualityModel_, locusCoverage);
-        variantIdAndFindings.second->accept(&variantWriter);
-        variantRecords[variantId] = variantWriter.record();
-    }
-
-    if (!variantRecords.empty())
-    {
-        locusRecord["Variants"] = variantRecords;
-    }
-    if (locusFindings.repeatAllelePhasing)
-    {
-        locusRecord["RepeatAllelePhasing"] = encodeRepeatAllelePhasing(*locusFindings.repeatAllelePhasing);
-    }
-
-    std::string jsonString = indentNewlines(inlineMotifCountObjects(locusRecord.dump(2)));
+    std::string jsonString = indentNewlines(inlineMotifCountObjects(
+        buildLocusRecord(contigInfo_, locusSpec, locusFindings, copyCatalogFields_, qualityModel_).dump(2)));
     if (!firstRecord_)
         outStream_ << ", ";
-    outStream_ << "\n    " << Json(locusId).dump() << ": " << jsonString;
+    outStream_ << "\n    " << Json(locusSpec.locusId()).dump() << ": " << jsonString;
 
     firstRecord_ = false;
 }

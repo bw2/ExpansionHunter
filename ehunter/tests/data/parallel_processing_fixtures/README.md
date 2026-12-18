@@ -25,6 +25,7 @@ the same bytes.
 | `reads.cram` (+ `.crai`) | The same reads as CRAM against `reference.fa`. |
 | `make_fixture.py` | The generator (kept in-tree so the data is reproducible / auditable). |
 | `reads_cram31.cram` (+ `.crai`) | The same reads as CRAM 3.1 in one slice, with seeded random-walk base qualities so that htslib compresses them with rANS 32x16 order-1, whose decoder overflowed the 512 KB stack of a macOS `std::thread`. Read by `cram31_tests.py`; written by `make_cram31_fixture.py` (run it on its own, since it reads `reads.bam`). |
+| `reads_missing_mates.bam` (+ `.bai`) | `reads.bam` with one read of some pairs left out (nearby, far-away and cross-contig mates, some missing only at the end of the file), as in a region-subset or MAPQ-filtered file. Read by `missing_mates_tests.py`; written by `make_missing_mates_fixture.py` (run it on its own, since it reads `reads.bam`). |
 
 ## Contig → locus → scenario
 

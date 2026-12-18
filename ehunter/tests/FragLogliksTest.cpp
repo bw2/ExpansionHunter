@@ -109,3 +109,15 @@ TEST(ReadLogliks, IrrPairLoglikIsSymmetricInReadAndMate)
             << "alleleSize=" << alleleSize;
     }
 }
+
+TEST(ReadLogliks, ZeroCopyAlleleWithZeroFragLenIsFinite)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(C)*ATGTCG"));
+    AlignMatrix alignMatrix(1);
+    // The mate reaches the repeat, so the pair is added along with the read that skips it
+    alignMatrix.add(decodeGraphAlignment(3, "0[3M]2[4M]", &graph), decodeGraphAlignment(0, "1[1M]2[4M]", &graph));
+
+    // alleleMotifCount * motifLen + fragLen + 1 = 1 possible start
+    FragLogliks logliks(/*motifLen=*/1, /*readLen=*/7, /*fragLen=*/0, &alignMatrix);
+    EXPECT_TRUE(std::isfinite(logliks.getLoglik(0, 0)));
+}

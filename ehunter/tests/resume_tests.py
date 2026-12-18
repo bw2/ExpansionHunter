@@ -23,6 +23,7 @@ import unittest
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 EHUNTER_DIR = os.path.dirname(TESTS_DIR)
+REPO_DIR = os.path.dirname(EHUNTER_DIR)
 FIXTURE_DIR = os.path.join(TESTS_DIR, "data", "parallel_processing_fixtures")
 
 
@@ -42,34 +43,55 @@ def is_sanitizer_build(binary_path):
 
 
 def binary_candidates():
-    """Returns the ExpansionHunter binaries to consider, best first.
+    """Returns the ExpansionHunter binaries to consider when $EH_BINARY isn't set, newest first.
 
-    $EH_BINARY wins when it is set. Otherwise every ehunter/build*/ExpansionHunter is considered,
-    since this repo keeps several build directories side by side, newest first so a fresh build
-    beats a stale one.
+    Every ehunter/build*/ExpansionHunter is considered, since this repo keeps several build
+    directories side by side, and so are the superbuild's build/install/bin/ExpansionHunter and its
+    build directory's copy, which an incremental build can leave newer than the installed one. Newest
+    first, so that a fresh build beats a stale one.
     """
-    if os.environ.get("EH_BINARY"):
-        return [os.environ["EH_BINARY"]]
-    paths = glob.glob(os.path.join(EHUNTER_DIR, "build*", "ExpansionHunter"))
+    paths = (glob.glob(os.path.join(EHUNTER_DIR, "build*", "ExpansionHunter"))
+             + glob.glob(os.path.join(REPO_DIR, "build", "install", "bin", "ExpansionHunter"))
+             + glob.glob(os.path.join(REPO_DIR, "build", "ehunter-prefix", "src", "ehunter-build", "ExpansionHunter")))
     return sorted(paths, key=os.path.getmtime, reverse=True)
 
 
-def find_binary():
-    """Returns the newest non-sanitizer binary that supports --resume, or None.
+def supports_resume(path):
+    help_text = subprocess.run([path, "--help"], capture_output=True, text=True)
+    return "--resume" in help_text.stdout + help_text.stderr
 
-    The --resume check matters because a stale binary from an older build directory would
-    otherwise be picked up and fail every test with an unhelpful "unrecognised option" error.
+
+def find_binary():
+    """Returns the ExpansionHunter binary for the end-to-end tests to run, after printing it.
+
+    That is $EH_BINARY if it is set, and otherwise the newest non-sanitizer binary that supports
+    --resume. The --resume check matters because a stale binary from an older build directory would
+    otherwise be picked up and fail every test with an unhelpful "unrecognised option" error. The
+    binary is printed because several build directories coexist here and silently testing the
+    wrong binary would make every result meaningless.
+
+    Raises:
+        RuntimeError: if $EH_BINARY is set but isn't an executable file or doesn't support
+            --resume. A binary named explicitly that can't be tested is a mistake to report, not a
+            reason to skip the tests.
+        unittest.SkipTest: if $EH_BINARY isn't set and no binary qualifies.
     """
-    explicit = bool(os.environ.get("EH_BINARY"))
-    for path in binary_candidates():
-        if not (os.path.exists(path) and os.access(path, os.X_OK)):
-            continue
-        if not explicit and is_sanitizer_build(path):
-            continue
-        help_text = subprocess.run([path, "--help"], capture_output=True, text=True)
-        if "--resume" in help_text.stdout + help_text.stderr:
-            return path
-    return None
+    explicit_binary = os.environ.get("EH_BINARY")
+    if explicit_binary:
+        if not (os.path.isfile(explicit_binary) and os.access(explicit_binary, os.X_OK)):
+            raise RuntimeError(f"EH_BINARY={explicit_binary} is not an executable file")
+        if not supports_resume(explicit_binary):
+            raise RuntimeError(f"EH_BINARY={explicit_binary} doesn't support --resume")
+    binary = explicit_binary or next(
+        (path for path in binary_candidates()
+         if os.access(path, os.X_OK) and not is_sanitizer_build(path) and supports_resume(path)),
+        None)
+    if binary is None:
+        raise unittest.SkipTest(
+            "no ExpansionHunter binary supporting --resume found; looked at "
+            + (", ".join(binary_candidates()) or "(nothing)"))
+    print(f"\nTesting binary: {binary}")
+    return binary
 
 
 def read_maybe_gzipped(path):
@@ -125,13 +147,6 @@ class ResumeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = find_binary()
-        # Printed because several build directories coexist here and silently testing the wrong
-        # binary would make every result meaningless.
-        print(f"\nTesting binary: {cls.binary}")
-        if cls.binary is None:
-            raise unittest.SkipTest(
-                "no ExpansionHunter binary supporting --resume found; looked at "
-                + (", ".join(binary_candidates()) or "(nothing)"))
 
     def setUp(self):
         self.work_dir = tempfile.mkdtemp(prefix="eh_resume_test_")
@@ -160,10 +175,18 @@ class ResumeTest(unittest.TestCase):
         suffix = ".gz" if "-z" in extra_args else ""
         return output_body(prefix + ".json" + suffix), read_maybe_gzipped(prefix + ".vcf" + suffix)
 
+    def run_until_aborted(self, prefix, abort_after, extra_args=()):
+        """Runs with --resume until abort_after loci are checkpointed, and checks that the run was
+        aborted then: it exited with the abort hook's code 137 and its processed-loci list holds abort_after loci."""
+        result = self.run_eh(prefix, list(extra_args) + ["--resume", "--internal-abort-after-loci", str(abort_after)],
+                             expect_success=False)
+        self.assertEqual(result.returncode, 137,
+                         f"--internal-abort-after-loci {abort_after} didn't abort the run:\n{result.stderr}")
+        self.assertEqual(len(read_processed_loci(prefix)), abort_after)
+
     def interrupt_and_resume(self, prefix, abort_after, extra_args=()):
         """Runs until abort_after loci are checkpointed, then resumes to completion."""
-        self.run_eh(prefix, list(extra_args) + ["--resume", "--internal-abort-after-loci", str(abort_after)],
-                    expect_success=False)
+        self.run_until_aborted(prefix, abort_after, extra_args)
         return self.run_eh(prefix, list(extra_args) + ["--resume"])
 
     def assert_matches_baseline(self, prefix, extra_args=()):
@@ -205,7 +228,7 @@ class ResumeTest(unittest.TestCase):
         # remembered as finished anyway, or every resume would genotype them again.
         args = ["--threads", "2", "--skip-hom-ref"]
         prefix = os.path.join(self.work_dir, "skip_hom_ref")
-        self.run_eh(prefix, args + ["--resume", "--internal-abort-after-loci", "2"], expect_success=False)
+        self.run_until_aborted(prefix, 2, args)
         finished = read_processed_loci(prefix)
         self.assertEqual(len(finished), 2)
 
@@ -221,8 +244,7 @@ class ResumeTest(unittest.TestCase):
         for first, second in ((3, 2), (3, 1), (1, 3)):
             with self.subTest(first=first, second=second):
                 prefix = os.path.join(self.work_dir, f"threads_{first}_then_{second}")
-                self.run_eh(prefix, ["--threads", str(first), "--resume", "--internal-abort-after-loci", "2"],
-                            expect_success=False)
+                self.run_until_aborted(prefix, 2, ["--threads", str(first)])
                 self.run_eh(prefix, ["--threads", str(second), "--resume"])
                 self.assert_matches_baseline(prefix)
                 self.assert_no_leftover_files(prefix)
@@ -231,8 +253,7 @@ class ResumeTest(unittest.TestCase):
         # The temp files are uncompressed either way and -z only affects the final merge, so -z may
         # differ between the interrupted run and its resume.
         prefix = os.path.join(self.work_dir, "compression_changed")
-        self.run_eh(prefix, ["--threads", "2", "--resume", "--internal-abort-after-loci", "2"],
-                    expect_success=False)
+        self.run_until_aborted(prefix, 2, ["--threads", "2"])
         self.run_eh(prefix, ["--threads", "2", "-z", "--resume"])
         self.assert_matches_baseline(prefix, ["--threads", "2", "-z"])
         self.assert_no_leftover_files(prefix)
@@ -259,8 +280,7 @@ class ResumeTest(unittest.TestCase):
         for keep_fraction in (0.4, 0.7, 0.95):
             with self.subTest(keep_fraction=keep_fraction):
                 prefix = os.path.join(self.work_dir, f"truncated_{keep_fraction}")
-                self.run_eh(prefix, ["--threads", "2", "--resume", "--internal-abort-after-loci", "3"],
-                            expect_success=False)
+                self.run_until_aborted(prefix, 3, ["--threads", "2"])
                 temp_file = last_finished_contig_json(prefix)
                 with open(temp_file, "rb") as f:
                     content = f.read()
@@ -275,8 +295,7 @@ class ResumeTest(unittest.TestCase):
         # second one must not leave the locus counted as finished, or that variant would silently
         # be missing from the final output.
         prefix = os.path.join(self.work_dir, "multi_variant")
-        self.run_eh(prefix, ["--threads", "1", "--resume", "--internal-abort-after-loci", "4"],
-                    expect_success=False)
+        self.run_until_aborted(prefix, 4, ["--threads", "1"])
 
         chr4_temps = [p for p in glob.glob(prefix + ".contig*.vcf") if "\nchr4\t" in read_maybe_gzipped(p)]
         self.assertEqual(len(chr4_temps), 1, "expected one temp VCF holding CHR4_MULTI's lines")
@@ -299,8 +318,7 @@ class ResumeTest(unittest.TestCase):
             with self.subTest(compressed=compress):
                 args = ["--threads", "1"] + (["-z"] if compress else [])
                 prefix = os.path.join(self.work_dir, f"progress_{int(compress)}")
-                self.run_eh(prefix, args + ["--resume", "--internal-abort-after-loci", "3"],
-                            expect_success=False)
+                self.run_until_aborted(prefix, 3, args)
                 finished = read_processed_loci(prefix)
 
                 temp_file = last_finished_contig_json(prefix)
@@ -316,8 +334,7 @@ class ResumeTest(unittest.TestCase):
 
     def test_a_checkpoint_from_a_different_run_is_rejected(self):
         prefix = os.path.join(self.work_dir, "mismatch")
-        self.run_eh(prefix, ["--threads", "2", "--resume", "--internal-abort-after-loci", "2"],
-                    expect_success=False)
+        self.run_until_aborted(prefix, 2, ["--threads", "2"])
 
         other_catalog = os.path.join(self.work_dir, "other_catalog.json")
         shutil.copy(os.path.join(FIXTURE_DIR, "variant_catalog.json"), other_catalog)
@@ -339,8 +356,7 @@ class ResumeTest(unittest.TestCase):
 
     def test_an_unreadable_checkpoint_starts_over(self):
         prefix = os.path.join(self.work_dir, "corrupt")
-        self.run_eh(prefix, ["--threads", "2", "--resume", "--internal-abort-after-loci", "2"],
-                    expect_success=False)
+        self.run_until_aborted(prefix, 2, ["--threads", "2"])
         with open(prefix + ".processed_loci.txt", "w") as f:
             f.write("this is not a processed-loci list\n")
 

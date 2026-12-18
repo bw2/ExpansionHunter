@@ -47,6 +47,8 @@ namespace ehunter
 
 void BamletWriter::initLocusSpec([[maybe_unused]] const LocusSpecification& locusSpec) {}
 
+void BamletWriter::removeLocusSpec([[maybe_unused]] const std::string& locusId) {}
+
 void BamletWriter::write(
     [[maybe_unused]] const std::string& locusId,
     [[maybe_unused]] const std::string& fragmentName,
@@ -121,6 +123,12 @@ void BamletWriterImpl::initLocusSpec(const LocusSpecification& locusSpec)
     graphReferenceMappings_.emplace(locusSpec.locusId(), graphReferenceMapping);
 }
 
+void BamletWriterImpl::removeLocusSpec(const std::string& locusId)
+{
+    std::lock_guard<std::mutex> lock(graphReferenceMappingsMutex_);
+    graphReferenceMappings_.erase(locusId);
+}
+
 void BamletWriterImpl::finish()
 {
     // Drain and join the writer thread (idempotent: the destructor checks joinable() so a second
@@ -139,6 +147,17 @@ void BamletWriterImpl::finish()
         std::exception_ptr captured = writeThreadException_;
         writeThreadException_ = nullptr;
         std::rethrow_exception(captured);
+    }
+
+    // Close here rather than in the destructor, whose hts_close result would be lost: closing writes the last
+    // BGZF block and the EOF marker, so a failure (e.g. a full disk) leaves a truncated bamlet.
+    if (filePtr_)
+    {
+        const string bamletPath = filePtr_->fn;
+        if (hts_close(filePtr_.release()) != 0)
+        {
+            throw std::runtime_error("Failed to finish writing bamlet output file " + bamletPath);
+        }
     }
 }
 
@@ -304,6 +323,9 @@ void BamletWriterImpl::write(
     memcpy(htsAlignmentPtr->data, fragmentName.c_str(), htsAlignmentPtr->core.l_qname); // first set qname
 
     uint8_t* htsSequencePtr = bam_get_seq(htsAlignmentPtr);
+    // bam1_seq_seti keeps the other base in each byte, so start from zeros: otherwise an odd-length read's last
+    // byte keeps an uninitialized low nibble from the realloc above, and the bamlet's bytes aren't reproducible.
+    memset(htsSequencePtr, 0, (htsAlignmentPtr->core.l_qseq + 1) / 2);
     for (int index = 0; index < htsAlignmentPtr->core.l_qseq; ++index)
     {
         bam1_seq_seti(htsSequencePtr, index, seq_nt16_table[(unsigned char)query[index]]);
@@ -331,7 +353,7 @@ void BamletWriterImpl::write(
 void BamletWriterImpl::writeHtsAlignments()
 {
     // An exception escaping this function (the writer thread's top-level routine) would call
-    // std::terminate, so capture it and let the destructor re-raise it on the main thread.
+    // std::terminate, so capture it for finish() to re-raise on the main thread.
     try
     {
         bam1_t* htsAlignmentPtr(nullptr);
@@ -342,9 +364,11 @@ void BamletWriterImpl::writeHtsAlignments()
                 return;
             // bam_write1 returns the number of bytes written (>0) on success and a negative value on
             // failure; it never returns 0, so the error must be detected with `< 0`.
-            if (bam_write1(filePtr_->fp.bgzf, htsAlignmentPtr) < 0)
+            // After a failure, keep popping and freeing records without writing them until finish(), rather than
+            // leaving the records that worker threads go on queuing to pile up. finish() reports the first error.
+            if (!writeThreadException_ && bam_write1(filePtr_->fp.bgzf, htsAlignmentPtr) < 0)
             {
-                throw std::logic_error("Cannot write alignment");
+                writeThreadException_ = std::make_exception_ptr(std::logic_error("Cannot write alignment"));
             }
             bam_destroy1(htsAlignmentPtr);
         }

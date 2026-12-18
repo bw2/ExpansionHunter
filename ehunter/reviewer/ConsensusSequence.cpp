@@ -544,7 +544,8 @@ RepeatAlignedBases extractRepeatAlignedBases(
     const auto& alignNodeIds = projectedAlign.path().nodeIds();
     const auto& alignments = projectedAlign.alignments();
 
-    // Default quality weight (Q20 equivalent, as base qualities aren't readily available)
+    // Every base gets the same weight, the accuracy of a Q20 base. Reads keep no base qualities, only each base's case
+    // (lower case for Q <= 20, see htshelpers::decodeRead, so Q20 bases count as low quality), which isn't used here.
     constexpr double defaultQualityWeight = 0.99;
 
     // Track our position on the haplotype path and in the read sequence.

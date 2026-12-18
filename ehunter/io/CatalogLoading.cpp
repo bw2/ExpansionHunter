@@ -121,7 +121,7 @@ static VariantTypeFromUser decodeVariantTypeFromUser(const string& encoding)
     }
 }
 
-static PlotThresholdAppliedTo decodePlotThresholdAppliedTo(const string& encoding)
+PlotThresholdAppliedTo decodePlotThresholdAppliedTo(const string& encoding)
 {
     if (encoding == "ShortAllele")
     {
@@ -134,7 +134,7 @@ static PlotThresholdAppliedTo decodePlotThresholdAppliedTo(const string& encodin
     throw std::logic_error("PlotReadVisualization 'If' field must be 'ShortAllele' or 'LongAllele', got: " + encoding);
 }
 
-static PlotThresholdComparisonOp decodePlotThresholdComparisonOp(const string& encoding)
+PlotThresholdComparisonOp decodePlotThresholdComparisonOp(const string& encoding)
 {
     if (encoding == "<")
     {
@@ -161,6 +161,49 @@ static PlotThresholdComparisonOp decodePlotThresholdComparisonOp(const string& e
         return PlotThresholdComparisonOp::kGreaterThan;
     }
     throw std::logic_error("PlotReadVisualization 'Is' field must be '<', '<=', '=', '==', '!=', '<>', '>=', or '>', got: " + encoding);
+}
+
+std::vector<PlotReadVisualization> decodePlotReadVisualization(const Json& locusJson)
+{
+    std::vector<PlotReadVisualization> plotConditions;
+    static const std::string plotReadVisualizationKey("PlotReadVisualization");
+    if (checkIfFieldExists(locusJson, plotReadVisualizationKey))
+    {
+        const Json& record(locusJson[plotReadVisualizationKey]);
+        if (!record.is_array())
+        {
+            std::stringstream out;
+            out << record;
+            throw std::logic_error(
+                "Key '" + plotReadVisualizationKey + "' must be an array, observed value is '" + out.str() + "'");
+        }
+        plotConditions.reserve(record.size());
+        for (const auto& conditionJson : record)
+        {
+            if (!conditionJson.is_object())
+            {
+                std::stringstream out;
+                out << conditionJson;
+                throw std::logic_error(
+                    "Each element in '" + plotReadVisualizationKey + "' must be an object with 'If', 'Is', and 'Threshold' fields, got: " + out.str());
+            }
+            if (!checkIfFieldExists(conditionJson, "If") ||
+                !checkIfFieldExists(conditionJson, "Is") ||
+                !checkIfFieldExists(conditionJson, "Threshold"))
+            {
+                std::stringstream out;
+                out << conditionJson;
+                throw std::logic_error(
+                    "Each element in '" + plotReadVisualizationKey + "' must have 'If', 'Is', and 'Threshold' fields, got: " + out.str());
+            }
+            PlotReadVisualization condition;
+            condition.appliedTo = decodePlotThresholdAppliedTo(conditionJson["If"].get<string>());
+            condition.op = decodePlotThresholdComparisonOp(conditionJson["Is"].get<string>());
+            condition.threshold = conditionJson["Threshold"].get<int>();
+            plotConditions.push_back(condition);
+        }
+    }
+    return plotConditions;
 }
 
 static vector<string> generateIds(const std::string& locusId, const Json& variantRegionEncodings)
@@ -359,44 +402,7 @@ static LocusDescription loadLocusDescription(
 
     const bool useRFC1MotifAnalysis = decodeUseRFC1MotifAnalysis(locusJson);
 
-    std::vector<PlotReadVisualization> plotConditions;
-    static const std::string plotReadVisualizationKey("PlotReadVisualization");
-    if (checkIfFieldExists(locusJson, plotReadVisualizationKey))
-    {
-        const Json& record(locusJson[plotReadVisualizationKey]);
-        if (!record.is_array())
-        {
-            std::stringstream out;
-            out << record;
-            throw std::logic_error(
-                "Key '" + plotReadVisualizationKey + "' must be an array, observed value is '" + out.str() + "'");
-        }
-        plotConditions.reserve(record.size());
-        for (const auto& conditionJson : record)
-        {
-            if (!conditionJson.is_object())
-            {
-                std::stringstream out;
-                out << conditionJson;
-                throw std::logic_error(
-                    "Each element in '" + plotReadVisualizationKey + "' must be an object with 'If', 'Is', and 'Threshold' fields, got: " + out.str());
-            }
-            if (!checkIfFieldExists(conditionJson, "If") ||
-                !checkIfFieldExists(conditionJson, "Is") ||
-                !checkIfFieldExists(conditionJson, "Threshold"))
-            {
-                std::stringstream out;
-                out << conditionJson;
-                throw std::logic_error(
-                    "Each element in '" + plotReadVisualizationKey + "' must have 'If', 'Is', and 'Threshold' fields, got: " + out.str());
-            }
-            PlotReadVisualization condition;
-            condition.appliedTo = decodePlotThresholdAppliedTo(conditionJson["If"].get<string>());
-            condition.op = decodePlotThresholdComparisonOp(conditionJson["Is"].get<string>());
-            condition.threshold = conditionJson["Threshold"].get<int>();
-            plotConditions.push_back(condition);
-        }
-    }
+    std::vector<PlotReadVisualization> plotConditions = decodePlotReadVisualization(locusJson);
 
     std::vector<std::string> knownMotifs = decodeKnownMotifs(locusJson, locusId);
 
@@ -782,6 +788,18 @@ LocusDescriptionCatalog loadLocusDescriptions(const ProgramParameters& params, c
                         continue;
                     }
                 }
+            }
+
+            // The full genotyper builds its locus graph from regionExtensionLength bases of reference on each side of
+            // the locus, so a locus closer than that to either end of its contig can't be genotyped in any mode
+            const int32_t contigIndex = locusDescription.locusContigIndex();
+            if (locusDescription.locusAndFlanksStart() < 0
+                || locusDescription.locusAndFlanksEnd() > contigInfo.getContigSize(contigIndex)) {
+                spdlog::warn(
+                    "Skipping locus {}: it is less than {} bp (--region-extension-length) from the end of {}",
+                    locusDescription.locusId(), params.heuristics().regionExtensionLength(),
+                    contigInfo.getContigName(contigIndex));
+                continue;
             }
 
             keptAfterFilter++;

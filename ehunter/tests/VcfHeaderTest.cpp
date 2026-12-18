@@ -22,12 +22,16 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 
 #include "core/ReferenceContigInfo.hh"
+#include "io/GraphBlueprint.hh"
 #include "io/IterativeVcfWriter.hh"
+#include "io/RegionGraph.hh"
 #include "locus/LocusSpecification.hh"
+#include "locus/VariantFindings.hh"
 
 using namespace ehunter;
 
@@ -62,4 +66,30 @@ TEST(IterativeVcfHeader, DeclaresOnlyTheContigsThatHaveLociInTheCatalog)
         header.find("##contig=<ID=chr1,length=248956422>\n##contig=<ID=chrX,length=156040895>\n#CHROM\t"),
         std::string::npos);
     EXPECT_EQ(header.find("chr2"), std::string::npos);
+}
+
+TEST(FieldDescriptionWriter, DeclaresTheFieldsOfAnUngenotypedSmallVariantRecord)
+{
+    // A low-depth small variant has no genotype, but its record still carries GT:AD:DST:RPL:LC (DST/RPL for SMN),
+    // VARID and FILTER=LowDepth
+    LocusSpecification locusSpec("SMN", ChromType::kAutosome, { GenomicRegion(0, 100, 113) },
+        makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(C|T)ATGTCG")), NodeToRegionAssociation(),
+        GenotyperParameters(10), false);
+    locusSpec.addVariantSpecification("SMN", VariantClassification(VariantType::kSmallVariant, VariantSubtype::kSMN),
+        GenomicRegion(0, 106, 107), { 1, 2 }, graphtools::NodeId(1));
+    SmallVariantFindings findings(0, 0, AlleleCheckSummary(AlleleStatus::kUncertain, 0),
+        AlleleCheckSummary(AlleleStatus::kUncertain, 0), AlleleCount::kTwo, boost::none, GenotypeFilter::kLowDepth);
+
+    FieldDescriptionWriter descriptionWriter(locusSpec, locusSpec.getVariantSpecById("SMN"));
+    findings.accept(&descriptionWriter);
+    FieldDescriptionCatalog catalog;
+    descriptionWriter.dumpTo(catalog);
+
+    for (const FieldDescriptionIdentifier& key : std::vector<FieldDescriptionIdentifier>{
+             { FieldType::kFormat, "GT" }, { FieldType::kFormat, "AD" }, { FieldType::kFormat, "DST" },
+             { FieldType::kFormat, "RPL" }, { FieldType::kFormat, "LC" }, { FieldType::kInfo, "VARID" },
+             { FieldType::kFilter, "LowDepth" } })
+    {
+        EXPECT_EQ(catalog.count(key), 1u) << key.second;
+    }
 }

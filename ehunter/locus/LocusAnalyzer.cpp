@@ -146,6 +146,16 @@ LocusAnalyzer::LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParame
     }
 }
 
+LocusAnalyzer::~LocusAnalyzer()
+{
+    // Optimized-streaming creates and destroys an analyzer per locus as it goes, so drop the locus's bamlet
+    // mapping with its analyzer instead of keeping one per catalog locus for the whole run
+    if (aligner_.bamletWriter())
+    {
+        aligner_.bamletWriter()->removeLocusSpec(locusSpec_.locusId());
+    }
+}
+
 void LocusAnalyzer::processMates(
     Read& read, Read* mate, RegionType regionType, graphtools::AlignerSelector& alignerSelector)
 {
@@ -315,7 +325,7 @@ LocusFindings LocusAnalyzer::analyze(
         try
         {
             auto metricsByVariant = reviewer::getMetrics(
-                locusSpec_, reviewerContext->paths, reviewerContext->fragById,
+                locusSpec_, locusFindings, reviewerContext->paths, reviewerContext->fragById,
                 reviewerContext->fragAssignment, reviewerContext->fragPathAlignsById);
 
             for (const auto& metrics : metricsByVariant)
@@ -470,8 +480,10 @@ LocusFindings LocusAnalyzer::analyze(
                                 {
                                     // Single haplotype, or both capped equal AND equal depth: the short/long
                                     // assignment is arbitrary here (metrics.genotype follows the REViewer
-                                    // haplotype-path order, which getCandidateDiplotypes normalizes longer-first,
-                                    // not short-first), so assign by index as a deterministic tie-break.
+                                    // haplotype-path order, which getCandidateDiplotypes sets by Path::operator<:
+                                    // the path with fewer units at the first repeat where the paths differ comes
+                                    // first, which says nothing about paths capped to the same length), so assign
+                                    // by index as a deterministic tie-break.
                                     isShortAllele = (i == 0);
                                 }
                                 AlleleMetrics allele;
@@ -544,18 +556,11 @@ LocusFindings LocusAnalyzer::analyze(
         }
     }
 
-    // Propagate consensus sequences and statistics from ReviewerContext to RepeatFindings
-    // NOTE: Consensus building currently only supports loci with a single repeat variant.
-    // For loci with multiple repeat variants, the consensus would be a mix of all variants,
-    // which is not meaningful to attach to individual variant findings.
+    // Propagate consensus sequences and statistics from ReviewerContext to RepeatFindings. The reviewer workflow builds
+    // consensus only for loci with a single repeat variant: at other loci it would mix all the variants.
     if (reviewerContext && !reviewerContext->consensusResult.alleleConsensuses.empty())
     {
-        if (hasMoreThanOneRepeatVariant(locusSpec_))
-        {
-            spdlog::warn("Skipping consensus for locus {} - multiple repeat variants not supported",
-                         locusSpec_.locusId());
-        }
-        else if (RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings))
+        if (RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings))
         {
             const auto& genotype = repeatFindings->optionalGenotype();
             if (genotype

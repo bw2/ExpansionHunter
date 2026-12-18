@@ -64,6 +64,7 @@ public:
     LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParameters& params, BamletWriterPtr writer,
                   bool enableAlleleQualityMetrics = true, bool enableConsensusSequences = true,
                   bool enableFlankingVariants = false);
+    ~LocusAnalyzer();
 
     const std::string& locusId() const { return locusSpec_.locusId(); }
     const LocusSpecification& locusSpec() const { return locusSpec_; }

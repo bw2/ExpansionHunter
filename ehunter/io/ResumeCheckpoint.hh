@@ -86,7 +86,7 @@ bool resumeCheckpointExists(const std::string& outputPrefix);
 std::string buildRunSignature(const ProgramParameters& params);
 
 // Returns a human-readable description of the first field that differs between two signatures, or an
-// empty string when they match.
+// empty string when they match. Throws ResumeCheckpointCorruptError when `found` is not a JSON object.
 std::string describeSignatureMismatch(const std::string& expected, const std::string& found);
 
 // The run signature on the first line of an existing processed-loci list. Throws

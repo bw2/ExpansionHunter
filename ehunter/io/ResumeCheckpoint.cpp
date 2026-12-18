@@ -235,16 +235,20 @@ std::string buildRunSignature(const ProgramParameters& params)
 
 std::string describeSignatureMismatch(const std::string& expected, const std::string& found)
 {
-    Json expectedJson;
+    const Json expectedJson = Json::parse(expected);
     Json foundJson;
     try
     {
-        expectedJson = Json::parse(expected);
         foundJson = Json::parse(found);
     }
     catch (const std::exception&)
     {
-        return "the checkpoint's run signature could not be parsed";
+        throw ResumeCheckpointCorruptError("the checkpoint's run signature could not be parsed");
+    }
+    // Every signature is an object, so anything else was not written by a run at all.
+    if (!foundJson.is_object())
+    {
+        throw ResumeCheckpointCorruptError("the checkpoint's run signature is not a JSON object");
     }
 
     for (auto it = expectedJson.begin(); it != expectedJson.end(); ++it)

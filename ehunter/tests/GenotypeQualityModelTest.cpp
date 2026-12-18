@@ -152,6 +152,15 @@ TEST(GenotypeQualityModel, IsotonicEmptyIsPassthrough)
     EXPECT_DOUBLE_EQ(iso.apply(-7.0), -7.0);
 }
 
+TEST(GenotypeQualityModel, IsotonicPropagatesNaN)
+{
+    // Regression: NaN used to fall through to upper_bound() == end() and read past the knots
+    Isotonic iso;
+    iso.x = {0.0, 1.0};
+    iso.y = {0.2, 0.8};
+    EXPECT_TRUE(std::isnan(iso.apply(std::numeric_limits<double>::quiet_NaN())));
+}
+
 TEST(GenotypeQualityModel, QHeadLengthCorrectionFactor)
 {
     const GenotypeQualityModel model = fixtureModel();
@@ -248,6 +257,27 @@ TEST(GenotypeQualityModel, RejectsTreeCycle)
     j["genotyping_regimes"]["quick"]["q_median"]["trees"][0]["nodes"][1]
         = { { "feature", 0 }, { "threshold", 1.0 }, { "missing_left", true }, { "left", 0 }, { "right", 2 } };
     EXPECT_THROW(GenotypeQualityModel::fromJson(j), std::runtime_error);
+}
+
+TEST(GenotypeQualityModel, RejectsUnsortedIsotonicKnots)
+{
+    nlohmann::json j = nlohmann::json::parse(kFixtureModel);
+    j["genotyping_regimes"]["full_nonspanning"]["direction"]["calibrators"][1]["x"] = {1.0, 0.0};
+    EXPECT_THROW(GenotypeQualityModel::fromJson(j), std::runtime_error);
+}
+
+TEST(GenotypeQualityModel, RejectsDecreasingIsotonicCalibrator)
+{
+    nlohmann::json j = nlohmann::json::parse(kFixtureModel);
+    j["genotyping_regimes"]["full_nonspanning"]["direction"]["calibrators"][1]["increasing"] = false;
+    EXPECT_THROW(GenotypeQualityModel::fromJson(j), std::runtime_error);
+    j["genotyping_regimes"]["full_nonspanning"]["direction"]["calibrators"][1]["increasing"] = true;
+    EXPECT_NO_THROW(GenotypeQualityModel::fromJson(j));
+}
+
+TEST(GenotypeQualityModel, EmbeddedModelLoads)
+{
+    EXPECT_NE(loadEmbeddedGenotypeQualityModel(), nullptr);
 }
 
 TEST(GenotypeQualityModel, LoadsFromPlainJsonFile)

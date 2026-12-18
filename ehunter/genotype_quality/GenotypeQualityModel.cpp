@@ -101,6 +101,10 @@ double Isotonic::apply(double v) const
     {
         return v; // passthrough calibrator
     }
+    if (std::isnan(v))
+    {
+        return v; // NaN fails every comparison below; the caller's [0,1] clamp maps it to 0
+    }
     if (v <= x.front())
     {
         return y.front();
@@ -454,6 +458,10 @@ public:
         }
         if (state() == State::CalibObj && key_ == "increasing")
         {
+            if (!val)
+            {
+                return fail("isotonic calibrator with increasing=false is not supported");
+            }
             return true;
         }
         return fail("unexpected boolean for key '" + key_ + "'");
@@ -650,6 +658,10 @@ public:
             if (iso.x.size() != iso.y.size())
             {
                 return fail("isotonic x/y length mismatch");
+            }
+            if (!std::is_sorted(iso.x.begin(), iso.x.end()))
+            {
+                return fail("isotonic calibrator x knots must be sorted ascending");
             }
             ++dirCalibIdx_;
             return true;
@@ -1262,9 +1274,8 @@ GenotypeQualityModel loadGenotypeQualityModel(const std::string& path)
     return model;
 }
 
-// Defined in the generated GenotypeQualityModelData.cpp (byte array of the
-// checked-in ehunter/data/genotype_quality_model.json.gz; length 0 when the
-// placeholder is empty).
+// Defined in the generated GenotypeQualityModelData.cpp: the bytes of the gzipped model
+// file named by GQ_MODEL_FILE in ehunter/CMakeLists.txt (length 0 only if that file is empty).
 extern const unsigned char kEmbeddedModelGz[];
 extern const std::size_t kEmbeddedModelGzLen;
 
