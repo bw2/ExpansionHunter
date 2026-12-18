@@ -4,7 +4,7 @@
 Latest docker image:
 
 ```
-weisburd/expansion-hunter@sha256:cabc441518e4ca58306938c7b640474a4a5d53fc1d4edb71f727fefe755d8b72
+weisburd/expansion-hunter@sha256:07ff068f594f14185c5ca49265169e04a8801b504230dbaa88307eb4c4feb5c2
 ```
 
 ### ExpansionHunter fork - under active development
