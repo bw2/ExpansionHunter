@@ -117,9 +117,8 @@ DiplotypeChoiceSupport compareTopTwoDiplotypes(const FragById& fragById, const S
     return support;
 }
 
-std::optional<RepeatAllelePhasing> summarizeRepeatAllelePhasing(
-    const LocusSpecification& locusSpec, const LocusFindings& findings, const Diplotype& chosenDiplotype,
-    const DiplotypeChoiceSupport& support)
+RepeatAllelePhasing summarizeRepeatAllelePhasing(
+    const LocusSpecification& locusSpec, const Diplotype& chosenDiplotype, const DiplotypeChoiceSupport& support)
 {
     // Repeat sizes on each haplotype, in catalog variant order
     vector<vector<int>> repeatSizesOnEachHaplotype(chosenDiplotype.size());
@@ -129,15 +128,6 @@ std::optional<RepeatAllelePhasing> summarizeRepeatAllelePhasing(
         if (variantSpec.classification().type != VariantType::kRepeat)
         {
             continue;
-        }
-
-        const auto findingsIt = findings.findingsForEachVariant.find(variantSpec.id());
-        const RepeatFindings* repeatFindings = findingsIt == findings.findingsForEachVariant.end()
-            ? nullptr
-            : dynamic_cast<const RepeatFindings*>(findingsIt->second.get());
-        if (!repeatFindings || !repeatFindings->optionalGenotype())
-        {
-            return std::nullopt;
         }
         repeatVariantIds.push_back(variantSpec.id());
 

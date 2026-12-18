@@ -1440,24 +1440,14 @@ std::vector<LanePlot> decodeCompressedReadVizToLanePlots(const std::string& enco
     const DecodedReadViz viz = decodeCompressedReadViz(encoded);
 
     // Assign exact REViewer ColorPicker colors per nodeId
-    const std::vector<std::string> readLoopColors = { "#fc8d62", "#66c2a5" };
-    const std::vector<std::string> pathLoopColors = { "url(#OrangeWhiteOrange)", "url(#GreenWhiteGreen)" };
     std::vector<std::string> readColorByNode(viz.nodes.size());
     std::vector<std::string> pathColorByNode(viz.nodes.size());
-    size_t loopIndex = 0;
+    int loopIndex = 0;
     for (size_t nodeId = 0; nodeId < viz.nodes.size(); ++nodeId)
     {
-        if (viz.nodes[nodeId].isLoop)
-        {
-            readColorByNode[nodeId] = readLoopColors[loopIndex % readLoopColors.size()];
-            pathColorByNode[nodeId] = pathLoopColors[loopIndex % pathLoopColors.size()];
-            ++loopIndex;
-        }
-        else
-        {
-            readColorByNode[nodeId] = "#8da0cb";
-            pathColorByNode[nodeId] = "url(#BlueWhiteBlue)";
-        }
+        std::tie(readColorByNode[nodeId], pathColorByNode[nodeId])
+            = getReadAndPathColorsOfNode(viz.nodes[nodeId].isLoop, loopIndex);
+        loopIndex += viz.nodes[nodeId].isLoop;
     }
     const std::string offtargetReadColor = kOfftargetReadColor;
 

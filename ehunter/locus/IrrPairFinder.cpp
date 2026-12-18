@@ -23,7 +23,6 @@
 
 #include <cctype>
 #include <limits>
-#include <memory>
 #include <vector>
 
 #include "graphalign/GraphAlignmentOperations.hh"

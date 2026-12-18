@@ -25,6 +25,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -66,6 +67,11 @@ struct ClippedRead
 
 /// Fill color (light teal) of the matched bases of reads from off-target in-repeat read pairs
 constexpr const char* kOfftargetReadColor = "#9edae5";
+
+/// REViewer's fill colors for the matched read bases and the haplotype path box on a graph node: repeat (self-looping)
+/// nodes alternate between two colors by their order among the repeat nodes (loopIndex), other nodes share one
+/// @return The read color and the path color
+std::pair<std::string, std::string> getReadAndPathColorsOfNode(bool isLoop, int loopIndex);
 
 /// Extract reads assigned to haplotypes, drop flank-only reads, and clip haplotype flanks in place.
 std::list<ClippedRead> extractClippedReads(

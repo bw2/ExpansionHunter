@@ -22,7 +22,6 @@
 
 #pragma once
 
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -67,13 +66,11 @@ compareTopTwoDiplotypes(const FragById& fragById, const ScoredDiplotypes& scored
 
 /// Describe which allele of each repeat variant the chosen diplotype places on each haplotype
 /// @param locusSpec Locus specification
-/// @param findings Locus findings with the genotype of each repeat variant
-/// @param chosenDiplotype Top-scoring diplotype
+/// @param chosenDiplotype Top-scoring diplotype, whose haplotype paths hold each repeat at its allele's size
 /// @param support Output of compareTopTwoDiplotypes for the same candidates
-/// @return Phasing summary, or empty if a variant has no genotype
-std::optional<RepeatAllelePhasing> summarizeRepeatAllelePhasing(
-    const LocusSpecification& locusSpec, const LocusFindings& findings, const Diplotype& chosenDiplotype,
-    const DiplotypeChoiceSupport& support);
+/// @return Phasing summary
+RepeatAllelePhasing summarizeRepeatAllelePhasing(
+    const LocusSpecification& locusSpec, const Diplotype& chosenDiplotype, const DiplotypeChoiceSupport& support);
 
 }  // namespace reviewer
 }  // namespace ehunter

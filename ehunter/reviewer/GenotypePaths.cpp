@@ -38,12 +38,10 @@ using graphtools::Graph;
 using graphtools::NodeId;
 using graphtools::Path;
 using std::map;
-using std::pair;
 using std::runtime_error;
 using std::string;
 using std::vector;
 
-using NodeRange = pair<NodeId, NodeId>;
 using Nodes = std::vector<graphtools::NodeId>;
 using NodeVector = std::vector<graphtools::NodeId>;
 using NodeVectors = std::vector<NodeVector>;
@@ -82,16 +80,16 @@ static vector<int> extractRepeatLengths(const string& variantId, const LocusFind
 /// Determine sequences of nodes corresponding to each allele of the given variant
 /// @param locusSpec Description of the target locus
 /// @param findings Locus findings with genotypes
-/// @return Sequences of nodes for each allele indexed by the range of nodes corresponding to the entire variant
+/// @return Sequences of nodes for each allele indexed by the variant's repeat node
 ///
 /// Assumption: Locus contains only STRs
 /// Example:
 ///  An STR corresponding to RE (CAG)* with genotype 3/4 corresponds to the
-///  output {{1, 1}: {{1, 1, 1}, {1, 1, 1, 1}}
-static map<NodeRange, NodeVectors>
-getGenotypeNodesByNodeRange(const LocusSpecification& locusSpec, const LocusFindings& findings)
+///  output {1: {{1, 1, 1}, {1, 1, 1, 1}}
+static map<NodeId, NodeVectors>
+getGenotypeNodesByRepeatNode(const LocusSpecification& locusSpec, const LocusFindings& findings)
 {
-    map<NodeRange, NodeVectors> genotypeNodesByNodeRange;
+    map<NodeId, NodeVectors> genotypeNodesByRepeatNode;
     for (const auto& variantSpec : locusSpec.variantSpecs())
     {
         if (variantSpec.classification().type == VariantType::kSmallVariant)
@@ -110,40 +108,11 @@ getGenotypeNodesByNodeRange(const LocusSpecification& locusSpec, const LocusFind
             genotypeNodes.emplace_back(repeatLen, repeatNode);
         }
 
-        NodeId nodeRangeFrom = std::numeric_limits<NodeId>::max();
-        NodeId nodeRangeTo = std::numeric_limits<NodeId>::lowest();
-
-        for (NodeId node : variantSpec.nodes())
-        {
-            if (node != static_cast<NodeId>(-1))
-            {
-                nodeRangeFrom = std::min(nodeRangeFrom, node);
-                nodeRangeTo = std::max(nodeRangeTo, node);
-            }
-        }
-
         assert(genotypeNodes.size() <= 2);
-        genotypeNodesByNodeRange.emplace(std::make_pair(nodeRangeFrom, nodeRangeTo), genotypeNodes);
+        genotypeNodesByRepeatNode.emplace(repeatNode, std::move(genotypeNodes));
     }
 
-    return genotypeNodesByNodeRange;
-}
-
-static boost::optional<pair<NodeVectors, NodeId>>
-getVariantGenotypeNodes(const map<NodeRange, NodeVectors>& nodeRangeToPaths, NodeId node)
-{
-    for (const auto& nodeRangeAndPaths : nodeRangeToPaths)
-    {
-        const auto& nodeRange = nodeRangeAndPaths.first;
-        const auto& paths = nodeRangeAndPaths.second;
-        if (nodeRange.first <= node && node <= nodeRange.second)
-        {
-            assert(paths.size() <= 2);
-            return std::make_pair(paths, nodeRange.second);
-        }
-    }
-
-    return boost::none;
+    return genotypeNodesByRepeatNode;
 }
 
 static vector<NodeVectors> extendDiplotype(const vector<NodeVectors>& genotypes, const NodeVectors& genotypeExtension)
@@ -185,21 +154,20 @@ static vector<NodeVectors> extendDiplotype(const vector<NodeVectors>& genotypes,
 
 std::vector<Diplotype> getCandidateDiplotypes(const LocusSpecification& locusSpec, const LocusFindings& findings)
 {
-    auto genotypeNodesByNodeRange = getGenotypeNodesByNodeRange(locusSpec, findings);
+    const auto genotypeNodesByRepeatNode = getGenotypeNodesByRepeatNode(locusSpec, findings);
 
     // Assume that all variants have the same number of alleles
-    const auto numAlleles = genotypeNodesByNodeRange.empty() ? 2 : genotypeNodesByNodeRange.begin()->second.size();
+    const auto numAlleles = genotypeNodesByRepeatNode.empty() ? 2 : genotypeNodesByRepeatNode.begin()->second.size();
 
     vector<NodeVectors> nodesByDiplotype = { NodeVectors(numAlleles, { 0 }) };
 
     NodeId node = 1;
     while (node != locusSpec.regionGraph().numNodes())
     {
-        auto variantPathNodesAndLastNode = getVariantGenotypeNodes(genotypeNodesByNodeRange, node);
-        if (variantPathNodesAndLastNode)
+        const auto genotypeNodesIt = genotypeNodesByRepeatNode.find(node);
+        if (genotypeNodesIt != genotypeNodesByRepeatNode.end())
         {
-            nodesByDiplotype = extendDiplotype(nodesByDiplotype, variantPathNodesAndLastNode->first);
-            node = variantPathNodesAndLastNode->second;
+            nodesByDiplotype = extendDiplotype(nodesByDiplotype, genotypeNodesIt->second);
         }
         else
         {

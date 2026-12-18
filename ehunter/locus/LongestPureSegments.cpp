@@ -176,12 +176,12 @@ UnitMatch matchUnitOutsideTheConsensus(const std::string& markedUnitBases, const
 }
 
 // Returns the length of the longest run of units that match the motif at least as well as minMatch without spanning
-// any trusted interrupting indel, with the unseen units of the layout at the edges counted as the motif, and those in
-// the middle counted as the motif too (or, when middleUnseenUnitsCouldBeTheMotif is false, ending runs)
+// any trusted interrupting indel, with the unseen units of the layout, at the edges and in the middle, counted as the
+// motif
 int computeLongestRun(
     const std::vector<UnitMatch>& matches, const std::vector<ConsensusUnit>& units,
     const std::vector<InterruptingIndel>& trustedIndels, int motifSize, UnitMatch minMatch,
-    const LayoutOfUnseenUnits& layout, bool middleUnseenUnitsCouldBeTheMotif = true)
+    const LayoutOfUnseenUnits& layout)
 {
     int run = 0;
     int longestRun = 0;
@@ -201,14 +201,6 @@ int computeLongestRun(
 
     auto addUnseenUnits = [&](int count, bool isLeftEdge, bool isMiddle)
     {
-        if (isMiddle && !middleUnseenUnitsCouldBeTheMotif)
-        {
-            if (count > 0)
-            {
-                resetRun();
-            }
-            return;
-        }
         if (count > 0)
         {
             run += count;
@@ -481,13 +473,8 @@ AlleleResult computeAlleleResult(
                 }
                 return layout;
             };
-            LayoutOfUnseenUnits layoutWithoutEdgeUnits = frame.layoutForTheLps;
-            layoutWithoutEdgeUnits.atTheLeftEdge = 0;
-            layoutWithoutEdgeUnits.atTheRightEdge = 0;
-            // Units left out of the middle of a capped consensus end the runs on either side of them
             const int frameLowestLps = computeLongestRun(
-                matches, frame.units, trustedIndels, motifSize, kIsTheMotif, layoutWithoutEdgeUnits,
-                /*middleUnseenUnitsCouldBeTheMotif=*/false);
+                matches, frame.units, trustedIndels, motifSize, kIsTheMotif, LayoutOfUnseenUnits());
             int frameHighestLps = 0;
             for (const LayoutOfUnseenUnits& layout : frame.layoutsForTheHighestLps)
             {
@@ -511,7 +498,7 @@ AlleleResult computeAlleleResult(
                 // edge are, when the edge unit they repeat is trusted and is the motif
                 const int frameLps = computeLongestRun(
                     matches, frame.units, trustedIndels, motifSize, kIsTheMotif,
-                    layoutWithTheEdgeUnitsThatMatch(kIsTheMotif), /*middleUnseenUnitsCouldBeTheMotif=*/false);
+                    layoutWithTheEdgeUnitsThatMatch(kIsTheMotif));
                 lps = std::max(lps, frameLps);
                 // With a single other motif in the counts, the untrusted units are taken to be that motif
                 highestLps = std::max(highestLps, countsHoldOneMotif ? frameLps : frameHighestLps);

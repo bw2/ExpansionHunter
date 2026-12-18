@@ -166,27 +166,27 @@ static void clipFlanks(vector<Path>& hapPaths, int flankBasesToKeep, list<Clippe
     }
 }
 
+std::pair<std::string, std::string> getReadAndPathColorsOfNode(bool isLoop, int loopIndex)
+{
+    if (!isLoop)
+    {
+        return { "#8da0cb", "url(#BlueWhiteBlue)" };
+    }
+    return loopIndex % 2 == 0 ? std::make_pair("#fc8d62", "url(#OrangeWhiteOrange)")
+                              : std::make_pair("#66c2a5", "url(#GreenWhiteGreen)");
+}
+
 class ColorPicker
 {
 public:
     explicit ColorPicker(const Graph& graph)
     {
-        const vector<string> readLoopColors = { "#fc8d62", "#66c2a5" };
-        const vector<string> pathLoopColors = { "url(#OrangeWhiteOrange)", "url(#GreenWhiteGreen)" };
         int loopIndex = 0;
         for (NodeId node = 0; node != graph.numNodes(); ++node)
         {
-            if (graph.hasEdge(node, node))
-            {
-                readColorByNode_[node] = readLoopColors[loopIndex % readLoopColors.size()];
-                pathColorByNode_[node] = pathLoopColors[loopIndex % pathLoopColors.size()];
-                loopIndex += 1;
-            }
-            else
-            {
-                readColorByNode_[node] = "#8da0cb";
-                pathColorByNode_[node] = "url(#BlueWhiteBlue)";
-            }
+            const bool isLoop = graph.hasEdge(node, node);
+            std::tie(readColorByNode_[node], pathColorByNode_[node]) = getReadAndPathColorsOfNode(isLoop, loopIndex);
+            loopIndex += isLoop;
         }
     }
 

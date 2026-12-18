@@ -336,11 +336,7 @@ LocusFindings LocusAnalyzer::analyze(
     if (phaseRepeatAlleles && reviewerContext)
     {
         locusFindings.repeatAllelePhasing = reviewer::summarizeRepeatAllelePhasing(
-            locusSpec_, locusFindings, reviewerContext->paths, reviewerContext->diplotypeChoiceSupport);
-        if (!locusFindings.repeatAllelePhasing)
-        {
-            spdlog::info("Skipping repeat allele phasing for locus {}: a repeat has no genotype", locusSpec_.locusId());
-        }
+            locusSpec_, reviewerContext->paths, reviewerContext->diplotypeChoiceSupport);
     }
 
     // Compute and attach allele quality metrics if enabled and we have reviewer context

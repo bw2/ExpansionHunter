@@ -99,13 +99,13 @@ LocusFindings makeTwoRepeatFindings(
 }
 
 // Runs the same pairing steps as runReviewerWorkflow and summarizes the chosen pairing
-std::optional<RepeatAllelePhasing> phaseRepeatAlleles(
+RepeatAllelePhasing phaseRepeatAlleles(
     const LocusSpecification& spec, const LocusFindings& findings, const FragById& fragById)
 {
     const ScoredDiplotypes scoredDiplotypes
         = scoreDiplotypes(fragById, getCandidateDiplotypes(spec, findings));
     return summarizeRepeatAllelePhasing(
-        spec, findings, scoredDiplotypes.front().first, compareTopTwoDiplotypes(fragById, scoredDiplotypes));
+        spec, scoredDiplotypes.front().first, compareTopTwoDiplotypes(fragById, scoredDiplotypes));
 }
 
 }  // namespace
@@ -291,14 +291,13 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, FragmentSpanningBothRepeats_PairsShort
         makeFrag("frag1", graph, "ATTCGACTTGATGTCG", "0[6M]1[1M]2[2M]3[1M]4[6M]", "ATGTCG", "4[6M]"));
 
     const auto phasing = phaseRepeatAlleles(spec, findings, fragById);
-    ASSERT_TRUE(phasing);
     const std::vector<std::map<std::string, int>> expectedHaplotypes
         = { { { "C_REPEAT", 1 }, { "G_REPEAT", 1 } }, { { "C_REPEAT", 3 }, { "G_REPEAT", 2 } } };
-    EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
-    EXPECT_EQ(2, phasing->numberOfPossiblePairings);
-    EXPECT_EQ(1, phasing->fragmentsSupportingChosenPairingOverNextBest);
-    EXPECT_EQ(0, phasing->fragmentsSupportingNextBestPairingOverChosen);
-    EXPECT_FALSE(phasing->chosenPairingIsTiedWithNextBest);
+    EXPECT_EQ(expectedHaplotypes, phasing.repeatSizeByVariantIdOnEachHaplotype);
+    EXPECT_EQ(2, phasing.numberOfPossiblePairings);
+    EXPECT_EQ(1, phasing.fragmentsSupportingChosenPairingOverNextBest);
+    EXPECT_EQ(0, phasing.fragmentsSupportingNextBestPairingOverChosen);
+    EXPECT_FALSE(phasing.chosenPairingIsTiedWithNextBest);
 }
 
 // The opposite phase: the short C allele sits with the long G allele, which sorting alleles by size would hide
@@ -314,13 +313,12 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, FragmentSpanningBothRepeats_PairsShort
         makeFrag("frag1", graph, "ATTCGACTTGGATGTCG", "0[6M]1[1M]2[2M]3[1M]3[1M]4[6M]", "ATGTCG", "4[6M]"));
 
     const auto phasing = phaseRepeatAlleles(spec, findings, fragById);
-    ASSERT_TRUE(phasing);
     const std::vector<std::map<std::string, int>> expectedHaplotypes
         = { { { "C_REPEAT", 1 }, { "G_REPEAT", 2 } }, { { "C_REPEAT", 3 }, { "G_REPEAT", 1 } } };
-    EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
-    EXPECT_EQ(1, phasing->fragmentsSupportingChosenPairingOverNextBest);
-    EXPECT_EQ(0, phasing->fragmentsSupportingNextBestPairingOverChosen);
-    EXPECT_FALSE(phasing->chosenPairingIsTiedWithNextBest);
+    EXPECT_EQ(expectedHaplotypes, phasing.repeatSizeByVariantIdOnEachHaplotype);
+    EXPECT_EQ(1, phasing.fragmentsSupportingChosenPairingOverNextBest);
+    EXPECT_EQ(0, phasing.fragmentsSupportingNextBestPairingOverChosen);
+    EXPECT_FALSE(phasing.chosenPairingIsTiedWithNextBest);
 }
 
 // Both repeats' alleles differ by 2 units, so a fragment from the C=1, G=1 haplotype fits the C=1, G=3 and C=3, G=1
@@ -337,13 +335,12 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, EqualAlleleLengthDifferences_PairsShor
         makeFrag("frag1", graph, "ATTCGACTTGATGTCG", "0[6M]1[1M]2[2M]3[1M]4[6M]", "ATGTCG", "4[6M]"));
 
     const auto phasing = phaseRepeatAlleles(spec, findings, fragById);
-    ASSERT_TRUE(phasing);
     const std::vector<std::map<std::string, int>> expectedHaplotypes
         = { { { "C_REPEAT", 1 }, { "G_REPEAT", 1 } }, { { "C_REPEAT", 3 }, { "G_REPEAT", 3 } } };
-    EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
-    EXPECT_EQ(1, phasing->fragmentsSupportingChosenPairingOverNextBest);
-    EXPECT_EQ(0, phasing->fragmentsSupportingNextBestPairingOverChosen);
-    EXPECT_FALSE(phasing->chosenPairingIsTiedWithNextBest);
+    EXPECT_EQ(expectedHaplotypes, phasing.repeatSizeByVariantIdOnEachHaplotype);
+    EXPECT_EQ(1, phasing.fragmentsSupportingChosenPairingOverNextBest);
+    EXPECT_EQ(0, phasing.fragmentsSupportingNextBestPairingOverChosen);
+    EXPECT_FALSE(phasing.chosenPairingIsTiedWithNextBest);
 }
 
 // Fragments that fit every haplotype equally well cannot tell the pairings apart, so the choice is a tie
@@ -357,11 +354,10 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, NoFragmentSpansBothRepeats_ReportsTie)
     fragById.emplace("frag1", makeFrag("frag1", graph, "ATTCGA", "0[6M]", "ATGTCG", "4[6M]"));
 
     const auto phasing = phaseRepeatAlleles(spec, findings, fragById);
-    ASSERT_TRUE(phasing);
-    EXPECT_EQ(2, phasing->numberOfPossiblePairings);
-    EXPECT_EQ(0, phasing->fragmentsSupportingChosenPairingOverNextBest);
-    EXPECT_EQ(0, phasing->fragmentsSupportingNextBestPairingOverChosen);
-    EXPECT_TRUE(phasing->chosenPairingIsTiedWithNextBest);
+    EXPECT_EQ(2, phasing.numberOfPossiblePairings);
+    EXPECT_EQ(0, phasing.fragmentsSupportingChosenPairingOverNextBest);
+    EXPECT_EQ(0, phasing.fragmentsSupportingNextBestPairingOverChosen);
+    EXPECT_TRUE(phasing.chosenPairingIsTiedWithNextBest);
 }
 
 // With one homozygous repeat there is only one way to pair the alleles
@@ -371,12 +367,11 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, OneHomozygousRepeat_SinglePossiblePair
     const LocusFindings findings = makeTwoRepeatFindings({ 2, 2 }, { 1, 2 });
 
     const auto phasing = phaseRepeatAlleles(spec, findings, FragById());
-    ASSERT_TRUE(phasing);
     const std::vector<std::map<std::string, int>> expectedHaplotypes
         = { { { "C_REPEAT", 2 }, { "G_REPEAT", 1 } }, { { "C_REPEAT", 2 }, { "G_REPEAT", 2 } } };
-    EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
-    EXPECT_EQ(1, phasing->numberOfPossiblePairings);
-    EXPECT_FALSE(phasing->chosenPairingIsTiedWithNextBest);
+    EXPECT_EQ(expectedHaplotypes, phasing.repeatSizeByVariantIdOnEachHaplotype);
+    EXPECT_EQ(1, phasing.numberOfPossiblePairings);
+    EXPECT_FALSE(phasing.chosenPairingIsTiedWithNextBest);
 }
 
 TEST(ReviewerPhasing_RepeatAllelePhasing, EncodeJson_OmitsComparisonFieldsWhenOnlyOnePairing)
