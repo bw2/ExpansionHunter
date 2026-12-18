@@ -177,6 +177,10 @@ class StartMultisampleQcDashboardTests(unittest.TestCase):
         self.assertAlmostEqual(density.max(), 1)
         self.assertAlmostEqual(outline_values[density.argmax()], 3, delta=0.1)
         self.assertIsNone(m.compute_violin_outline(np.array([2, 2, 2], dtype=float)))
+        # A tight interquartile range with a far outlier makes Silverman's bandwidth much narrower than a bin
+        _, density = m.compute_violin_outline(np.array([1000.0] * 1000 + [1001.0] * 1000 + [1e6]))
+        self.assertTrue(np.isfinite(density).all())
+        self.assertAlmostEqual(density.max(), 1)
 
     def test_page_data(self):
         sample_jsons = SAMPLE_JSONS + [expansion_hunter_json("E", "Male", [

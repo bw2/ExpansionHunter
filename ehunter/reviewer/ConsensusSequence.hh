@@ -16,7 +16,6 @@
 #pragma once
 
 #include <array>
-#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -64,11 +63,9 @@ struct AlleleConsensus
     int repeatLength; // Length in base pairs
     std::vector<std::optional<PositionVotes>> positions;
     int anchorReadCount = 0; // Number of anchor reads used
-    /// Interrupting indel equivalence interval -> number of reads carrying an insertion or deletion (whose length is
-    /// not a whole number of repeat units) that slides across [leftmostPos, rightmostPos] strictly inside the repeat.
-    std::map<InterruptingIndel, int> readsWithAnInterruptingIndel;
     /// The first and last repeat positions at which each read (or mate) has a base, with the interrupting indels it
-    /// carries
+    /// carries: the equivalence intervals [leftmostPos, rightmostPos], strictly inside the repeat, of its insertions
+    /// and deletions whose length is not a whole number of repeat units
     struct ReadExtent
     {
         int firstPos;
@@ -83,6 +80,7 @@ struct AlleleConsensus
     /// Returns, in sorted order, the interrupting indels supported by at least minReads reads and by more than half of
     /// the reads informative about the indel: those carrying it, and those without it that have bases at both
     /// leftmostPos - 1 and rightmostPos or beyond (a read with a different indel there still spans the interval).
+    /// Overlapping intervals with the same deleted length count as one indel spanning their union.
     std::vector<InterruptingIndel> findInterruptingIndels(int minReads) const;
 
     /// Returns a string where each character is a digit (0-9) giving the number of reads that agree

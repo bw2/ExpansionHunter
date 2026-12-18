@@ -178,6 +178,25 @@ class OfftargetRegionsTest(unittest.TestCase):
             "common_repeat_without_regions.json", remove_offtarget_regions=True, offtarget_locus_variant_type="Repeat")))
         self.assertEqual(with_regions[OFFTARGET_LOCUS_ID], without_regions[OFFTARGET_LOCUS_ID])
 
+    def test_a_locus_that_cannot_be_decoded_does_not_abort_the_run(self):
+        # LocusStructures aren't checked when the catalog is loaded, so the fast path's decode of a malformed one
+        # (here lowercase, as when copied from soft-masked reference sequence) must leave the locus to the full
+        # genotyper, which logs the error and skips it, instead of aborting the run.
+        with open(os.path.join(FIXTURE_DIR, "variant_catalog.json")) as f:
+            catalog = json.load(f)
+        for locus in catalog:
+            if locus["LocusId"] == ORDINARY_LOCUS_ID:
+                locus["LocusStructure"] = locus["LocusStructure"].lower()
+        catalog_path = os.path.join(self.work_dir, "catalog_with_a_malformed_locus.json")
+        with open(catalog_path, "w") as f:
+            json.dump(catalog, f)
+        prefix = self.run_eh("malformed_locus", ["--analysis-mode", "optimized-streaming"], catalog=catalog_path)
+        self.assertEqual(list(self.locus_results(prefix)), [OFFTARGET_LOCUS_ID])
+        # Under only-quick, which runs no full genotyper, the locus gets a skipped record that names the error
+        prefix = self.run_eh("malformed_locus_only_quick", [
+            "--analysis-mode", "optimized-streaming", "--genotyping-approach", "only-quick"], catalog=catalog_path)
+        self.assertEqual(self.locus_results(prefix)[ORDINARY_LOCUS_ID]["Reason"], "error")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -301,8 +301,8 @@ void appendPendingTreeToForest(const std::vector<PendingNode>& rawNodes, Compact
             {
                 throw std::runtime_error("genotype-quality model: internal node missing required field");
             }
-            if (pn.left < 0 || pn.left >= count || pn.right < 0 || pn.right >= count
-                || pn.left == i || pn.right == i)
+            // A child must come after its parent, which rules out cycles (evalTree would loop forever on one)
+            if (pn.left <= i || pn.left >= count || pn.right <= i || pn.right >= count)
             {
                 throw std::runtime_error("genotype-quality model: tree child index out of range");
             }

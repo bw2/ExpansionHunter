@@ -21,6 +21,8 @@
 
 #include "reviewer/ConsensusSequence.hh"
 
+#include <map>
+
 #include "gtest/gtest.h"
 
 #include "graphalign/GraphAlignment.hh"
@@ -35,6 +37,20 @@ using graphtools::GraphAlignment;
 using graphtools::Path;
 using namespace ehunter;
 using namespace ehunter::reviewer;
+
+// The number of reads (or mates) of the consensus that carry each interrupting indel
+static std::map<InterruptingIndel, int> countReadsByInterruptingIndel(const AlleleConsensus& consensus)
+{
+    std::map<InterruptingIndel, int> readsByIndel;
+    for (const AlleleConsensus::ReadExtent& read : consensus.readExtents)
+    {
+        for (const InterruptingIndel& indel : read.interruptingIndels)
+        {
+            ++readsByIndel[indel];
+        }
+    }
+    return readsByIndel;
+}
 
 // Helper function to create a FragAssignment from fragPathAlignsById
 // Uses index 0 for each fragment (first alignment)
@@ -900,7 +916,7 @@ TEST(BuildConsensusFromAnchorsTest, InterruptingInsertionsAreCountedByEquivalenc
     const AlleleConsensus& consensus = result.alleleConsensuses[0];
     EXPECT_EQ("CAGCAGCAG", consensus.toString());
     const InterruptingIndel expected { 3, 3, 0 };
-    EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }), consensus.readsWithAnInterruptingIndel);
+    EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }), countReadsByInterruptingIndel(consensus));
     // 2 of the 3 reads with a base at position 3 carry the insertion
     EXPECT_EQ(std::vector<InterruptingIndel> { expected }, consensus.findInterruptingIndels(2));
     EXPECT_TRUE(consensus.findInterruptingIndels(3).empty());
@@ -913,7 +929,7 @@ TEST(BuildConsensusFromAnchorsTest, InterruptingInsertionsAreCountedByEquivalenc
         = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
     ASSERT_EQ(1u, resultWithAFourthRead.alleleConsensuses.size());
     const AlleleConsensus& consensusWithAFourthRead = resultWithAFourthRead.alleleConsensuses[0];
-    EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }), consensusWithAFourthRead.readsWithAnInterruptingIndel);
+    EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }), countReadsByInterruptingIndel(consensusWithAFourthRead));
     EXPECT_TRUE(consensusWithAFourthRead.findInterruptingIndels(2).empty());
 }
 
@@ -979,7 +995,7 @@ TEST(BuildConsensusFromAnchorsTest, SlidingInsertionsAndInterruptingDeletions)
         ASSERT_EQ(1u, result.alleleConsensuses.size());
         const InterruptingIndel expected { 4, 5, 1 };
         EXPECT_EQ((std::map<InterruptingIndel, int> { { expected, 2 } }),
-                  result.alleleConsensuses[0].readsWithAnInterruptingIndel);
+                  countReadsByInterruptingIndel(result.alleleConsensuses[0]));
         EXPECT_EQ(std::vector<InterruptingIndel> { expected }, result.alleleConsensuses[0].findInterruptingIndels(2));
     }
 }
@@ -1012,8 +1028,39 @@ TEST(BuildConsensusFromAnchorsTest, ReadsWithACompetingDeletionCountAgainstAnInd
         = buildConsensusFromAnchors(diplotype, fragById, fragPathAlignsById, createFragAssignment(fragPathAlignsById));
     ASSERT_EQ(1u, result.alleleConsensuses.size());
     const AlleleConsensus& consensus = result.alleleConsensuses[0];
-    EXPECT_EQ(2, consensus.readsWithAnInterruptingIndel.at(InterruptingIndel { 4, 5, 1 }));
+    EXPECT_EQ(2, countReadsByInterruptingIndel(consensus).at(InterruptingIndel { 4, 5, 1 }));
     EXPECT_TRUE(consensus.findInterruptingIndels(2).empty());
+}
+
+// 2 reads slide a 1 bp deletion across [10, 14) and 2 others across [13, 15), as where a degenerate motif symbol lets
+// reads split the same event differently. Judged apart, each pair counts against the other and neither is trusted;
+// judged together, all 4 reads carry one deletion spanning the union [10, 15).
+TEST(AlleleConsensusTest, OverlappingPlacementsOfOneDeletionAreJudgedTogether)
+{
+    const InterruptingIndel placedLeft { 10, 14, 1 };
+    const InterruptingIndel placedRight { 13, 15, 1 };
+    AlleleConsensus consensus {};
+    for (const InterruptingIndel& indel : { placedLeft, placedLeft, placedRight, placedRight })
+    {
+        consensus.readExtents.push_back({ 0, 24, { indel } });
+    }
+
+    EXPECT_EQ((std::vector<InterruptingIndel> { { 10, 15, 1 } }), consensus.findInterruptingIndels(2));
+}
+
+// An insertion can sit at either end of its interval, so 2 reads sliding one across [1, 3] and 2 sliding one across
+// [3, 5] can all carry the same insertion at position 3: judged together, it spans the union [1, 5].
+TEST(AlleleConsensusTest, InsertionPlacementsSharingAnEndAreJudgedTogether)
+{
+    const InterruptingIndel placedLeft { 1, 3, 0 };
+    const InterruptingIndel placedRight { 3, 5, 0 };
+    AlleleConsensus consensus {};
+    for (const InterruptingIndel& indel : { placedLeft, placedLeft, placedRight, placedRight })
+    {
+        consensus.readExtents.push_back({ 0, 8, { indel } });
+    }
+
+    EXPECT_EQ((std::vector<InterruptingIndel> { { 1, 5, 0 } }), consensus.findInterruptingIndels(2));
 }
 
 // Test buildConsensusFromAnchors with empty input

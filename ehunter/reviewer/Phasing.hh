@@ -51,7 +51,8 @@ struct DiplotypeChoiceSupport
     bool topDiplotypeIsTiedWithNextBest = false;
 };
 
-/// Score diplotypes by read alignment support
+/// Score each diplotype as the sum over fragments of each fragment's best pair alignment score on any of its
+/// haplotypes, so a fragment that fits several haplotypes equally well counts once
 /// @param fragById Map of fragments by ID
 /// @param diplotypes Candidate diplotypes to score
 /// @return Scored diplotypes sorted by score (highest first); diplotypes with equal scores keep their input order

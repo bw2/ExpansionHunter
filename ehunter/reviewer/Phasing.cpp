@@ -37,63 +37,6 @@ using std::pair;
 using std::string;
 using std::vector;
 
-static int scorePath(int pathIndex, const PairPathAlignById& pairPathAlignById)
-{
-    int pathScore = 0;
-    for (const auto& idAndPairPathAlign : pairPathAlignById)
-    {
-        const auto& pairAlign = idAndPairPathAlign.second;
-        for (const auto& readAlign : pairAlign.readAligns)
-        {
-            if (readAlign.pathIndex == pathIndex)
-            {
-                pathScore += score(*readAlign.align);
-                break;
-            }
-        }
-
-        for (const auto& mateAlign : pairAlign.mateAligns)
-        {
-            if (mateAlign.pathIndex == pathIndex)
-            {
-                pathScore += score(*mateAlign.align);
-                break;
-            }
-        }
-    }
-
-    return pathScore;
-}
-
-ScoredDiplotypes scoreDiplotypes(const FragById& fragById, const vector<Diplotype>& diplotypes)
-{
-    vector<ScoredDiplotype> scoredDiplotypes;
-
-    for (const auto& diplotype : diplotypes)
-    {
-        assert(diplotype.size() == 1 || diplotype.size() == 2);
-
-        auto pairPathAlignById = project(diplotype, fragById);
-
-        int genotypeScore = scorePath(0, pairPathAlignById);
-        if (diplotype.size() == 2)
-        {
-            genotypeScore += scorePath(1, pairPathAlignById);
-        }
-
-        scoredDiplotypes.emplace_back(diplotype, genotypeScore);
-    }
-
-    // stable_sort so tied diplotypes keep the (sorted) candidate order, making the top pick the same on every
-    // platform; std::sort's order for ties depends on the standard library implementation.
-    std::stable_sort(
-        scoredDiplotypes.begin(), scoredDiplotypes.end(),
-        [](const ScoredDiplotype& gt1, const ScoredDiplotype& gt2) { return gt1.second > gt2.second; });
-
-    assert(!scoredDiplotypes.empty());
-    return scoredDiplotypes;
-}
-
 /// Best pair alignment score of each fragment across the haplotypes of the given diplotype. project() keeps only
 /// each fragment's best-scoring haplotype alignments, so the first read and mate alignments carry that score.
 static std::map<string, int> getBestPairScoreByFragId(const Diplotype& diplotype, const FragById& fragById)
@@ -108,6 +51,36 @@ static std::map<string, int> getBestPairScoreByFragId(const Diplotype& diplotype
     }
 
     return bestPairScoreByFragId;
+}
+
+ScoredDiplotypes scoreDiplotypes(const FragById& fragById, const vector<Diplotype>& diplotypes)
+{
+    vector<ScoredDiplotype> scoredDiplotypes;
+
+    for (const auto& diplotype : diplotypes)
+    {
+        assert(diplotype.size() == 1 || diplotype.size() == 2);
+
+        // Each fragment counts once, at its best score on either haplotype. Summing per-haplotype scores instead counts
+        // a fragment that fits both haplotypes equally well twice, which favors the wrong pairing at loci whose repeats'
+        // alleles differ by the same length, since both haplotypes of the wrong pairing fit such fragments equally well.
+        int genotypeScore = 0;
+        for (const auto& fragIdAndScore : getBestPairScoreByFragId(diplotype, fragById))
+        {
+            genotypeScore += fragIdAndScore.second;
+        }
+
+        scoredDiplotypes.emplace_back(diplotype, genotypeScore);
+    }
+
+    // stable_sort so tied diplotypes keep the (sorted) candidate order, making the top pick the same on every
+    // platform; std::sort's order for ties depends on the standard library implementation.
+    std::stable_sort(
+        scoredDiplotypes.begin(), scoredDiplotypes.end(),
+        [](const ScoredDiplotype& gt1, const ScoredDiplotype& gt2) { return gt1.second > gt2.second; });
+
+    assert(!scoredDiplotypes.empty());
+    return scoredDiplotypes;
 }
 
 DiplotypeChoiceSupport compareTopTwoDiplotypes(const FragById& fragById, const ScoredDiplotypes& scoredDiplotypes)

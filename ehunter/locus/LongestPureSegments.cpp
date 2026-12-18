@@ -740,7 +740,9 @@ void refineFullGenotyperSegmentFromRawReads(
     // When MotifComposition splits reads by allele, a long allele with an unknown consensus (!segment.lps) and no reads
     // of its own must not have its LPSRangeHigh capped by the short allele's reads in locusEv. Unphased calls (no
     // allele blocks) pool both alleles into locusEv, and any allele with a concrete consensus LPS is still capped by
-    // the locus's observed pure runs when those reads are not read-end-truncated.
+    // the locus's observed pure runs when those reads are not read-end-truncated. That cap reins in long alleles the
+    // genotyper overcalls: exempting read-less long alleles from it on HG002 (20k loci) moved 7 of the 50 changed
+    // LPS values farther from the truth and none closer (e.g. an AT allele called 39 units, truth 5: LPS 5 -> 32).
     const bool locusEvMayExcludeUnknownLongAllele
         = hasAlleleBlocks && !isHomozygous && !hasReadsOfThisAllele && !isShortAllele && !segment.lps;
     const MotifReadRunEvidence* censorEv = hasReadsOfThisAllele ? pool : locusEv;

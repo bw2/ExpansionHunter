@@ -116,9 +116,11 @@ std::string readBytes(std::ifstream& inFile, std::size_t count)
     return buffer;
 }
 
-// Copy bytes [begin, end) of `inFile` to `sink` in bounded chunks, so a multi-gigabyte region file
-// never has to be held in memory at once.
-void copyRange(std::ifstream& inFile, std::streamoff begin, std::streamoff end, MergedOutputSink& sink)
+// Copy bytes [begin, end) of `inFile` (opened from `path`) to `sink` in bounded chunks, so a multi-gigabyte region
+// file never has to be held in memory at once. Throws if the file can't be read to `end`, since the caller deletes the
+// region files and the resume checkpoint once the merge returns.
+void copyRange(
+    std::ifstream& inFile, const std::string& path, std::streamoff begin, std::streamoff end, MergedOutputSink& sink)
 {
     const std::size_t kChunkSize = 1 << 20;
     std::vector<char> chunk(kChunkSize);
@@ -133,7 +135,7 @@ void copyRange(std::ifstream& inFile, std::streamoff begin, std::streamoff end, 
         const std::streamsize got = inFile.gcount();
         if (got <= 0)
         {
-            break;
+            throw std::runtime_error("Failed to read " + std::to_string(remaining) + " more bytes from " + path);
         }
         sink.write(chunk.data(), static_cast<std::size_t>(got));
         remaining -= got;
@@ -162,7 +164,7 @@ void mergeRegionVcfFiles(
         if (fileIndex == 0)
         {
             // First file contributes its header and all data lines verbatim in 1 MB chunks.
-            copyRange(inFile, 0, fileSize, sink);
+            copyRange(inFile, regionTempPaths[fileIndex], 0, fileSize, sink);
             continue;
         }
 
@@ -184,7 +186,7 @@ void mergeRegionVcfFiles(
         }
         if (bodyStart < fileSize)
         {
-            copyRange(inFile, bodyStart, fileSize, sink);
+            copyRange(inFile, regionTempPaths[fileIndex], bodyStart, fileSize, sink);
         }
     }
 
@@ -264,7 +266,7 @@ void mergeRegionJsonFiles(
             {
                 sink.write(", ");
             }
-            copyRange(inFile, bodyStart, bodyEnd, sink);
+            copyRange(inFile, path, bodyStart, bodyEnd, sink);
             wroteAnyBody = true;
         }
     }

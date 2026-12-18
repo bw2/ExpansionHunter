@@ -541,7 +541,9 @@ def compute_violin_outline(transformed_values):
         return None
     first_quartile, third_quartile = np.percentile(transformed_values, [25, 75])
     spread = min(transformed_values.std(), (third_quartile - first_quartile) / 1.349) or transformed_values.std()
-    bandwidth = 0.9 * spread * len(transformed_values) ** -0.2
+    # At least one bin wide: with a tight interquartile range and a far outlier, a narrower kernel underflows to 0 at
+    # every outline value (0/0 = NaN), since the outline's end values lie half a bin from the nearest bin center
+    bandwidth = max(0.9 * spread * len(transformed_values) ** -0.2, (high - low) / VIOLIN_HISTOGRAM_BINS)
     counts, bin_edges = np.histogram(transformed_values, bins=VIOLIN_HISTOGRAM_BINS, range=(low, high))
     bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
     outline_values = np.linspace(low, high, VIOLIN_OUTLINE_POINTS)

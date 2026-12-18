@@ -33,3 +33,29 @@ jobs:
 
     - name: Test
       run: ctest --test-dir ${{github.workspace}}/build/ehunter-prefix/src/ehunter-build --output-on-failure
+
+    # The end-to-end tests run the built binary on the checked-in fixtures. They skip (and pass) when they find no
+    # binary, so check that EH_BINARY exists first.
+    - name: End-to-end tests
+      working-directory: ${{github.workspace}}/ehunter/tests
+      env:
+        EH_BINARY: ${{github.workspace}}/build/install/bin/ExpansionHunter
+      run: |
+        test -x "$EH_BINARY"
+        python3 -m unittest cram31_tests resume_tests offtarget_regions_tests motif_composition_modes_tests
+
+  utils-tests:
+    runs-on: ubuntu-24.04
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install packages
+      run: python3 -m pip install ijson numpy plotly tqdm
+
+    - name: Test
+      run: python3 -m unittest discover -s utils -p "*_tests.py"

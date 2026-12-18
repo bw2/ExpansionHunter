@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <optional>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -290,7 +291,8 @@ FastReadAnalysisResult processRead(
     //     current read position is already the first base past (or last base before) the deletion.
     // A soft clip never places an edge -- it is not aligned, so it carries no reference position. Both
     // offsets stay -1 when nothing places the corresponding edge, which excludes the read. For a spanning
-    // read that cannot actually happen: M/=/X and D ops tile the aligned reference span with no gaps, so
+    // read that can only happen when an edge falls inside a skipped-reference (N) operation, which DNA
+    // aligners don't emit: otherwise M/=/X and D ops tile the aligned reference span with no gaps, so
     // each edge always falls in one of them. The residual exclusion is a zero-length tract, i.e. an
     // alignment that deletes the whole locus.
     // The start edge uses half-open containment (locus_start < op_ref_end, not <=), so an operation that
@@ -315,7 +317,10 @@ FastReadAnalysisResult processRead(
         } else if (op == BAM_CINS || op == BAM_CSOFT_CLIP) {
             op_ref_start_0based = op_ref_end_0based = read_start_0based + ref_offset;
         } else {
-            if (op != BAM_CREF_SKIP && op != BAM_CHARD_CLIP) {
+            if (op == BAM_CREF_SKIP) {
+                // Skipped reference bases (N) consume no read bases but move the later operations along the reference
+                ref_offset += op_length;
+            } else if (op != BAM_CHARD_CLIP) {
                 spdlog::warn("Unexpected CIGAR operation '{}' in read {}", op, read.r.readId().toString());
             }
             continue;
@@ -854,7 +859,22 @@ bool processLocusFast(
         return false;
     }
 
-    LocusSpecification locusSpec = decodeLocusSpecification(locusDescription, reference, params.heuristics(), false);
+    // A locus that can't be decoded (e.g. a malformed LocusStructure, or a contig missing from the reference FASTA) is
+    // left to the full genotyper, which logs the error for this locus instead of the exception aborting the run.
+    // Under only-quick no full genotyper runs, so the error is logged and recorded here, with the same skip reason the
+    // zero-coverage path gives it.
+    std::optional<LocusSpecification> decodedLocusSpec;
+    try {
+        decodedLocusSpec.emplace(decodeLocusSpecification(locusDescription, reference, params.heuristics(), false));
+    } catch (const std::exception& e) {
+        if (!onlyQuick) {
+            return false;
+        }
+        spdlog::error("Error while processing {}: {}", locusDescription.locusId(), e.what());
+        jsonWriter.addSkippedRecord(locusDescription.locusId(), "error");
+        return true;
+    }
+    const LocusSpecification& locusSpec = *decodedLocusSpec;
     if (locusSpec.variantSpecs().size() != 1) {
         return false;
     }

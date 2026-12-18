@@ -241,6 +241,15 @@ TEST(GenotypeQualityModel, RejectsOutOfRangeTreeChild)
     EXPECT_THROW(GenotypeQualityModel::fromJson(j), std::runtime_error);
 }
 
+TEST(GenotypeQualityModel, RejectsTreeCycle)
+{
+    // Node 1 routes back to node 0, its parent: 0 -> 1 -> 0
+    nlohmann::json j = nlohmann::json::parse(kFixtureModel);
+    j["genotyping_regimes"]["quick"]["q_median"]["trees"][0]["nodes"][1]
+        = { { "feature", 0 }, { "threshold", 1.0 }, { "missing_left", true }, { "left", 0 }, { "right", 2 } };
+    EXPECT_THROW(GenotypeQualityModel::fromJson(j), std::runtime_error);
+}
+
 TEST(GenotypeQualityModel, LoadsFromPlainJsonFile)
 {
     const std::string path = std::string(testing::TempDir()) + "/gq_model_plain.json";

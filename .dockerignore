@@ -1,6 +1,6 @@
 *.cram
 *.crai
-build
+**/build
 .idea
 tools
 docker

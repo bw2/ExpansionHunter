@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <tuple>
 #include <unordered_map>
 
 #include "spdlog/spdlog.h"
@@ -148,8 +149,8 @@ AlleleConsensus buildConsensusCore(
         }
         const FragPathAlign* fragAlign = &alignsIt->second[alignIndex];
 
-        // Add votes from the read and its mate using position-accurate repeat coordinates, and count their
-        // interrupting insertions
+        // Add votes from the read and its mate using position-accurate repeat coordinates, and record the repeat
+        // positions each one covers along with its interrupting indels
         auto addVotes = [&result](const RepeatAlignedBases& bases)
         {
             if (!bases.valid || bases.repeatPositions.empty())
@@ -168,10 +169,6 @@ AlleleConsensus buildConsensusCore(
                     result.positions[pos]->addVote(
                         bases.sequence[i], (i < bases.weights.size()) ? bases.weights[i] : 0.99);
                 }
-            }
-            for (const InterruptingIndel& indel : bases.interruptingIndels)
-            {
-                ++result.readsWithAnInterruptingIndel[indel];
             }
             result.readExtents.push_back(AlleleConsensus::ReadExtent {
                 bases.repeatPositions.front(), bases.repeatPositions.back(), bases.interruptingIndels });
@@ -295,30 +292,72 @@ std::string AlleleConsensus::toReadSupportString() const
 
 std::vector<InterruptingIndel> AlleleConsensus::findInterruptingIndels(int minReads) const
 {
-    std::vector<InterruptingIndel> result;
-    for (const auto& indelAndReads : readsWithAnInterruptingIndel)
+    // Reads can slide the same indel across different intervals when the bases next to it differ between them (e.g.
+    // at a degenerate motif symbol, or where reads split the event differently), so overlapping intervals with the same
+    // deleted length are judged together as one indel spanning their union. Otherwise the reads that place it one way
+    // would count against the reads that place it the other way. An insertion's interval is closed (it can sit at
+    // either end) and a deletion's is half-open, so insertion intervals that share an end overlap, while deletion
+    // intervals that only touch do not.
+    std::vector<InterruptingIndel> candidates;
+    for (const ReadExtent& read : readExtents)
     {
-        const InterruptingIndel& indel = indelAndReads.first;
-        const int readsWithIndel = indelAndReads.second;
-        if (readsWithIndel < minReads)
+        candidates.insert(candidates.end(), read.interruptingIndels.begin(), read.interruptingIndels.end());
+    }
+    std::sort(
+        candidates.begin(), candidates.end(),
+        [](const InterruptingIndel& first, const InterruptingIndel& second)
         {
-            continue;
+            return std::tie(first.deletedLength, first.leftmostPos, first.rightmostPos)
+                < std::tie(second.deletedLength, second.leftmostPos, second.rightmostPos);
+        });
+    std::vector<InterruptingIndel> mergedIndels;
+    for (const InterruptingIndel& indel : candidates)
+    {
+        const bool overlapsPrevious = !mergedIndels.empty()
+            && mergedIndels.back().deletedLength == indel.deletedLength
+            && (indel.deletedLength == 0 ? indel.leftmostPos <= mergedIndels.back().rightmostPos
+                                         : indel.leftmostPos < mergedIndels.back().rightmostPos);
+        if (overlapsPrevious)
+        {
+            mergedIndels.back().rightmostPos = std::max(mergedIndels.back().rightmostPos, indel.rightmostPos);
         }
-        // A read without the indel tells that the allele lacks it only if it reaches both sides of every place the
-        // indel can sit, from leftmostPos - 1 to rightmostPos (a read ending inside that interval cannot tell)
-        const auto readsWithoutIndel = std::count_if(
-            readExtents.begin(), readExtents.end(),
-            [&indel](const ReadExtent& read)
-            {
-                return read.firstPos <= indel.leftmostPos - 1 && read.lastPos >= indel.rightmostPos
-                    && std::find(read.interruptingIndels.begin(), read.interruptingIndels.end(), indel)
-                    == read.interruptingIndels.end();
-            });
-        if (readsWithIndel > readsWithoutIndel)
+        else
         {
-            result.push_back(indel);
+            mergedIndels.push_back(indel);
         }
     }
+
+    std::vector<InterruptingIndel> result;
+    for (const InterruptingIndel& merged : mergedIndels)
+    {
+        int readsWithIndel = 0;
+        int readsWithoutIndel = 0;
+        for (const ReadExtent& read : readExtents)
+        {
+            const bool hasIndel = std::any_of(
+                read.interruptingIndels.begin(), read.interruptingIndels.end(),
+                [&merged](const InterruptingIndel& indel)
+                {
+                    return indel.deletedLength == merged.deletedLength && indel.leftmostPos >= merged.leftmostPos
+                        && indel.rightmostPos <= merged.rightmostPos;
+                });
+            // A read without the indel tells that the allele lacks it only if it reaches both sides of every place
+            // the indel can sit, from leftmostPos - 1 to rightmostPos (a read ending inside that interval cannot tell)
+            if (hasIndel)
+            {
+                ++readsWithIndel;
+            }
+            else if (read.firstPos <= merged.leftmostPos - 1 && read.lastPos >= merged.rightmostPos)
+            {
+                ++readsWithoutIndel;
+            }
+        }
+        if (readsWithIndel >= minReads && readsWithIndel > readsWithoutIndel)
+        {
+            result.push_back(merged);
+        }
+    }
+    std::sort(result.begin(), result.end());
     return result;
 }
 

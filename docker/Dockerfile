@@ -50,6 +50,7 @@ RUN python3 -m pip install --upgrade cmake pip --no-cache-dir
 ENV GCLOUD_SDK_VERISON="512.0.0"
 RUN wget https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-sdk-${GCLOUD_SDK_VERISON}-linux-x86_64.tar.gz \
     && tar xzf google-cloud-sdk-${GCLOUD_SDK_VERISON}-linux-x86_64.tar.gz \
+    && rm google-cloud-sdk-${GCLOUD_SDK_VERISON}-linux-x86_64.tar.gz \
     && /google-cloud-sdk/install.sh -q \
     && /google-cloud-sdk/bin/gcloud components update --quiet
 
@@ -81,7 +82,9 @@ COPY CMakeLists.txt CMakeLists.txt
 # "Version" field of the output JSON, instead of falling back to "unknown". Requires BuildKit (the
 # default builder since Docker 23+). The bind-mounted .git keeps the host user's UID while this RUN
 # executes as root, which trips git's "dubious ownership" check (CVE-2022-24765) unless it's told to
-# trust it, so add safe.directory before running cmake.
+# trust it, so add safe.directory before running cmake. `make` also runs the unit tests (the ehunter ExternalProject's
+# TEST_COMMAND), so a failing test fails the image build. /build (~1.4 GB of Boost sources, tarballs and build files)
+# is deleted in the same layer so it never reaches the image.
 RUN --mount=type=bind,source=.git,target=/.git,ro \
     git config --global --add safe.directory '*' \
     && mkdir build \
@@ -90,7 +93,8 @@ RUN --mount=type=bind,source=.git,target=/.git,ro \
     && make \
     && make install \
     && cp /build/install/bin/ExpansionHunter /usr/bin/ \
-    && make clean
+    && cd / \
+    && rm -rf /build
 
 ARG CACHEBUST=1 
 RUN git clone https://github.com/broadinstitute/str-analysis.git \

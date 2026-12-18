@@ -182,7 +182,12 @@ template <typename T> static void writeToFile(std::string fileName, T streamable
     outStream.flush();
     outStream.reset();  // Ensures proper flushing of data
 
+    // A full disk, or an upload that fails when the file is closed (e.g. on gcsfuse), shows up only here
     outFile.close();
+    if (!outFile)
+    {
+        throw std::runtime_error("Failed to write " + fileName + " (" + strerror(errno) + ")");
+    }
 }
 
 void setLogLevel(LogLevel logLevel)

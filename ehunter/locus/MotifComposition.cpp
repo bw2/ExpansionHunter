@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <boost/math/special_functions/gamma.hpp>
 #include <htslib/sam.h>
 
 #include "core/Common.hh"
@@ -1605,19 +1606,9 @@ double computePoissonUpperTail(double mean, int count)
     {
         return 0.0;
     }
-    // Sum the tail from `count` up; terms shrink geometrically once past the mean.
-    double term = std::exp(-mean + count * std::log(mean) - std::lgamma(count + 1.0));
-    double sum = 0.0;
-    for (int value = count; value < count + 100000; ++value)
-    {
-        sum += term;
-        term *= mean / (value + 1);
-        if (value > mean && term < sum * 1e-15)
-        {
-            break;
-        }
-    }
-    return std::min(1.0, sum);
+    // P(X >= count) is the regularized lower incomplete gamma function P(count, mean), which stays accurate where
+    // summing the tail's terms underflows to 0 (a large mean with a much smaller count)
+    return boost::math::gamma_p(count, mean);
 }
 
 std::unordered_set<string> findAdjacentRepeatUnits(

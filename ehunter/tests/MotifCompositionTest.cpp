@@ -557,6 +557,8 @@ TEST(MotifCompositionPoisson, UpperTail)
     EXPECT_NEAR(3.2246e-5, computePoissonUpperTail(0.58, 6), 1e-8);
     EXPECT_NEAR(2.6429e-6, computePoissonUpperTail(0.58, 7), 1e-9);
     EXPECT_NEAR(1.10249e-3, computePoissonUpperTail(3.0, 10), 1e-7);
+    // A large mean with a much smaller count, where the tail's first term underflows to 0
+    EXPECT_NEAR(1.0, computePoissonUpperTail(800.0, 5), 1e-12);
 }
 
 TEST(MotifCompositionAdjacentRepeat, UnitsOfARepeatInAFlank)

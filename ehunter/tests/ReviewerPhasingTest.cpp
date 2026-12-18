@@ -234,6 +234,20 @@ TEST(ReviewerPhasing_ScoreDiplotypes, HeterozygousDiplotype_BothHaplotypesScored
     EXPECT_EQ(2u, result[0].first.size());
 }
 
+// A fragment that fits both haplotypes equally well counts once, so it adds the same score as on one haplotype
+TEST(ReviewerPhasing_ScoreDiplotypes, FragmentFittingBothHaplotypesEqually_CountsOnce)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(C)*ATGTCG"));
+    Path pathShort(&graph, 0, { 0, 1, 2 }, 6);
+    Path pathLong(&graph, 0, { 0, 1, 1, 1, 2 }, 6);
+
+    // Flank-only read and mate: 12 matched bases at 5 points each on either haplotype
+    FragById fragById;
+    fragById.emplace("frag1", makeFrag("frag1", graph, "ATTCGA", "0[6M]", "ATGTCG", "2[6M]"));
+
+    EXPECT_EQ(60, scoreDiplotypes(fragById, { { pathShort, pathLong } }).front().second);
+}
+
 // Test scoreDiplotypes with multiple fragments
 TEST(ReviewerPhasing_ScoreDiplotypes, MultipleFragments_ScoresAccumulate)
 {
@@ -303,6 +317,29 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, FragmentSpanningBothRepeats_PairsShort
     ASSERT_TRUE(phasing);
     const std::vector<std::map<std::string, int>> expectedHaplotypes
         = { { { "C_REPEAT", 1 }, { "G_REPEAT", 2 } }, { { "C_REPEAT", 3 }, { "G_REPEAT", 1 } } };
+    EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
+    EXPECT_EQ(1, phasing->fragmentsSupportingChosenPairingOverNextBest);
+    EXPECT_EQ(0, phasing->fragmentsSupportingNextBestPairingOverChosen);
+    EXPECT_FALSE(phasing->chosenPairingIsTiedWithNextBest);
+}
+
+// Both repeats' alleles differ by 2 units, so a fragment from the C=1, G=1 haplotype fits the C=1, G=3 and C=3, G=1
+// haplotypes of the wrong pairing equally well. Counting it on both of them would make the wrong pairing win.
+TEST(ReviewerPhasing_RepeatAllelePhasing, EqualAlleleLengthDifferences_PairsShortAllelesTogether)
+{
+    const LocusSpecification spec = makeTwoRepeatLocusSpec();
+    const LocusFindings findings = makeTwoRepeatFindings({ 1, 3 }, { 1, 3 });
+    const Graph& graph = spec.regionGraph();
+
+    FragById fragById;
+    fragById.emplace(
+        "frag1",
+        makeFrag("frag1", graph, "ATTCGACTTGATGTCG", "0[6M]1[1M]2[2M]3[1M]4[6M]", "ATGTCG", "4[6M]"));
+
+    const auto phasing = phaseRepeatAlleles(spec, findings, fragById);
+    ASSERT_TRUE(phasing);
+    const std::vector<std::map<std::string, int>> expectedHaplotypes
+        = { { { "C_REPEAT", 1 }, { "G_REPEAT", 1 } }, { { "C_REPEAT", 3 }, { "G_REPEAT", 3 } } };
     EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
     EXPECT_EQ(1, phasing->fragmentsSupportingChosenPairingOverNextBest);
     EXPECT_EQ(0, phasing->fragmentsSupportingNextBestPairingOverChosen);

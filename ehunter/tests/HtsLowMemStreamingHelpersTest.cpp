@@ -179,6 +179,22 @@ TEST(ProcessRead, SpanningReadExportsRepeatTract)
     EXPECT_EQ(sequence.substr(10, 30), sequence.substr(result.repeat_tract_start, result.repeat_tract_length));
 }
 
+// A skipped-reference (N) operation moves the later operations along the reference: 5M10N45M at ref 80 places the
+// 45M at [95, 140), so the read spans the locus [100, 130) and its tract is read-seq [10, 40).
+TEST(ProcessRead, SkippedReferenceOperationShiftsLaterOperations)
+{
+    FullRead read = makeRead(
+        std::string(50, 'T'), /*pos=*/80,
+        {cigarOp(5, BAM_CMATCH), cigarOp(10, BAM_CREF_SKIP), cigarOp(45, BAM_CMATCH)});
+
+    FastReadAnalysisResult result = processRead(read, /*locus_start=*/100, /*locus_end=*/130, "CAG");
+
+    EXPECT_TRUE(result.is_spanning_read);
+    EXPECT_EQ(30, result.repeat_sequence_size_in_base_pairs);
+    EXPECT_EQ(10, result.repeat_tract_start);
+    EXPECT_EQ(30, result.repeat_tract_length);
+}
+
 // A whole-motif insertion sitting exactly on the RIGHT locus edge is an expansion the aligner pushed
 // just outside the repeat, so the tract must swallow it -- otherwise an expanded allele would report
 // the reference-length sequence. Same read as InsertionAtLocusBoundaryIsCounted (40M6I10M at ref 90,
