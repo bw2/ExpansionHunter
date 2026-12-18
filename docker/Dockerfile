@@ -1,14 +1,17 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12-slim-bookworm
 
-RUN apt update && apt-get install --no-install-recommends -y \
+# libcurl (and curl) come from bookworm-backports (8.14) rather than bookworm (7.88.1): with HTTP/2, libcurl 7.88.1
+# keeps ~10-14 MB for every seek htslib makes in a gs:// file and never frees it, so seeking mode ran out of memory.
+# Measured 2026-12-18 on CNBP with its off-target regions (316 seeks): 4.75 GB peak RSS with 7.88.1, 154 MB with 8.14.1.
+RUN echo 'deb http://deb.debian.org/debian bookworm-backports main' > /etc/apt/sources.list.d/bookworm-backports.list \
+    && apt update && apt-get install --no-install-recommends -y \
     ca-certificates \
     pkg-config \
     dpkg-dev \
     build-essential \
     libssl-dev \
     libncurses5-dev \
-    libcurl4-openssl-dev \
     libbz2-dev \
     liblzma-dev \
     zlib1g-dev \
@@ -19,11 +22,11 @@ RUN apt update && apt-get install --no-install-recommends -y \
     unzip \
     bzip2 \
     procps \
-    curl \
     wget \
     git \
     jq \
     time \
+    && apt-get install --no-install-recommends -y -t bookworm-backports libcurl4-openssl-dev curl \
     && rm -rf /var/lib/apt/lists/*
 
 ENV SAMTOOLS_VERSION="1.21"
