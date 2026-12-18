@@ -80,7 +80,7 @@ struct AlleleConsensus
     /// Returns, in sorted order, the interrupting indels supported by at least minReads reads and by more than half of
     /// the reads informative about the indel: those carrying it, and those without it that have bases at both
     /// leftmostPos - 1 and rightmostPos or beyond (a read with a different indel there still spans the interval).
-    /// Overlapping intervals with the same deleted length count as one indel spanning their union.
+    /// Intervals with the same deleted length that share a placement count as one indel spanning their union.
     std::vector<InterruptingIndel> findInterruptingIndels(int minReads) const;
 
     /// Returns a string where each character is a digit (0-9) giving the number of reads that agree

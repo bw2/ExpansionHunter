@@ -221,6 +221,20 @@ class TestRFC1ClassificationLogic(unittest.TestCase):
         self.assertIsNone(section)
         self.assertEqual(method, rfc1_v2.EVAL_METHOD_LOCI_WITH_NON_REF_OMITTED)
 
+    def test_require_motif_composition_keeps_the_fallback_for_non_normal_calls_in_loci_with_non_ref_motifs_mode(self):
+        # --require-motif-composition applies only outside loci-with-non-ref-motifs mode, so an 'affected'
+        # RFC1MotifAnalysis call at a record whose MotifComposition was omitted is still evaluated, not dropped
+        doc = make_rfc1_json(
+            genotype="10/60",
+            genotype_ci="10-10/48-75",
+            motif_composition=None,
+            rfc1_motif_analysis={"Call": "affected", "Description": "2 expanded pathogenic alleles"},
+            command_line="ExpansionHunter --analysis-mode optimized-streaming --output-motif-composition loci-with-non-ref-motifs",
+        )
+        section, method, _ = self.run_check(doc, require_mc=True)
+        self.assertIsNotNone(section)
+        self.assertEqual(method, rfc1_v2.EVAL_METHOD_FALLBACK)
+
     def test_biallelic_aaggg_candidate_diagnosis(self):
         mc = make_motif_section(
             {"AAGGG": (450, 40), "AAAAG": (2, 1)},

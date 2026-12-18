@@ -1333,6 +1333,22 @@ TEST(MotifComposition, SoftClippedRepeatSequenceExtendsAFlankingRead)
     EXPECT_EQ(std::make_pair(10, 1), composition->locus.motifs.at(1));
 }
 
+TEST(MotifComposition, SoftClippedRepeatSequenceIsKeptWhenTheAlignmentEndsJustPastTheLocus)
+{
+    // An expanded allele's read (20 CAG units) aligned through the reference repeat and 2 bases past its end, as an
+    // aligner does when the first bases of the extra units happen to match the flank, with the other 28 bases clipped
+    ReadSet reads;
+    FullReadPair pair;
+    pair.firstMate = makeMappedRead(
+        "clipped", MateNumber::kFirstMate, kLeftFlank + repeatMotif("CAG", 20), 80,
+        { cigarOp(52, BAM_CMATCH), cigarOp(28, BAM_CSOFT_CLIP) });
+    reads.pairs.push_back(std::move(pair));
+    const auto composition = computeMotifComposition(
+        makeCagLocus(), kRegionExtensionLength, reads.pointers(), boost::none, false);
+    ASSERT_TRUE(composition);
+    EXPECT_EQ(std::make_pair(20, 1), composition->locus.motifs.at(1));
+}
+
 TEST(MotifComposition, MotifMadeOfTwoRepeatUnitsIsFoundInFlankingReads)
 {
     // CAACAT (CAA and CAT alternating, each one base from CAG and from each other) continues past the read ends, so no

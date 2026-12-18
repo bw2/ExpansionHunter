@@ -707,10 +707,10 @@ struct RepeatTract
     // The read pair's position in computeMotifComposition's readPairs list, or, for an off-target read pair,
     // readPairs.size() plus its position in offtargetReadPairs.
     int readPairIndex;
-    // Judged from the read's BAM/CRAM alignment, not its graph alignment. kRepeat covers reads mapped inside the locus,
-    // reaching neither edge of the repeat sequence, in-repeat reads (IRRs) placed elsewhere with a mate anchored next
-    // to the locus, and the reads of off-target read pairs, which are oriented by their own sequence. kOther marks a
-    // read not classified yet; no kept tract has it.
+    // Judged from the read's BAM/CRAM alignment, not its graph alignment. kRepeat covers reads mapped at the locus and
+    // anchored in neither flank (see isAnchoredInLeftFlank), in-repeat reads (IRRs) placed elsewhere with a mate
+    // anchored next to the locus, and the reads of off-target read pairs, which are oriented by their own sequence.
+    // kOther marks a read not classified yet; no kept tract has it.
     ReadType readType;
     // Repeat length in bp used to assign the read to an allele: for a spanning read, the allele length it shows; for a
     // flanking read, the repeat bases it shows, a lower bound on the allele length; not used for kRepeat reads.
@@ -721,8 +721,9 @@ struct RepeatTract
     // Made of the repeat units of a repeat in a reference flank (see isMadeOfAdjacentRepeatUnits): used to find the
     // locus's motifs, but not counted.
     bool isFromAnAdjacentRepeat = false;
-    // Whether the read's BAM/CRAM alignment reaches into the left or the right flank. Only an edge of the repeat
-    // sequence next to such a flank is known to be where the allele starts or ends.
+    // Whether the read is anchored in the left or the right flank: its BAM/CRAM alignment reaches into that flank, and
+    // doesn't stop there less than a repeat unit past the locus edge before a soft clip that may continue the repeat
+    // sequence. Only an edge of the repeat sequence next to such a flank is known to be where the allele starts or ends.
     bool isAnchoredInLeftFlank = false;
     bool isAnchoredInRightFlank = false;
     // A spanning read whose alignment holds a whole-motif insertion just outside the repeat sequence, before its
@@ -1955,10 +1956,13 @@ boost::optional<MotifComposition> computeMotifComposition(
                 if (overlapsLocus)
                 {
                     isPlacedAtLocus = true;
+                    // A soft clip may hold repeat sequence also when the alignment stops less than a repeat unit past
+                    // the locus edge: aligners often match the first bases of an expanded allele's extra repeat units
+                    // to the flank before clipping the rest. The read is then not anchored in that flank.
                     const bool leftClipMayBeRepeatSequence
-                        = alignment.leftClipLength > 0 && alignment.referenceStart >= locusStart;
+                        = alignment.leftClipLength > 0 && alignment.referenceStart > locusStart - motifSize;
                     const bool rightClipMayBeRepeatSequence
-                        = alignment.rightClipLength > 0 && alignment.referenceEnd <= locusEnd;
+                        = alignment.rightClipLength > 0 && alignment.referenceEnd < locusEnd + motifSize;
                     if (!leftClipMayBeRepeatSequence && alignment.readPositionAtStart >= 0)
                     {
                         tractStart = alignment.readPositionAtStart;
@@ -1994,10 +1998,14 @@ boost::optional<MotifComposition> computeMotifComposition(
                             kMotifCompositionMinSoftClipPeriodScore);
                     }
 
-                    const bool isSpanning = alignment.flankBasesBefore >= kMotifCompositionMinFlankBases
+                    tract.isAnchoredInLeftFlank = alignment.referenceStart < locusStart && !leftClipMayBeRepeatSequence;
+                    tract.isAnchoredInRightFlank = alignment.referenceEnd > locusEnd && !rightClipMayBeRepeatSequence;
+                    // A read whose clip may continue the repeat isn't anchored on that side, so it doesn't span the
+                    // repeat even when it aligns kMotifCompositionMinFlankBases or more into that flank (possible for
+                    // motifs longer than that)
+                    const bool isSpanning = tract.isAnchoredInLeftFlank && tract.isAnchoredInRightFlank
+                        && alignment.flankBasesBefore >= kMotifCompositionMinFlankBases
                         && alignment.flankBasesAfter >= kMotifCompositionMinFlankBases;
-                    tract.isAnchoredInLeftFlank = alignment.referenceStart < locusStart;
-                    tract.isAnchoredInRightFlank = alignment.referenceEnd > locusEnd;
                     const bool isInside = !tract.isAnchoredInLeftFlank && !tract.isAnchoredInRightFlank;
                     tract.readType
                         = isSpanning ? ReadType::kSpanning : (isInside ? ReadType::kRepeat : ReadType::kFlanking);

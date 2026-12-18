@@ -1048,6 +1048,21 @@ TEST(AlleleConsensusTest, OverlappingPlacementsOfOneDeletionAreJudgedTogether)
     EXPECT_EQ((std::vector<InterruptingIndel> { { 10, 15, 1 } }), consensus.findInterruptingIndels(2));
 }
 
+// 2 reads delete repeat positions [10, 12) and 2 others [11, 13), with no room to slide either 2 bp deletion: the
+// intervals overlap but share no start position, so they are different deletions, each carried by only half the reads.
+TEST(AlleleConsensusTest, OverlappingDeletionsWithoutASharedPlacementAreJudgedApart)
+{
+    const InterruptingIndel firstDeletion { 10, 12, 2 };
+    const InterruptingIndel secondDeletion { 11, 13, 2 };
+    AlleleConsensus consensus {};
+    for (const InterruptingIndel& indel : { firstDeletion, firstDeletion, secondDeletion, secondDeletion })
+    {
+        consensus.readExtents.push_back({ 0, 24, { indel } });
+    }
+
+    EXPECT_TRUE(consensus.findInterruptingIndels(2).empty());
+}
+
 // An insertion can sit at either end of its interval, so 2 reads sliding one across [1, 3] and 2 sliding one across
 // [3, 5] can all carry the same insertion at position 3: judged together, it spans the union [1, 5].
 TEST(AlleleConsensusTest, InsertionPlacementsSharingAnEndAreJudgedTogether)

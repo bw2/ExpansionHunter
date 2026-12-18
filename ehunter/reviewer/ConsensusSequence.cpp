@@ -293,11 +293,11 @@ std::string AlleleConsensus::toReadSupportString() const
 std::vector<InterruptingIndel> AlleleConsensus::findInterruptingIndels(int minReads) const
 {
     // Reads can slide the same indel across different intervals when the bases next to it differ between them (e.g.
-    // at a degenerate motif symbol, or where reads split the event differently), so overlapping intervals with the same
-    // deleted length are judged together as one indel spanning their union. Otherwise the reads that place it one way
-    // would count against the reads that place it the other way. An insertion's interval is closed (it can sit at
-    // either end) and a deletion's is half-open, so insertion intervals that share an end overlap, while deletion
-    // intervals that only touch do not.
+    // at a degenerate motif symbol, or where reads split the event differently), so intervals with the same deleted
+    // length that share a placement (a start position in [leftmostPos, rightmostStart()]) are judged together as one
+    // indel spanning their union. Otherwise the reads that place it one way would count against the reads that place
+    // it the other way. Deletions whose intervals overlap without sharing a start delete different bases, so they stay
+    // apart.
     std::vector<InterruptingIndel> candidates;
     for (const ReadExtent& read : readExtents)
     {
@@ -313,11 +313,10 @@ std::vector<InterruptingIndel> AlleleConsensus::findInterruptingIndels(int minRe
     std::vector<InterruptingIndel> mergedIndels;
     for (const InterruptingIndel& indel : candidates)
     {
-        const bool overlapsPrevious = !mergedIndels.empty()
+        const bool sharesAPlacementWithPrevious = !mergedIndels.empty()
             && mergedIndels.back().deletedLength == indel.deletedLength
-            && (indel.deletedLength == 0 ? indel.leftmostPos <= mergedIndels.back().rightmostPos
-                                         : indel.leftmostPos < mergedIndels.back().rightmostPos);
-        if (overlapsPrevious)
+            && indel.leftmostPos <= mergedIndels.back().rightmostStart();
+        if (sharesAPlacementWithPrevious)
         {
             mergedIndels.back().rightmostPos = std::max(mergedIndels.back().rightmostPos, indel.rightmostPos);
         }

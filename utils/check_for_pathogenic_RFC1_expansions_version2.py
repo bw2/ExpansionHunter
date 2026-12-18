@@ -1373,7 +1373,7 @@ def check_rfc1_record(locus_record, variant_record, command_line, thresholds, re
                 )
             # In loci-with-non-ref-motifs mode, omitting MotifComposition means all reads were pure reference AAAAG.
             # Cross-check RFC1MotifAnalysis as a safety net.
-            if eh_call in NON_NORMAL_RFC1_CALLS and not require_motif_composition:
+            if eh_call in NON_NORMAL_RFC1_CALLS:
                 section, fields = evaluate_fallback_without_motif_composition(variant_record, record_fields, thresholds)
                 return section, fields["EvaluationMethod"], fields
             return None, EVAL_METHOD_LOCI_WITH_NON_REF_OMITTED, {}
