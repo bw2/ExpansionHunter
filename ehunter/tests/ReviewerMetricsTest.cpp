@@ -117,11 +117,11 @@ TEST(ReviewerMetrics, ReadsOfAHomozygousRepeatNextToAHeterozygousOneAreUnambiguo
 
     const auto metricsByVariant = getMetrics(spec, paths, fragById, fragAssignment, fragPathAlignsById);
 
-    const auto& gMetrics = metricsOf(metricsByVariant, "G_REPEAT");
+    const Metrics gMetrics = metricsOf(metricsByVariant, "G_REPEAT");
     EXPECT_EQ((std::vector<int>{ 2, 2 }), gMetrics.genotype);
     EXPECT_EQ((std::vector<int>{ 2, 0 }), gMetrics.highQualityUnambiguousReads);
 
-    const auto& cMetrics = metricsOf(metricsByVariant, "C_REPEAT");
+    const Metrics cMetrics = metricsOf(metricsByVariant, "C_REPEAT");
     EXPECT_EQ((std::vector<int>{ 2, 3 }), cMetrics.genotype);
     EXPECT_EQ((std::vector<int>{ 0, 0 }), cMetrics.highQualityUnambiguousReads);
 }
