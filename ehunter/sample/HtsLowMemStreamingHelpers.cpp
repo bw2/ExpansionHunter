@@ -26,6 +26,7 @@
 #include "io/ParameterLoading.hh"
 #include "locus/AlleleQualityMetrics.hh"
 #include "locus/MotifComposition.hh"
+#include "locus/RepeatTractEdges.hh"
 #include "locus/VariantAnalyzer.hh"
 #include "reviewer/ConsensusSequence.hh"
 #include "reviewer/Metrics.hh"
@@ -132,10 +133,6 @@ bool doesAcontainB(int32_t contigIdA, int64_t startA, int64_t endA, int32_t cont
         return true;
     }
     return false;
-}
-
-bool intervalsOverlap(int start1, int end1, int start2, int end2) {
-    return end1 >= start2 && start1 <= end2;
 }
 
 string minimalMotifUnderShift(const string& unit)
@@ -282,28 +279,10 @@ FastReadAnalysisResult processRead(
     int read_seq_position_0based_locus_start = -1; //None
     int read_seq_position_0based_locus_end = -1;  //None
 
-    // Read-sequence offsets of the two locus edges, tracked independently of the anchors above for the
-    // consensus tract (repeat_tract_*). Three kinds of CIGAR operation can place an edge, each handled
-    // in its own branch of the loop below:
-    //   - an aligned match (M/=/X), which puts a real read base at the reference position;
-    //   - a whole-motif insertion abutting the edge, whose bases the genotype vote already counts;
-    //   - a deletion containing the edge, where the read simply has no base at those positions and the
-    //     current read position is already the first base past (or last base before) the deletion.
-    // A soft clip never places an edge -- it is not aligned, so it carries no reference position. Both
-    // offsets stay -1 when nothing places the corresponding edge, which excludes the read. For a spanning
-    // read that can only happen when an edge falls inside a skipped-reference (N) operation, which DNA
-    // aligners don't emit: otherwise M/=/X and D ops tile the aligned reference span with no gaps, so
-    // each edge always falls in one of them. The residual exclusion is a zero-length tract, i.e. an
-    // alignment that deletes the whole locus.
-    // The start edge uses half-open containment (locus_start < op_ref_end, not <=), so an operation that
-    // merely ENDS at the locus start does not claim it -- the next operation, the one actually covering
-    // the first repeat base, does. The end edge keeps the inclusive bound for matches, since the tract is
-    // half-open on the right and so ends exactly at an operation's end.
-    // Claiming is first-wins via the == -1 guards, with one deliberate exception: the whole-motif
-    // insertion branch EXTENDS an end edge the preceding match already placed (it is guarded by
-    // tract_end == read_seq_position instead, so it can only ever extend the edge it directly abuts).
-    int read_seq_position_0based_tract_start = -1;
-    int read_seq_position_0based_tract_end = -1;
+    // The consensus tract (repeat_tract_*) and the size vote (repeat_sequence_size_in_base_pairs, before the
+    // soft-clip extension below), placed independently of the anchors above. A read whose tract edges no operation
+    // places is excluded from the consensus: for a spanning read that only happens when the whole locus is deleted.
+    RepeatTractEdges tract_edges(locus_start_0based, locus_end_0based, static_cast<int>(locus_motif.size()));
 
     for (const auto& cigar_op : read.s.cigar) {
         int op = cigar_op & BAM_CIGAR_MASK;  // Extract operation type
@@ -346,94 +325,9 @@ FastReadAnalysisResult processRead(
                 = read_seq_position_0based + (op == BAM_CDEL ? 0 : locus_end_0based - op_ref_start_0based);
         }
 
-        // Consensus-tract edges. One branch per operation that can place an edge -- match, whole-motif
-        // insertion abutting the edge, deletion containing the edge; see the declarations above for the
-        // reasoning behind each and for why the start bound is strict.
-        if (op == BAM_CMATCH || op == BAM_CEQUAL || op == BAM_CDIFF) {
-            if (read_seq_position_0based_tract_start == -1 && op_ref_start_0based <= locus_start_0based
-                && locus_start_0based < op_ref_end_0based) {
-                read_seq_position_0based_tract_start
-                    = read_seq_position_0based + locus_start_0based - op_ref_start_0based;
-            }
+        tract_edges.addOperation(op, op_length, op_ref_start_0based, read_seq_position_0based);
 
-            if (read_seq_position_0based_tract_end == -1 && op_ref_start_0based <= locus_end_0based
-                && locus_end_0based <= op_ref_end_0based) {
-                read_seq_position_0based_tract_end
-                    = read_seq_position_0based + locus_end_0based - op_ref_start_0based;
-            }
-        } else if (op == BAM_CINS && op_length % locus_motif_size == 0) {
-            // A whole-motif insertion sitting exactly on a locus edge is how an aligner represents an
-            // expansion whose extra copies it pushed just outside the repeat region. The genotype vote
-            // already counts those bases (the BAM_CINS branch below), so the tract has to take them too:
-            // otherwise this read reports the REFERENCE-length sequence for an expanded allele, and its
-            // tract stops matching the allele it voted for. Insertions further out are separated from
-            // the tract by flank bases and cannot be spliced in, so only the abutting ones qualify.
-            if (read_seq_position_0based_tract_start == -1 && op_ref_start_0based == locus_start_0based) {
-                read_seq_position_0based_tract_start = read_seq_position_0based;
-            }
-
-            if (op_ref_start_0based == locus_end_0based
-                && read_seq_position_0based_tract_end == read_seq_position_0based) {
-                read_seq_position_0based_tract_end += op_length;
-            }
-        } else if (op == BAM_CDEL) {
-            // A locus edge landing inside a deletion still has a well-defined tract boundary: the read
-            // carries no base at those reference positions, and a deletion consumes no read bases, so the
-            // read position here already IS the first base after (or the last base before) the deleted
-            // stretch. The genotype vote treats deletions the same way -- a D adds nothing to
-            // repeat_sequence_size_in_base_pairs -- so the tract and the vote stay in agreement.
-            // This case is common rather than exotic: aligners left-align an STR deletion onto the locus
-            // boundary, so refusing these reads drops the shorter allele of many heterozygous calls.
-            if (read_seq_position_0based_tract_start == -1 && op_ref_start_0based <= locus_start_0based
-                && locus_start_0based < op_ref_end_0based) {
-                read_seq_position_0based_tract_start = read_seq_position_0based;
-            }
-
-            if (read_seq_position_0based_tract_end == -1 && op_ref_start_0based <= locus_end_0based
-                && locus_end_0based < op_ref_end_0based) {
-                read_seq_position_0based_tract_end = read_seq_position_0based;
-            }
-        }
-
-        if (op == BAM_CMATCH || op == BAM_CEQUAL || op == BAM_CDIFF) {
-            if (op_ref_end_0based > locus_start_0based && op_ref_start_0based < locus_end_0based) {
-                int op_first_base_within_locus_0based;
-                if (op_ref_start_0based < locus_start_0based) {
-                    op_first_base_within_locus_0based = read_seq_position_0based + (locus_start_0based - op_ref_start_0based);
-                } else {
-                    op_first_base_within_locus_0based = read_seq_position_0based;
-                }
-
-                int op_end_within_locus_0based;  // exclusive end (in read seq coordinates)
-                if (op_ref_start_0based < locus_start_0based) {
-                    op_end_within_locus_0based = std::min<int64_t>(
-                        read_seq_position_0based + op_length,
-                        op_first_base_within_locus_0based + (locus_end_0based - locus_start_0based)
-                    );
-                } else {
-                    op_end_within_locus_0based = std::min<int64_t>(
-                        read_seq_position_0based + op_length,
-                        op_first_base_within_locus_0based + (locus_end_0based - op_ref_start_0based)
-                    );
-                }
-                result.repeat_sequence_size_in_base_pairs += op_end_within_locus_0based - op_first_base_within_locus_0based;
-            }
-        } else if (op == BAM_CINS) {
-            // intervalsOverlap uses closed-interval semantics; convert the half-open locus to closed bounds.
-            // Padding is asymmetric: left bound by (motif_size + 1), right bound by motif_size — this matches
-            // the half-open-to-closed conversion pinned by the InsertionJustBeyondPaddingIsNotCounted test.
-            bool has_overlap = intervalsOverlap(op_ref_start_0based, op_ref_end_0based,
-                locus_start_0based - locus_motif_size - 1, locus_end_0based + locus_motif_size);
-            if (has_overlap && op_length % locus_motif_size == 0) {
-                result.repeat_sequence_size_in_base_pairs += op_length;
-                // An insertion at or between the locus edges lies inside the repeat tract (see the tract-edge
-                // branches above); one further out has flank bases between it and the locus, so it does not.
-                if (op_ref_start_0based < locus_start_0based) {
-                    result.whole_motif_inserted_bases_left_of_repeat_tract += op_length;
-                } else if (op_ref_start_0based > locus_end_0based) {
-                    result.whole_motif_inserted_bases_right_of_repeat_tract += op_length;
-                }
-            }
+        if (op == BAM_CINS) {
             // Inserted bases within the repeat (quality metric): count impurity insertions only —
             // those inside the locus whose length is NOT a whole number of motifs. Whole-motif
             // insertions are clean repeat-count changes (the allele-vs-reference size), already
@@ -470,6 +364,10 @@ FastReadAnalysisResult processRead(
         }
     }
 
+    result.repeat_sequence_size_in_base_pairs = tract_edges.alleleLength;
+    result.whole_motif_inserted_bases_left_of_repeat_tract = tract_edges.wholeMotifInsertedBasesLeftOfTract;
+    result.whole_motif_inserted_bases_right_of_repeat_tract = tract_edges.wholeMotifInsertedBasesRightOfTract;
+
     result.is_spanning_read = spans_repeats_on_left && spans_repeats_on_right;
     // Breakpoint support follows the full genotyper's rule (GraphVariantAlignmentStatsCalculator), which needs more
     // aligned bases on each side than the overhang that makes a read spanning above
@@ -500,12 +398,9 @@ FastReadAnalysisResult processRead(
     // The read's repeat tract, exported for per-allele consensus building: the read bases between the
     // two locus edges. Deliberately computed from its own anchors rather than from the purity tract
     // above, so ReadRepeatPurity is unchanged by this.
-    if (read_seq_position_0based_tract_start >= 0
-        && read_seq_position_0based_tract_end > read_seq_position_0based_tract_start
-        && read_seq_position_0based_tract_end <= read_sequence_length) {
-        result.repeat_tract_start = read_seq_position_0based_tract_start;
-        result.repeat_tract_length
-            = read_seq_position_0based_tract_end - read_seq_position_0based_tract_start;
+    if (tract_edges.start >= 0 && tract_edges.end > tract_edges.start && tract_edges.end <= read_sequence_length) {
+        result.repeat_tract_start = tract_edges.start;
+        result.repeat_tract_length = tract_edges.end - tract_edges.start;
     }
 
     std::string left_flank_bases = (read_seq_position_0based_locus_start > 0) ?

@@ -35,6 +35,7 @@
 #include "core/Common.hh"
 #include "core/Read.hh"
 #include "graphutils/BaseMatching.hh"
+#include "locus/RepeatTractEdges.hh"
 #include "graphutils/SequenceOperations.hh"
 #include "spdlog/spdlog.h"
 
@@ -766,8 +767,8 @@ struct AlignmentRelativeToLocus
     bool hasWholeMotifInsertionJustRightOfTheRepeat = false;
     int flankBasesBefore = 0;
     int flankBasesAfter = 0;
-    // Aligned bases inside [S, E) plus whole-motif insertions near the locus, computed the way the fast path
-    // computes its size vote (processRead in sample/HtsLowMemStreamingHelpers.cpp).
+    // Aligned bases inside [S, E) plus whole-motif insertions near the locus: the fast path's size vote, from the same
+    // RepeatTractEdges.
     int alleleLengthSupportedByThisRead = 0;
 };
 
@@ -779,6 +780,8 @@ int64_t countOverlap(int64_t start, int64_t end, int64_t otherStart, int64_t oth
 AlignmentRelativeToLocus summarizeAlignment(const FullRead& read, int64_t locusStart, int64_t locusEnd, int motifSize)
 {
     AlignmentRelativeToLocus summary;
+    // The tract edges and the assignment length, placed by the same rules as the fast path's size vote
+    RepeatTractEdges tractEdges(locusStart, locusEnd, motifSize);
     int64_t referencePosition = read.s.pos;
     int readPosition = 0;
     bool reachedAlignedPart = false;
@@ -786,6 +789,7 @@ AlignmentRelativeToLocus summarizeAlignment(const FullRead& read, int64_t locusS
     {
         const int operation = cigarOperation & BAM_CIGAR_MASK;
         const int length = cigarOperation >> BAM_CIGAR_SHIFT;
+        tractEdges.addOperation(operation, length, referencePosition, readPosition);
         switch (operation)
         {
         case BAM_CSOFT_CLIP:
@@ -795,78 +799,34 @@ AlignmentRelativeToLocus summarizeAlignment(const FullRead& read, int64_t locusS
         case BAM_CMATCH:
         case BAM_CEQUAL:
         case BAM_CDIFF:
-        {
             reachedAlignedPart = true;
-            const int64_t operationEnd = referencePosition + length;
-            summary.flankBasesBefore += countOverlap(referencePosition, operationEnd, INT64_MIN, locusStart);
-            summary.flankBasesAfter += countOverlap(referencePosition, operationEnd, locusEnd, INT64_MAX);
-            summary.alleleLengthSupportedByThisRead
-                += countOverlap(referencePosition, operationEnd, locusStart, locusEnd);
-            if (summary.readPositionAtStart == -1 && referencePosition <= locusStart && locusStart < operationEnd)
-            {
-                summary.readPositionAtStart = readPosition + (locusStart - referencePosition);
-                summary.referencePositionAtStart = locusStart;
-            }
-            if (summary.readPositionAtEnd == -1 && referencePosition <= locusEnd && locusEnd <= operationEnd)
-            {
-                summary.readPositionAtEnd = readPosition + (locusEnd - referencePosition);
-            }
-            referencePosition = operationEnd;
+            summary.flankBasesBefore += countOverlap(referencePosition, referencePosition + length, INT64_MIN, locusStart);
+            summary.flankBasesAfter += countOverlap(referencePosition, referencePosition + length, locusEnd, INT64_MAX);
+            referencePosition += length;
             readPosition += length;
             break;
-        }
         case BAM_CINS:
-            // A whole-motif insertion is a change in repeat length. As in the fast path, it counts toward the
-            // assignment length when it lies in [S - k - 1, E + k], and it belongs to the tract when it sits
-            // exactly on an edge. An insertion the aligner placed a few bases further out is separated from the
-            // tract by aligned flank bases; taking it in as well is left to a later milestone.
-            if (length % motifSize == 0)
-            {
-                if (referencePosition >= locusStart - motifSize - 1 && referencePosition <= locusEnd + motifSize)
-                {
-                    summary.alleleLengthSupportedByThisRead += length;
-                    summary.hasWholeMotifInsertionJustLeftOfTheRepeat
-                        = summary.hasWholeMotifInsertionJustLeftOfTheRepeat || referencePosition < locusStart;
-                    summary.hasWholeMotifInsertionJustRightOfTheRepeat
-                        = summary.hasWholeMotifInsertionJustRightOfTheRepeat || referencePosition > locusEnd;
-                }
-                if (summary.readPositionAtStart == -1 && referencePosition == locusStart)
-                {
-                    summary.readPositionAtStart = readPosition;
-                    summary.referencePositionAtStart = locusStart - length;
-                    summary.startsWithEdgeInsertion = true;
-                }
-                if (referencePosition == locusEnd && summary.readPositionAtEnd == readPosition)
-                {
-                    summary.readPositionAtEnd += length;
-                    summary.endsWithEdgeInsertion = true;
-                }
-            }
             readPosition += length;
             break;
         case BAM_CDEL:
         case BAM_CREF_SKIP:
-        {
             reachedAlignedPart = true;
-            const int64_t operationEnd = referencePosition + length;
-            if (summary.readPositionAtStart == -1 && referencePosition <= locusStart && locusStart < operationEnd)
-            {
-                summary.readPositionAtStart = readPosition;
-                summary.referencePositionAtStart = operationEnd;
-            }
-            if (summary.readPositionAtEnd == -1 && referencePosition <= locusEnd && locusEnd < operationEnd)
-            {
-                summary.readPositionAtEnd = readPosition;
-            }
-            referencePosition = operationEnd;
+            referencePosition += length;
             break;
-        }
         default:
             break;
         }
     }
     summary.referenceStart = read.s.pos;
     summary.referenceEnd = referencePosition;
+    summary.readPositionAtStart = tractEdges.start;
+    summary.referencePositionAtStart = tractEdges.referencePositionAtStart;
+    summary.readPositionAtEnd = tractEdges.end;
+    summary.startsWithEdgeInsertion = tractEdges.startsWithEdgeInsertion;
+    summary.endsWithEdgeInsertion = tractEdges.endsWithEdgeInsertion;
+    summary.hasWholeMotifInsertionJustLeftOfTheRepeat = tractEdges.wholeMotifInsertedBasesLeftOfTract > 0;
+    summary.hasWholeMotifInsertionJustRightOfTheRepeat = tractEdges.wholeMotifInsertedBasesRightOfTract > 0;
+    summary.alleleLengthSupportedByThisRead = tractEdges.alleleLength;
     return summary;
 }
 

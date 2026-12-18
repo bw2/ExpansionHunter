@@ -29,6 +29,7 @@
 #include "gtest/gtest.h"
 
 #include "core/Read.hh"
+#include "locus/RepeatTractEdges.hh"
 
 using namespace ehunter;
 
@@ -863,4 +864,79 @@ TEST(ProcessRead, BreakpointSpanningFlagsNeedTenAlignedBasesOnEachSideOfTheBreak
     r = analyzeRead(102, 10);
     EXPECT_FALSE(r.spans_left_breakpoint);
     EXPECT_FALSE(r.spans_right_breakpoint);
+}
+
+// Feeds a CIGAR, as (operation, length) pairs of an alignment starting at reference position 90, to RepeatTractEdges
+// for the locus [100, 112) with a 3 bp motif
+static RepeatTractEdges tractEdgesOf(const std::vector<std::pair<int, int>>& cigar)
+{
+    RepeatTractEdges edges(100, 112, 3);
+    int64_t referencePosition = 90;
+    int readPosition = 0;
+    for (const auto& [operation, length] : cigar)
+    {
+        edges.addOperation(operation, length, referencePosition, readPosition);
+        if (operation == BAM_CMATCH || operation == BAM_CDEL || operation == BAM_CREF_SKIP)
+        {
+            referencePosition += length;
+        }
+        if (operation == BAM_CMATCH || operation == BAM_CINS || operation == BAM_CSOFT_CLIP)
+        {
+            readPosition += length;
+        }
+    }
+    return edges;
+}
+
+TEST(RepeatTractEdges, MatchPlacesBothEdgesAndCountsTheBasesInTheLocus)
+{
+    const RepeatTractEdges edges = tractEdgesOf({ { BAM_CMATCH, 40 } });
+    EXPECT_EQ(10, edges.start);
+    EXPECT_EQ(100, edges.referencePositionAtStart);
+    EXPECT_EQ(22, edges.end);
+    EXPECT_EQ(12, edges.alleleLength);
+}
+
+TEST(RepeatTractEdges, WholeMotifInsertionsOnTheEdgesBelongToTheTract)
+{
+    // 2 units inserted on the start edge and 1 on the end edge
+    const RepeatTractEdges edges
+        = tractEdgesOf({ { BAM_CMATCH, 10 }, { BAM_CINS, 6 }, { BAM_CMATCH, 12 }, { BAM_CINS, 3 }, { BAM_CMATCH, 10 } });
+    EXPECT_EQ(10, edges.start);
+    EXPECT_EQ(94, edges.referencePositionAtStart);
+    EXPECT_TRUE(edges.startsWithEdgeInsertion);
+    EXPECT_EQ(31, edges.end);
+    EXPECT_TRUE(edges.endsWithEdgeInsertion);
+    EXPECT_EQ(21, edges.alleleLength);
+    EXPECT_EQ(0, edges.wholeMotifInsertedBasesLeftOfTract);
+    EXPECT_EQ(0, edges.wholeMotifInsertedBasesRightOfTract);
+}
+
+TEST(RepeatTractEdges, WholeMotifInsertionJustOutsideTheLocusCountsButIsLeftOutOfTheTract)
+{
+    // a unit inserted 2 bases before the locus
+    const RepeatTractEdges edges = tractEdgesOf({ { BAM_CMATCH, 8 }, { BAM_CINS, 3 }, { BAM_CMATCH, 30 } });
+    EXPECT_EQ(13, edges.start);
+    EXPECT_FALSE(edges.startsWithEdgeInsertion);
+    EXPECT_EQ(15, edges.alleleLength);
+    EXPECT_EQ(3, edges.wholeMotifInsertedBasesLeftOfTract);
+}
+
+TEST(RepeatTractEdges, EdgeInsideADeletionMapsToTheReadPositionAfterIt)
+{
+    // the last 2 flank bases and the first 2 repeat bases deleted
+    const RepeatTractEdges edges = tractEdgesOf({ { BAM_CMATCH, 8 }, { BAM_CDEL, 4 }, { BAM_CMATCH, 30 } });
+    EXPECT_EQ(8, edges.start);
+    EXPECT_EQ(102, edges.referencePositionAtStart);
+    EXPECT_EQ(18, edges.end);
+    EXPECT_EQ(10, edges.alleleLength);
+}
+
+TEST(RepeatTractEdges, SkippedReferenceNeverPlacesAnEdge)
+{
+    // an N operation over the locus start, which DNA aligners don't emit
+    const RepeatTractEdges edges = tractEdgesOf({ { BAM_CMATCH, 8 }, { BAM_CREF_SKIP, 10 }, { BAM_CMATCH, 30 } });
+    EXPECT_EQ(-1, edges.start);
+    EXPECT_EQ(12, edges.end);
+    EXPECT_EQ(4, edges.alleleLength);
 }
