@@ -216,12 +216,14 @@ void LocusAnalyzer::processOfftargetMates(const Read& read, const Read& mate)
     if (irrPairFinder_->check(read.sequence(), mate.sequence()))
     {
         int numAnalyzersFound = 0;
+        graphtools::NodeId repeatNode = 0;
         for (auto& variantAnalyzer : variantAnalyzers_)
         {
             auto repeatAnalyzer = dynamic_cast<RepeatAnalyzer*>(variantAnalyzer.get());
             if (repeatAnalyzer != nullptr && repeatAnalyzer->repeatUnit() == irrPairFinder_->targetMotif())
             {
                 numAnalyzersFound++;
+                repeatNode = repeatAnalyzer->nodeIds().front();
                 repeatAnalyzer->addInrepeatReadPair();
             }
         }
@@ -237,11 +239,6 @@ void LocusAnalyzer::processOfftargetMates(const Read& read, const Read& mate)
         // LocusAligner::align.
         if (alignmentBuffer_ && locusSpec_.usesOfftargetRegions())
         {
-            const auto& variantSpecs = locusSpec_.variantSpecs();
-            const graphtools::NodeId repeatNode
-                = std::find_if(variantSpecs.begin(), variantSpecs.end(), [](const VariantSpecification& variantSpec) {
-                      return variantSpec.classification().subtype == VariantSubtype::kRareRepeat;
-                  })->nodes().front();
             const bool isMateRead1 = mate.isFirstMate() && !read.isFirstMate();
             const Read& read1 = isMateRead1 ? mate : read;
             const Read& read2 = isMateRead1 ? read : mate;
