@@ -802,11 +802,12 @@ class Dashboard:
         repeats."""
         cleaned_state, _ = clean_state(state, self.sample_ids, self.repeat_keys)
         with self.lock:
-            self.state = cleaned_state
             write_file_atomically(self.output_paths["state"], json.dumps(dict(
                 {"version": STATE_FILE_VERSION, "dataPath": self.data_path,
                  "numSamples": len(self.sample_ids), "numRepeats": len(self.repeat_keys)},
                 **cleaned_state), indent=1) + "\n")
+            # only once saved, so that the page isn't sent a state that a restart would lose
+            self.state = cleaned_state
 
     def export(self, kind, rows):
         """Writes the exported samples or repeats to their TSV, and returns its path.
@@ -816,13 +817,15 @@ class Dashboard:
             rows (list): [SampleId or get_repeat_key of the repeat, reason] for each sample or repeat to exclude.
 
         Raises:
-            ValueError: if kind is unknown or a row's ID isn't in the QC stats file.
+            ValueError: if kind is unknown, rows isn't a list of [ID, reason], or a row's ID isn't in the QC stats file.
         """
-        if kind not in EXPORT_COLUMNS_BY_KIND:
+        if not isinstance(kind, str) or kind not in EXPORT_COLUMNS_BY_KIND:
             raise ValueError(f"Unknown export kind: {kind}")
+        if not isinstance(rows, list):
+            raise ValueError("The exported rows must be a list")
         lines = ["\t".join(EXPORT_COLUMNS_BY_KIND[kind])]
         for row in rows:
-            if not isinstance(row, list) or len(row) != 2:
+            if not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str):
                 raise ValueError("Each exported row must be [ID, reason]")
             item_id, reason = row
             if kind == "samples":
@@ -906,7 +909,12 @@ def make_request_handler_class(dashboard, allowed_hosts):
             path = self.check_request()
             if path is None:
                 return
-            content_length = int(self.headers.get("Content-Length") or 0)
+            content_length_header = self.headers.get("Content-Length") or "0"
+            # isdecimal also rejects a negative length, which rfile.read would take as "read to the end"
+            if not content_length_header.isdecimal():
+                self.send_json(400, {"error": "The Content-Length header must be a number of bytes"})
+                return
+            content_length = int(content_length_header)
             if content_length > MAX_REQUEST_BYTES:
                 self.send_json(413, {"error": "The request is too large"})
                 return

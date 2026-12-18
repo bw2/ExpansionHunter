@@ -51,7 +51,8 @@ Sample columns:
     MeanDifferenceFromReference    the mean of (allele size - reference size) over the sample's called alleles, in
                                    repeat units. The reference size is the repeat's reference region length divided by
                                    its motif length, rounded down, as in ExpansionHunter's VCF REF.
-    AutosomalDiploidGenotypes      two-allele calls on autosomes
+    AutosomalDiploidGenotypes      two-allele calls on autosomes (chr1-22: the autosomal metrics, like the chrX and chrY
+                                   ones, leave out chrM and unplaced or alt contigs)
     HeterozygosityRate             the fraction of those whose two alleles differ
     FractionOfReadsDisagreeingWithHomozygousCalls
                                    of the spanning reads (CountsOfSpanningReads) at the sample's homozygous autosomal
@@ -156,6 +157,9 @@ PSEUDOAUTOSOMAL_REGIONS_GRCH38 = {
     "X": [(10000, 2781479), (155701382, 156030895)],
     "Y": [(10000, 2781479), (56887902, 57217415)],
 }
+# The autosomes, with and without "chr". The autosomal totals leave out other contigs, such as chrM and unplaced or alt
+# contigs (chrUn_*, chr1_*_random, chrX_*_alt), and so do the chrX and chrY ones.
+AUTOSOME_NAMES = frozenset(f"{prefix}{number}" for prefix in ("chr", "") for number in range(1, 23))
 # The read-count metrics use the counts in CountsOfSpanningReads, "(size, number of reads), ...". Reads within
 # MAX_STUTTER_REPEAT_UNITS of an allele's size count as its stutter, and only calls whose alleles are at most
 # MAX_ALLELE_LENGTH_AS_FRACTION_OF_READ_LENGTH of the read length are used. A heterozygous call counts toward the allele
@@ -314,13 +318,16 @@ def combine_extreme_alleles(first, second, keep_larger):
 
 def get_sex_check_coverage_histogram(sample_totals, chromosome, reference_start, reference_end):
     """Returns the sample's coverage histogram that a repeat's Coverage counts toward in the sex check: the autosomal,
-    chrX or chrY one, or None for a repeat that overlaps a pseudoautosomal region."""
+    chrX or chrY one, or None for a repeat on another contig (such as chrM) or one that overlaps a pseudoautosomal
+    region."""
+    if chromosome in AUTOSOME_NAMES:
+        return sample_totals.autosomal_coverage_histogram
     if chromosome in CHR_X_NAMES:
         chromosome_name, histogram = "X", sample_totals.chr_x_coverage_histogram
     elif chromosome in CHR_Y_NAMES:
         chromosome_name, histogram = "Y", sample_totals.chr_y_coverage_histogram
     else:
-        return sample_totals.autosomal_coverage_histogram
+        return None
     if any(reference_start < region_end and reference_end > region_start
            for region_start, region_end in PSEUDOAUTOSOMAL_REGIONS_GRCH38[chromosome_name]):
         return None
@@ -375,7 +382,7 @@ def summarize_repeat_record(locus_record, variant_record, reference_start, refer
     """
     locus_totals = LocusTotals(variant_record["RepeatUnit"], variant_record["ReferenceRegion"])
     chromosome = get_chromosome(locus_totals.reference_region)
-    is_autosomal = chromosome not in CHR_X_NAMES | CHR_Y_NAMES
+    is_autosomal = chromosome in AUTOSOME_NAMES
     # a female sample has no chrY, so a missing call there doesn't count against either call rate
     counts_in_call_rate = int(not (sample_totals.is_female and chromosome in CHR_Y_NAMES))
     locus_totals.sample_count = 1

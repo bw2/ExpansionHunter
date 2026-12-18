@@ -5,10 +5,25 @@ import json
 import os
 import tempfile
 import unittest
+import weakref
 from unittest import mock
 
 import expansion_hunter_json_streaming_utils as streaming_utils
 import generate_multisample_qc_stats as m
+
+
+class TrackedItem:
+    """An item to put in genomic order that keeps track of its instances in memory, including unpickled copies."""
+
+    instances_in_memory = weakref.WeakSet()
+
+    def __new__(cls, *args):
+        item = super().__new__(cls)
+        cls.instances_in_memory.add(item)
+        return item
+
+    def __init__(self, reference_region):
+        self.reference_region = reference_region
 
 
 def repeat_record(variant_id, region, motif, genotype=None, counts_of_spanning_reads=None):
@@ -213,6 +228,25 @@ class GenerateMultisampleQcStatsTests(unittest.TestCase):
                           for sample_id, row in sample_rows.items()},
                          {"XY": ("0.5", "0.5"), "XX": ("1", "0")})
 
+    def test_only_chr1_to_chr22_count_as_autosomes(self):
+        # chrM and unplaced or alt contigs count toward neither the autosomal totals nor the chrX and chrY ones
+        other_contigs = ["chrM", "chrUn_KI270302v1", "chr1_KI270706v1_random", "chrX_KI270880v1_alt",
+                         "chrY_KI270740v1_random"]
+        sample = expansion_hunter_json("XY", "Male", [
+            repeat_record("A1", "chr1:1000-1030", "CAG", "10/10"),
+            repeat_record("A2", "2:1000-1030", "CAG", "10/12"),
+            repeat_record("A3", "chr3:1000-1030", "CAG", "10/10"),
+            repeat_record("X1", "chrX:5000000-5000030", "CAG", "10"),
+            repeat_record("Y1", "chrY:5000000-5000030", "CAG", "10"),
+        ] + [repeat_record(f"OTHER{index}", f"{contig}:1000-1030", "CAG", "10/14")
+             for index, contig in enumerate(other_contigs)])
+        for locus_id, locus_record in sample["LocusResults"].items():
+            locus_record["Coverage"] = {"A": 30, "X": 15, "Y": 15}.get(locus_id[0], 1000)
+        _, _, sample_rows = read_qc_stats_file(self.run_main("out", self.write_json("XY", sample)))
+        row = sample_rows["XY"]
+        self.assertEqual((row["ChrXCoverageRatio"], row["ChrYCoverageRatio"]), ("0.5", "0.5"))
+        self.assertEqual((row["AutosomalDiploidGenotypes"], row["HeterozygosityRate"]), ("3", "0.33333333"))
+
     def test_read_count_metrics_and_fragment_length(self):
         sample = expansion_hunter_json("A", "Male", [
             # 1 of the 20 spanning reads is more than 1 repeat unit from the call (the read of size 11 is stutter)
@@ -284,6 +318,31 @@ class GenerateMultisampleQcStatsTests(unittest.TestCase):
         with mock.patch.object(streaming_utils, "get_max_inputs_per_merge", lambda: 2):
             self.assertEqual(read_text(self.run_main("in_rounds", *inputs)), expected)
             self.assertEqual(read_text(self.run_main("in_rounds_threaded", "--threads", 2, *inputs)), expected)
+
+    def test_merging_inputs_out_of_genomic_order_holds_one_chromosome_of_one_input_at_a_time(self):
+        # Each input starts with chr2, so all of it is sorted through temporary files. heapq.merge reads every input's
+        # first repeat before it yields any, which used to leave each input's whole first chromosome in memory.
+        num_inputs = 5
+        repeats_per_chromosome = 50
+
+        def iterate_keyed_items():
+            for chromosome in ("chr2", "chr1", "chr10"):
+                for start in range(1000, 1000 + 1000 * repeats_per_chromosome, 1000):
+                    region = f"{chromosome}:{start}-{start + 30}"
+                    yield streaming_utils.get_genomic_sort_key(region, region, region), TrackedItem(region)
+
+        merged = streaming_utils.merge_records_by_key(
+            [streaming_utils.iterate_in_genomic_order(iterate_keyed_items(), f"input_{index}.json", self.temp_dir)
+             for index in range(num_inputs)],
+            lambda record, other_record, description: None)
+        merged_keys = []
+        most_items_in_memory = 0
+        for key, _ in merged:
+            merged_keys.append(key)
+            most_items_in_memory = max(most_items_in_memory, len(TrackedItem.instances_in_memory))
+        self.assertEqual(merged_keys, sorted(key for key, _ in iterate_keyed_items()))
+        self.assertLess(most_items_in_memory, repeats_per_chromosome)
+        self.assertEqual(os.listdir(self.temp_dir), [])
 
     def test_duplicate_sample_ids_are_rejected(self):
         inputs = self.write_sample_jsons(SAMPLE_JSONS)

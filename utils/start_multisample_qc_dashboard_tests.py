@@ -276,7 +276,8 @@ class StartMultisampleQcDashboardTests(unittest.TestCase):
 
     def request(self, port, method, path, body=None, host=None, headers=None):
         """Sends a request to the test server and returns (status, body bytes, response headers)."""
-        connection = http.client.HTTPConnection("127.0.0.1", port)
+        # with a timeout, so that a server stuck reading the request fails the test rather than hanging it
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         all_headers = {"Host": host or f"127.0.0.1:{port}"}
         all_headers.update(headers or {})
         # the server prints each export
@@ -350,6 +351,27 @@ class StartMultisampleQcDashboardTests(unittest.TestCase):
         self.request(port, "POST", "/export" + token_query, body={"kind": "samples", "rows": []})
         with open(output_prefix + ".samples_to_exclude.tsv") as f:
             self.assertEqual(f.read(), "SampleId\tReasonsForExclusion\n")
+
+    def test_server_answers_malformed_requests_with_an_error(self):
+        data_path = self.write_qc_stats_file(SAMPLE_JSONS)
+        dashboard, port = self.start_test_server(data_path, os.path.join(self.temp_dir, "dashboard"))
+        token_query = f"?token={dashboard.token}"
+        # a Content-Length that isn't a number of bytes (-1 would have the server read until the client hangs up)
+        for content_length in ("abc", "-1", "1.5"):
+            with self.subTest(content_length=content_length):
+                self.assertEqual(self.request(port, "POST", "/state" + token_query,
+                                              headers={"Content-Length": content_length})[0], 400)
+        # exports whose kind, rows or row IDs have the wrong type
+        for body in [{"kind": "samples", "rows": 5}, {"kind": "samples", "rows": {"D": "x"}},
+                     {"kind": "samples", "rows": [[["D"], "x"]]}, {"kind": ["samples"], "rows": []}]:
+            with self.subTest(body=body):
+                self.assertEqual(self.request(port, "POST", "/export" + token_query, body=body)[0], 400)
+        # a state that couldn't be written isn't served as the saved state
+        saved_state = {"selectedSamples": ["A"]}
+        self.assertEqual(self.request(port, "POST", "/state" + token_query, body=saved_state)[0], 200)
+        dashboard.output_paths["state"] = os.path.join(self.temp_dir, "missing_directory", "state.json")
+        self.assertEqual(self.request(port, "POST", "/state" + token_query, body={"selectedSamples": ["B"]})[0], 500)
+        self.assertEqual(json.loads(self.request(port, "GET", "/state" + token_query)[1]), saved_state)
 
 
 if __name__ == "__main__":

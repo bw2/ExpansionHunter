@@ -50,7 +50,7 @@ NEXT_STANDARD_CHROMOSOME_KEY = dict(zip([None] + STANDARD_CHROMOSOME_ORDER, STAN
 # ExpansionHunter genotypes chrY with one allele in every sample and chrX with one allele in males, except at loci its
 # catalog marks "IsInsidePseudoautosomalRegion": true (determineExpectedAlleleCount in ehunter/core/LocusStats.cpp).
 # Each locus's AlleleCount in the output JSON says which it did, so generate_multisample_tsv.py uses these names only
-# when AlleleCount is missing. generate_multisample_qc_stats.py uses them to tell autosomes from sex chromosomes and
+# when AlleleCount is missing. generate_multisample_qc_stats.py uses them for its chrX and chrY sex check totals and
 # to leave female samples' chrY repeats out of the call rates.
 CHR_X_NAMES = {"chrX", "X"}
 CHR_Y_NAMES = {"chrY", "Y"}
@@ -440,8 +440,11 @@ def iterate_in_genomic_order(keyed_items, input_path, temp_dir):
 
 def iterate_sorted_by_chromosome(keyed_items, input_path, temp_dir, last_yielded_key):
     """Yields (sort key, item) pairs that come in any order in genomic order: they are written to a temporary file per
-    chromosome (pickled, in temp_dir), and then each chromosome's pairs are sorted in memory and yielded in turn, so
-    memory use is about one chromosome's pairs.
+    chromosome (pickled, in temp_dir), then each chromosome's pairs are sorted in memory and appended to one sorted
+    temporary file, and that file is streamed. All of that happens before the first pair is yielded, so about one
+    chromosome's pairs are in memory only while the pairs are sorted, and one pair after that. A merge of many inputs
+    sorted this way (heapq.merge reads the first pair of every input before yielding any) thus holds one input's
+    chromosome at a time, not one per input.
 
     Args:
         keyed_items: iterable of (get_genomic_sort_key of the repeat, item).
@@ -463,20 +466,49 @@ def iterate_sorted_by_chromosome(keyed_items, input_path, temp_dir, last_yielded
         finally:
             for bucket_file in bucket_files.values():
                 bucket_file.close()
-        for chromosome_key in sorted(bucket_files):
-            pairs = []
-            with open(bucket_files[chromosome_key].name, "rb") as bucket_file:
-                while True:
-                    try:
-                        pairs.append(pickle.load(bucket_file))
-                    except EOFError:
-                        break
-            pairs.sort(key=operator.itemgetter(0))
-            if last_yielded_key is not None and pairs[0][0] < last_yielded_key:
-                raise ValueError(f"{input_path} lists the repeats of {get_chromosome(pairs[0][1].reference_region)} "
-                                 f"in more than one place")
-            yield from pairs
-            last_yielded_key = pairs[-1][0]
+        sorted_path = os.path.join(bucket_dir, "sorted.pickle")
+        with open(sorted_path, "wb") as sorted_file:
+            for chromosome_key in sorted(bucket_files):
+                last_yielded_key = append_sorted_bucket(
+                    bucket_files[chromosome_key].name, sorted_file, input_path, last_yielded_key)
+                os.remove(bucket_files[chromosome_key].name)
+        with open(sorted_path, "rb") as sorted_file:
+            yield from iterate_pickled_objects(sorted_file)
+
+
+def append_sorted_bucket(bucket_path, sorted_file, input_path, last_key):
+    """Sorts the pickled (sort key, item) pairs of one chromosome's temporary file in memory and appends them to
+    sorted_file. The pairs are freed on return.
+
+    Args:
+        bucket_path (str): the chromosome's temporary file.
+        sorted_file: the open file to append the sorted pairs to, pickled.
+        input_path (str): the JSON's path (used in error messages).
+        last_key: the key of the last pair already in sorted_file or yielded from the same JSON, or None.
+
+    Returns:
+        the key of the chromosome's last pair.
+
+    Raises:
+        ValueError: if a pair sorts before last_key.
+    """
+    with open(bucket_path, "rb") as bucket_file:
+        pairs = sorted(iterate_pickled_objects(bucket_file), key=operator.itemgetter(0))
+    if last_key is not None and pairs[0][0] < last_key:
+        raise ValueError(f"{input_path} lists the repeats of {get_chromosome(pairs[0][1].reference_region)} "
+                         f"in more than one place")
+    for pair in pairs:
+        pickle.dump(pair, sorted_file, protocol=pickle.HIGHEST_PROTOCOL)
+    return pairs[-1][0]
+
+
+def iterate_pickled_objects(f):
+    """Yields the objects pickled one after another in an open file, in order."""
+    while True:
+        try:
+            yield pickle.load(f)
+        except EOFError:
+            return
 
 
 def write_lines_in_genomic_order(keyed_lines, output_file, temp_dir, get_sort_key_of_line):
