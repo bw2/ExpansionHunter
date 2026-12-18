@@ -75,10 +75,12 @@ unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
         genotypeFilter = genotypeFilter | GenotypeFilter::kLowDepth;
     }
 
+    bool offtargetIrrPairsWereCounted = false;
     if (countOfInrepeatReadPairs_)
     {
         const int maxMotifsInRead = std::ceil(stats.meanReadLength() / static_cast<double>(repeatUnit_.length()));
-        strgt::addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix_, countOfInrepeatReadPairs_);
+        offtargetIrrPairsWereCounted
+            = strgt::addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix_, countOfInrepeatReadPairs_);
     }
 
     auto countsOfSpanningReads = countAligns(StrAlign::Type::kSpanning, alignMatrix_);
@@ -89,9 +91,11 @@ unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
         stats.alleleCount(), repeatUnit_.length(), stats.meanReadLength(), stats.meanFragLength(), alignMatrix_,
         genotyperParams_.isOptimizedStreamingMode);
 
-    return std::make_unique<RepeatFindings>(
+    auto repeatFindings = std::make_unique<RepeatFindings>(
         countsOfSpanningReads, countsOfFlankingReads, countsOfInrepeatReads, stats.alleleCount(), genotype,
         genotypeFilter);
+    repeatFindings->setOfftargetIrrPairsWereCounted(offtargetIrrPairsWereCounted);
+    return repeatFindings;
 }
 
 }

@@ -46,7 +46,7 @@ public:
     const std::vector<std::vector<StrAlign>>& matrix() const { return alignScoreMatrix_; }
     int getMaxMotifCount() const;
 
-    friend void addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatrix, int numIrrPairs);
+    friend bool addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatrix, int numIrrPairs);
 
 private:
     void add(const graphtools::GraphAlignment& graphAlign);
@@ -58,7 +58,9 @@ private:
 
 std::ostream& operator<<(std::ostream& out, const AlignMatrix& matrix);
 
-void addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatrix, int numIrrPairs);
+// Adds numIrrPairs in-repeat read pairs found without an alignment to the locus, copies of the highest-scoring long
+// in-repeat read, if there is one (a sign of an expansion); returns whether it added them
+bool addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatrix, int numIrrPairs);
 
 }
 }

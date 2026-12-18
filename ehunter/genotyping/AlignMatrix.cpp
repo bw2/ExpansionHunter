@@ -185,7 +185,7 @@ std::ostream& operator<<(std::ostream& out, const AlignMatrix& matrix)
     return out;
 }
 
-void addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatrix, int numIrrPairs)
+bool addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatrix, int numIrrPairs)
 {
     // Find highest-scoring in-repeat read
     assert(alignMatrix.bestAlignsByRead_.size() == alignMatrix.alignScoreMatrix_.size());
@@ -208,7 +208,7 @@ void addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatri
 
     if (topIrrIndex == -1)
     {
-        return;
+        return false;
     }
 
     StrAlign irrTopAlign = alignMatrix.bestAlignsByRead_[topIrrIndex];
@@ -219,6 +219,7 @@ void addIrrPairsIfPossibleExpansion(int maxMotifsInRead, AlignMatrix& alignMatri
         alignMatrix.bestAlignsByRead_.push_back(irrTopAlign);
         alignMatrix.alignScoreMatrix_.push_back(irrAligns);
     }
+    return numIrrPairs > 0;
 }
 
 void AlignMatrix::remove(int readIndex)

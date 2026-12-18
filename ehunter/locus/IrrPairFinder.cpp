@@ -23,6 +23,7 @@
 
 #include <cctype>
 #include <limits>
+#include <list>
 #include <vector>
 
 #include "graphalign/GraphAlignmentOperations.hh"
@@ -68,8 +69,8 @@ RepeatNodeAlignment alignToRepeatNode(const graphtools::Graph& graph, graphtools
         }
     }
 
-    // Run-length encode matches and mismatches into a linear CIGAR along the repeat copies
-    string cigar;
+    // Run-length encode matches and mismatches into a linear alignment along the repeat copies
+    std::list<graphtools::Operation> operations;
     const string& seq = strands[bestStrand];
     int runStart = 0;
     for (int pos = 1; pos <= readLen; ++pos)
@@ -77,7 +78,9 @@ RepeatNodeAlignment alignToRepeatNode(const graphtools::Graph& graph, graphtools
         const auto isMatch = [&](int p) { return seq[p] == motif[(bestOffset + p) % motifLen]; };
         if (pos == readLen || isMatch(pos) != isMatch(runStart))
         {
-            cigar += std::to_string(pos - runStart) + (isMatch(runStart) ? "M" : "X");
+            operations.emplace_back(
+                isMatch(runStart) ? graphtools::OperationType::kMatch : graphtools::OperationType::kMismatch,
+                static_cast<uint32_t>(pos - runStart));
             runStart = pos;
         }
     }
@@ -85,7 +88,8 @@ RepeatNodeAlignment alignToRepeatNode(const graphtools::Graph& graph, graphtools
     const int numNodes = (bestOffset + readLen + motifLen - 1) / motifLen;
     const int endOnLastNode = bestOffset + readLen - (numNodes - 1) * motifLen;
     graphtools::Path path(&graph, bestOffset, std::vector<graphtools::NodeId>(numNodes, repeatNode), endOnLastNode);
-    return { graphtools::projectAlignmentOntoGraph(graphtools::Alignment(0, cigar), path), bestStrand == 1 };
+    return { graphtools::projectAlignmentOntoGraph(graphtools::Alignment(0, std::move(operations)), path),
+             bestStrand == 1 };
 }
 
 IrrPairFinder::IrrPairFinder(string motif)

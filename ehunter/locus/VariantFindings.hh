@@ -100,6 +100,13 @@ public:
 
     boost::optional<RepeatAlleleQualityMetrics> alleleQualityMetrics() const { return alleleQualityMetrics_; }
 
+    // Whether the genotype counts the in-repeat read pairs that did not align to the locus (off-target in-repeat read
+    // pairs), which it does only when the locus has a long in-repeat read (strgt::addIrrPairsIfPossibleExpansion).
+    // REViewer draws those pairs only then.
+    void setOfftargetIrrPairsWereCounted(bool wereCounted) { offtargetIrrPairsWereCounted_ = wereCounted; }
+
+    bool offtargetIrrPairsWereCounted() const { return offtargetIrrPairsWereCounted_; }
+
     void setConsensusSequences(const std::vector<std::string>& sequences) { consensusSequences_ = sequences; }
 
     const std::vector<std::string>& consensusSequences() const { return consensusSequences_; }
@@ -195,6 +202,7 @@ private:
     GenotypeFilter genotypeFilter_;
     boost::optional<RFC1Status> rfc1Status_;
     boost::optional<RepeatAlleleQualityMetrics> alleleQualityMetrics_;
+    bool offtargetIrrPairsWereCounted_ = false;
     std::vector<std::string> consensusSequences_;   // One consensus sequence per allele
     std::vector<std::string> consensusReadSupport_; // Per-position read support as digit string, one per allele
     std::vector<PartsOfAlleleMissingFromConsensus> partsOfAllelesMissingFromConsensus_; // one per consensus sequence

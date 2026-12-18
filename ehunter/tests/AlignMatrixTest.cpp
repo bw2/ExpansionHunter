@@ -119,7 +119,7 @@ TEST(AddingIrrPairs, NoOtherIrrsPresent_IrrPairsIgnored)
 
     int maxMotifsInRead = 5;
     int numIrrPairs = 5;
-    addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix, numIrrPairs);
+    EXPECT_FALSE(addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix, numIrrPairs));
     ASSERT_EQ(alignMatrix.numReads(), 2);
 }
 
@@ -134,7 +134,7 @@ TEST(AddingIrrPairs, OtherIrrsPresent_IrrPairsAdded)
 
     int maxMotifsInRead = 6;
     int numIrrPairs = 2;
-    addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix, numIrrPairs);
+    EXPECT_TRUE(addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix, numIrrPairs));
     ASSERT_EQ(alignMatrix.numReads(), 6);
 }
 

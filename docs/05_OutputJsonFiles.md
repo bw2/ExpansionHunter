@@ -641,9 +641,11 @@ with zero external dependencies via `utils/compressed_read_viz.js` or opened int
 ## Loci that use off-target regions
 
 Some loci, C9ORF72 and FMR1 in the bundled catalogs, have a `RareRepeat` with `OfftargetRegions`. At
-these loci, in-repeat read pairs that mapped elsewhere in the genome also count toward the genotype.
-Their REViewer images (and `CompressedReadViz`) also show these pairs, in light teal, along with the
-few in-repeat pairs mapped to the locus itself that have no flanking sequence to anchor them. Their
+these loci, in-repeat read pairs that mapped elsewhere in the genome can also count toward the genotype
+(and toward `CountsOfInrepeatReads`): they do when the locus has an in-repeat read nearly as long as a
+read (90%), a sign of an expansion, and are ignored otherwise. When they count, the REViewer images (and
+`CompressedReadViz`) also show them, in light teal, along with the few in-repeat pairs mapped to the
+locus itself that have no flanking sequence to anchor them. Their
 reads don't tell us where in the repeat they came from, so each pair is dropped at a random spot
 inside the repeat, at roughly the expected fragment length. Expanded alleles here can be thousands of
 repeat units long, and like every allele, they are drawn at their genotyped size.
