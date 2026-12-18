@@ -557,9 +557,8 @@ LocusFindings LocusAnalyzer::analyze(
     {
         if (RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings))
         {
-            const auto& genotype = repeatFindings->optionalGenotype();
-            // Extract consensus strings and read support from the consensus result, and what each consensus
-            // leaves out of its allele. The consensuses are in the genotype's order, shorter allele first.
+            // Extract consensus strings and read support from the consensus result, and the interrupting indels each
+            // consensus leaves out. The consensuses are in the genotype's order, shorter allele first.
             std::vector<std::string> consensusStrings;
             std::vector<std::string> consensusReadSupport;
             std::vector<PartsOfAlleleMissingFromConsensus> partsMissingFromConsensus;
@@ -568,13 +567,6 @@ LocusFindings LocusAnalyzer::analyze(
                 consensusStrings.push_back(alleleConsensus.toString());
                 consensusReadSupport.push_back(alleleConsensus.toReadSupportString());
                 PartsOfAlleleMissingFromConsensus partsMissing;
-                if (genotype)
-                {
-                    const int alleleSize = partsMissingFromConsensus.empty() ? genotype->shortAlleleSizeInUnits()
-                                                                             : genotype->longAlleleSizeInUnits();
-                    partsMissing.unitsLeftOutOfTheMiddle
-                        = std::max(0, alleleSize - alleleConsensus.repeatLength / genotype->repeatUnitLen());
-                }
                 partsMissing.interruptingIndels
                     = alleleConsensus.findInterruptingIndels(kLongestPureSegmentMinReadsSupportingEachConsensusBase);
                 partsMissingFromConsensus.push_back(std::move(partsMissing));

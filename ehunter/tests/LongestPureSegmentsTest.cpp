@@ -117,13 +117,6 @@ std::map<string, string> estimate(Call call)
     return valuesByMotif;
 }
 
-PartsOfAlleleMissingFromConsensus unitsLeftOutOfTheMiddle(int units)
-{
-    PartsOfAlleleMissingFromConsensus parts;
-    parts.unitsLeftOutOfTheMiddle = units;
-    return parts;
-}
-
 // Units missing at the edges, all of which continue the repeat's period
 PartsOfAlleleMissingFromConsensus unitsMissingAtTheEdges(int left, int right)
 {
@@ -220,49 +213,6 @@ TEST(LongestPureSegments, EachMotifIsScoredInItsOwnFrame)
     const auto values = estimate(call);
     EXPECT_EQ(values.at("CAG").substr(0, 4), "6/6 ");
     EXPECT_EQ(values.at("GGA").substr(0, 4), "4/4 ");
-}
-
-TEST(LongestPureSegments, UnitsLeftOutOfACappedConsensusAreAddedToItsUntrustedMiddle)
-{
-    // The 100-unit allele's consensus is capped at 30 units, so 70 units are added to its untrusted middle
-    Call call { { repeat("CAG", 5), repeat("CAG", 30) },
-                makeCompositionWithAlleleGroups(
-                    { "CAG" }, makeCounts({ { 1, 500 } }), makeCounts({ { 1, 50 } }), makeCounts({ { 1, 450 } })),
-                makeGenotype(3, { 5, 100 }),
-                { PartsOfAlleleMissingFromConsensus(), unitsLeftOutOfTheMiddle(70) } };
-    EXPECT_EQ(estimate(call).at("CAG"), "5/100 5-5/10-100");
-}
-
-TEST(LongestPureSegments, UnitsLeftOutOfTheMiddleEndTheLowestLpsRun)
-{
-    // The 20-unit allele's consensus is capped at 10 units, all trusted, so its 10 left-out units sit between its 5th
-    // and 6th units: with CAA in the counts too, the left-out units are not taken to be CAG, so the LPS is 5, not 10
-    Call call { { repeat("CAG", 10) }, makeComposition({ "CAG", "CAA" }, makeCounts({ { 1, 100 }, { 2, 10 } })),
-                makeGenotype(3, { 20 }), { unitsLeftOutOfTheMiddle(10) } };
-    call.readLength = 100;
-    EXPECT_EQ(estimate(call).at("CAG"), "5 5-20");
-}
-
-TEST(LongestPureSegments, HighestLpsAllowsForTheIntervalWhenTheMiddleIsUntrusted)
-{
-    // Allele 1 is trusted end to end, so it gets no extra units, but its counts (only CAG) allow a run as long as its
-    // interval's upper end (6); allele 2 could be up to 130 units long
-    Call call { { repeat("CAG", 5), repeat("CAG", 30) },
-                makeCompositionWithAlleleGroups(
-                    { "CAG" }, makeCounts({ { 1, 500 } }), makeCounts({ { 1, 50 } }), makeCounts({ { 1, 450 } })),
-                makeGenotype(3, { 5, 100 }, { { 4, 6 }, { 80, 130 } }),
-                { PartsOfAlleleMissingFromConsensus(), unitsLeftOutOfTheMiddle(70) } };
-    EXPECT_EQ(estimate(call).at("CAG"), "5/100 5-6/10-130");
-}
-
-TEST(LongestPureSegments, HighestLpsIsWidenedWhenOneUnitIsLeftOutOfAnOddLengthConsensus)
-{
-    Call call { { repeat("CAG", 5), repeat("CAG", 29) },
-                makeCompositionWithAlleleGroups(
-                    { "CAG" }, makeCounts({ { 1, 500 } }), makeCounts({ { 1, 50 } }), makeCounts({ { 1, 450 } })),
-                makeGenotype(3, { 5, 30 }, { { 5, 5 }, { 28, 35 } }),
-                { PartsOfAlleleMissingFromConsensus(), unitsLeftOutOfTheMiddle(1) } };
-    EXPECT_EQ(estimate(call).at("CAG"), "5/30 5-5/10-35");
 }
 
 TEST(LongestPureSegments, RangeIsWidenedWhenTheCountsHoldAMotifTheConsensusLacks)

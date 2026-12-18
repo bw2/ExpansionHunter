@@ -75,10 +75,6 @@ struct InterruptingIndel
 // The parts of an allele that its consensus sequence leaves out, as known to the genotyper that built the consensus.
 struct PartsOfAlleleMissingFromConsensus
 {
-    // Full genotyper: REViewer caps an allele's path at the locus's mean fragment length, used as a number of repeat
-    // units, so the consensus of a longer allele leaves out this many units. They are taken to sit in the middle of the
-    // allele, between the parts that the reads anchored in the two flanks show.
-    int unitsLeftOutOfTheMiddle = 0;
     // Optimized-streaming fast path: whole-motif insertions that the aligner placed just outside the locus are counted in
     // a read's allele size but are not part of its repeat tract, so the consensus is short of this many units at its
     // left or right edge.
@@ -96,8 +92,7 @@ struct PartsOfAlleleMissingFromConsensus
 
     bool operator==(const PartsOfAlleleMissingFromConsensus& other) const
     {
-        return unitsLeftOutOfTheMiddle == other.unitsLeftOutOfTheMiddle
-            && unitsMissingAtTheLeftEdge == other.unitsMissingAtTheLeftEdge
+        return unitsMissingAtTheLeftEdge == other.unitsMissingAtTheLeftEdge
             && unitsMissingAtTheRightEdge == other.unitsMissingAtTheRightEdge
             && unitsMissingAtTheLeftEdgeThatContinueThePeriod == other.unitsMissingAtTheLeftEdgeThatContinueThePeriod
             && unitsMissingAtTheRightEdgeThatContinueThePeriod == other.unitsMissingAtTheRightEdgeThatContinueThePeriod

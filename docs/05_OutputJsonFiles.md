@@ -460,8 +460,6 @@ How it works, in brief:
   agree with the motif as the motif. When part of the allele is unseen, the upper end also allows
   for the allele being as long as the upper end of its `GenotypeConfidenceInterval`.
 * The parts of an allele that its consensus leaves out are added as unseen units where they belong:
-  * The full genotyper builds the consensus of an allele longer than `FragmentLength` repeat units
-    as if it had that many units. The units it leaves out are added to the allele's middle.
   * In optimized-streaming fast-path calls (`QuickGenotype`), the consensus is the spanning reads'
     repeat sequence. A whole-motif insertion that the aligner placed just outside the locus counts
     toward a read's repeat size but is not part of that sequence, so those units are added at the

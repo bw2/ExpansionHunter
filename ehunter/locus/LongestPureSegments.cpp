@@ -363,21 +363,19 @@ AlleleResult computeAlleleResult(
     }
 
     // An empty consensus with no unseen units is a 0-unit allele, whose LPS of 0 is known
-    const bool hasUnseenUnits = partsMissing.unitsLeftOutOfTheMiddle > 0 || partsMissing.unitsMissingAtTheLeftEdge > 0
-        || partsMissing.unitsMissingAtTheRightEdge > 0;
+    const bool hasUnseenUnits = partsMissing.unitsMissingAtTheLeftEdge > 0 || partsMissing.unitsMissingAtTheRightEdge > 0;
     const bool hasNoTrustedBase = markedBases.find_first_not_of(kUntrustedBase) == std::string::npos
         && (length > 0 || hasUnseenUnits);
 
     // Whether the allele's middle is unseen is a property of its bases, so it is decided once, from the motif-length
     // window at the center of the consensus, and not from each frame's own center unit
     const int centerStart = std::max(0, (length - motifSize) / 2);
-    const bool hasAnUnseenMiddle = partsMissing.unitsLeftOutOfTheMiddle > 0
-        || markedBases.find(kUntrustedBase, centerStart) < static_cast<size_t>(centerStart + motifSize);
+    const bool hasAnUnseenMiddle
+        = markedBases.find(kUntrustedBase, centerStart) < static_cast<size_t>(centerStart + motifSize);
     // The units by which the allele may be longer than called go to its unseen middle, or else to the edge with missing
     // units (either edge, when both have them). An allele that the consensus shows whole gets none.
     const int unitsTheAlleleMayBeLonger = std::max(0, inputs.confidenceIntervalUpperEnd - inputs.alleleSize);
-    const int unseenUnitsInTheMiddleForTheHighestLps
-        = partsMissing.unitsLeftOutOfTheMiddle + (hasAnUnseenMiddle ? unitsTheAlleleMayBeLonger : 0);
+    const int unseenUnitsInTheMiddleForTheHighestLps = hasAnUnseenMiddle ? unitsTheAlleleMayBeLonger : 0;
     std::vector<std::pair<int, int>> extraUnseenUnitsAtTheLeftAndRightEdges;
     if (hasAnUnseenMiddle)
     {
@@ -406,9 +404,8 @@ AlleleResult computeAlleleResult(
         frame.units = splitIntoUnits(markedBases, offset, motifSize, trustedIndels);
         const size_t middle = frame.units.size() / 2;
         // Units missing at an edge extend the LPS only as far as the reads show them continuing the repeat's period
-        frame.layoutForTheLps
-            = { partsMissing.unitsMissingAtTheLeftEdgeThatContinueThePeriod, partsMissing.unitsLeftOutOfTheMiddle,
-                middle, partsMissing.unitsMissingAtTheRightEdgeThatContinueThePeriod };
+        frame.layoutForTheLps = { partsMissing.unitsMissingAtTheLeftEdgeThatContinueThePeriod, 0, middle,
+                                  partsMissing.unitsMissingAtTheRightEdgeThatContinueThePeriod };
         if (length >= motifSize)
         {
             // Left of the consensus, the frame's units start offset bases into the window; right of it, they start
