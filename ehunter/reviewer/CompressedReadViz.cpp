@@ -858,7 +858,7 @@ std::optional<std::string> encodeCompressedReadViz(
         return std::nullopt;
     }
 
-    // Collapse diploid loci whose two visual paths are identical (homozygous or both alleles capped to the same length)
+    // Collapse diploid loci whose two visual paths are identical (homozygous)
     // into a single combined panel instead of REViewer's random coin-flip split.
     bool collapsedIdenticalPaths = false;
     if (paths.size() == 2 && pathsAreIdentical(paths[0], paths[1]))

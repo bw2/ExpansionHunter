@@ -234,7 +234,7 @@ std::optional<ReviewerContext> runReviewerWorkflow(
     spdlog::debug("REViewer workflow: Using mean fragment length {}", effectiveMeanFragLen);
 
     // Generate candidate diplotypes from genotype findings (not VCF)
-    auto candidateDiplotypes = getCandidateDiplotypes(effectiveMeanFragLen, locusSpec, findings);
+    auto candidateDiplotypes = getCandidateDiplotypes(locusSpec, findings);
     if (candidateDiplotypes.empty())
     {
         spdlog::warn("REViewer workflow: No candidate diplotypes generated for {}", locusId);
@@ -242,8 +242,8 @@ std::optional<ReviewerContext> runReviewerWorkflow(
     }
     spdlog::debug("REViewer workflow: Generated {} candidate diplotypes", candidateDiplotypes.size());
 
-    // Haplotype paths at a locus that uses off-target regions keep the genotyped repeat size (getCandidateDiplotypes),
-    // which can be thousands of units. Projecting an off-target in-repeat read pair (scoring the diplotypes, then
+    // Haplotype paths have the genotyped repeat size (getCandidateDiplotypes), which at a locus that uses off-target
+    // regions can be thousands of units. Projecting an off-target in-repeat read pair (scoring the diplotypes, then
     // resolveByFragLen) enumerates every placement of both mates, so such pairs are set aside here and placed by
     // placeInrepeatPairsByFragLen. They cannot tell candidate diplotypes apart: their mates lie on one repeat node,
     // whose alleles every candidate shares.

@@ -40,8 +40,7 @@ using Diplotype = std::vector<graphtools::Path>;
 
 std::ostream& operator<<(std::ostream& out, const Diplotype& diplotype);
 
-/// Computes all possible diplotype paths at the given locus
-/// @param meanFragLen Mean fragment length
+/// Computes all possible diplotype paths at the given locus, each repeat at its genotyped size
 /// @param locusSpec Locus specification
 /// @param findings Locus findings containing genotypes
 /// @return Vector of all possible diplotype paths
@@ -51,10 +50,7 @@ std::ostream& operator<<(std::ostream& out, const Diplotype& diplotype);
 /// (node 0) and end at the last base of the right flank
 /// (last node)
 ///
-std::vector<Diplotype> getCandidateDiplotypes(
-    int meanFragLen,
-    const LocusSpecification& locusSpec,
-    const LocusFindings& findings);
+std::vector<Diplotype> getCandidateDiplotypes(const LocusSpecification& locusSpec, const LocusFindings& findings);
 
 }  // namespace reviewer
 }  // namespace ehunter

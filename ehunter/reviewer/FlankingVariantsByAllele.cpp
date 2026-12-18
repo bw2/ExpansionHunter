@@ -724,10 +724,6 @@ std::optional<vector<AlleleFlankingVariants>> findFlankingVariantsByAllele(
         {
             repeatUnitsOnPath.push_back(std::count(path.nodeIds().begin(), path.nodeIds().end(), repeatNode));
         }
-        if (repeatUnitsOnPath[0] == repeatUnitsOnPath[1])
-        {
-            return std::nullopt;
-        }
         entryIndexOfPath = repeatUnitsOnPath[0] < repeatUnitsOnPath[1] ? vector<int> { 0, 1 } : vector<int> { 1, 0 };
     }
 

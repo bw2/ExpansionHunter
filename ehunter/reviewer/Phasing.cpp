@@ -139,34 +139,15 @@ std::optional<RepeatAllelePhasing> summarizeRepeatAllelePhasing(
         {
             return std::nullopt;
         }
-        const RepeatGenotype& genotype = *repeatFindings->optionalGenotype();
         repeatVariantIds.push_back(variantSpec.id());
 
-        // The haplotype paths hold the genotype's allele sizes, possibly capped (see capLengths in
-        // GenotypePaths.cpp), so the shorter path count marks the haplotype carrying the short allele.
+        // Each haplotype path holds the repeat at the size of the allele it carries
         const graphtools::NodeId repeatNode = variantSpec.nodes().front();
-        vector<int> repeatNodeCountOnEachHaplotype;
-        for (const auto& haplotypePath : chosenDiplotype)
-        {
-            const auto& nodeIds = haplotypePath.nodeIds();
-            repeatNodeCountOnEachHaplotype.push_back(
-                static_cast<int>(std::count(nodeIds.begin(), nodeIds.end(), repeatNode)));
-        }
-
-        const bool isHeterozygous = genotype.shortAlleleSizeInUnits() != genotype.longAlleleSizeInUnits();
-        if (isHeterozygous
-            && (chosenDiplotype.size() != 2 || repeatNodeCountOnEachHaplotype[0] == repeatNodeCountOnEachHaplotype[1]))
-        {
-            return std::nullopt;
-        }
-
         for (size_t haplotypeIndex = 0; haplotypeIndex != chosenDiplotype.size(); ++haplotypeIndex)
         {
-            const bool carriesShortAllele = !isHeterozygous
-                || repeatNodeCountOnEachHaplotype[haplotypeIndex]
-                    < repeatNodeCountOnEachHaplotype[1 - haplotypeIndex];
+            const auto& nodeIds = chosenDiplotype[haplotypeIndex].nodeIds();
             repeatSizesOnEachHaplotype[haplotypeIndex].push_back(
-                carriesShortAllele ? genotype.shortAlleleSizeInUnits() : genotype.longAlleleSizeInUnits());
+                static_cast<int>(std::count(nodeIds.begin(), nodeIds.end(), repeatNode)));
         }
     }
 

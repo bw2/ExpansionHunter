@@ -79,32 +79,17 @@ static vector<int> extractRepeatLengths(const string& variantId, const LocusFind
     return sizes;
 }
 
-static vector<int> capLengths(int upperBound, const vector<int>& lengths)
-{
-    vector<int> cappedLength;
-    cappedLength.reserve(lengths.size());
-    for (int length : lengths)
-    {
-        cappedLength.push_back(length <= upperBound ? length : upperBound);
-    }
-
-    return cappedLength;
-}
-
 /// Determine sequences of nodes corresponding to each allele of the given variant
-/// @param meanFragLen Mean fragment length
 /// @param locusSpec Description of the target locus
 /// @param findings Locus findings with genotypes
 /// @return Sequences of nodes for each allele indexed by the range of nodes corresponding to the entire variant
 ///
 /// Assumption: Locus contains only STRs
-/// Detail: STR lengths are capped by fragment length (see implementation), except at a locus whose genotype counts
-/// off-target in-repeat read pairs (LocusSpecification::usesOfftargetRegions), where they keep the genotyped size
 /// Example:
 ///  An STR corresponding to RE (CAG)* with genotype 3/4 corresponds to the
 ///  output {{1, 1}: {{1, 1, 1}, {1, 1, 1, 1}}
 static map<NodeRange, NodeVectors>
-getGenotypeNodesByNodeRange(int meanFragLen, const LocusSpecification& locusSpec, const LocusFindings& findings)
+getGenotypeNodesByNodeRange(const LocusSpecification& locusSpec, const LocusFindings& findings)
 {
     map<NodeRange, NodeVectors> genotypeNodesByNodeRange;
     for (const auto& variantSpec : locusSpec.variantSpecs())
@@ -118,12 +103,7 @@ getGenotypeNodesByNodeRange(int meanFragLen, const LocusSpecification& locusSpec
         NodeId repeatNode = variantSpec.nodes().front();
         NodeVectors genotypeNodes;
 
-        auto repeatLens = extractRepeatLengths(variantSpec.id(), findings);
-        if (!locusSpec.usesOfftargetRegions())
-        {
-            repeatLens = capLengths(meanFragLen, repeatLens);
-        }
-
+        const auto repeatLens = extractRepeatLengths(variantSpec.id(), findings);
         genotypeNodes.reserve(repeatLens.size());
         for (int repeatLen : repeatLens)
         {
@@ -203,12 +183,9 @@ static vector<NodeVectors> extendDiplotype(const vector<NodeVectors>& genotypes,
     return extendedGenotype;
 }
 
-std::vector<Diplotype> getCandidateDiplotypes(
-    int meanFragLen,
-    const LocusSpecification& locusSpec,
-    const LocusFindings& findings)
+std::vector<Diplotype> getCandidateDiplotypes(const LocusSpecification& locusSpec, const LocusFindings& findings)
 {
-    auto genotypeNodesByNodeRange = getGenotypeNodesByNodeRange(meanFragLen, locusSpec, findings);
+    auto genotypeNodesByNodeRange = getGenotypeNodesByNodeRange(locusSpec, findings);
 
     // Assume that all variants have the same number of alleles
     const auto numAlleles = genotypeNodesByNodeRange.empty() ? 2 : genotypeNodesByNodeRange.begin()->second.size();

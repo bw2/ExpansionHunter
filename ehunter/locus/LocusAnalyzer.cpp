@@ -342,8 +342,7 @@ LocusFindings LocusAnalyzer::analyze(
             locusSpec_, locusFindings, reviewerContext->paths, reviewerContext->diplotypeChoiceSupport);
         if (!locusFindings.repeatAllelePhasing)
         {
-            spdlog::info("Skipping repeat allele phasing for locus {}: a repeat has no genotype, or both of its "
-                         "alleles exceed the REViewer path length cap", locusSpec_.locusId());
+            spdlog::info("Skipping repeat allele phasing for locus {}: a repeat has no genotype", locusSpec_.locusId());
         }
     }
 
@@ -369,10 +368,7 @@ LocusFindings LocusAnalyzer::analyze(
                         alleleQualityMetrics.variantId = metrics.variantId;
                         alleleQualityMetrics.hasMetrics = true;
 
-                        // Rebuild countsOfHighQualityUnambiguousReads with the true allele sizes from
-                        // the genotype. metrics.countsOfHighQualityUnambiguousReads is keyed by the
-                        // path-cap'd repeat counts (capped to meanFragLen in GenotypePaths.cpp), which
-                        // collapses heterozygous expansions whose true sizes both exceed the cap.
+                        // Count the high-quality unambiguous reads of each allele size
                         CountTable correctedCountsOfHighQualityUnambiguousReads;
 
                         // Determine if homozygous (single allele metrics) or heterozygous (two)
@@ -478,42 +474,13 @@ LocusFindings LocusAnalyzer::analyze(
                         else
                         {
                             // Heterozygous: produce two AlleleMetrics.
-                            // metrics.alleleDepth[i] is depth for haplotype i.
-                            // metrics.genotype[i] is the per-haplotype repeat-node count in the REViewer
-                            // visualization path, which is capped to meanFragLen in GenotypePaths.cpp;
-                            // so we use it ONLY to decide which haplotype is short vs long, and pull
-                            // the actual reported size from the genotype itself.
+                            // metrics.alleleDepth[i] is depth for haplotype i, and metrics.genotype[i] the size of
+                            // the allele its REViewer path carries.
                             const int shortSize = genotype.shortAlleleSizeInUnits();
                             const int longSize = genotype.longAlleleSizeInUnits();
                             for (size_t i = 0; i < metrics.genotype.size() && i < metrics.alleleDepth.size(); ++i)
                             {
-                                bool isShortAllele;
-                                if (metrics.genotype.size() == 2 && metrics.genotype[0] != metrics.genotype[1])
-                                {
-                                    // Pick the shorter capped path as the short allele.
-                                    isShortAllele = (metrics.genotype[i] < metrics.genotype[1 - i]);
-                                }
-                                else if (metrics.genotype.size() == 2 && metrics.alleleDepth.size() == 2
-                                         && metrics.alleleDepth[0] != metrics.alleleDepth[1])
-                                {
-                                    // Both haplotype paths capped to the same value (both true sizes
-                                    // exceed meanFragLen). The path-cap doesn't tell us which is short;
-                                    // use allele depth as a heuristic — for expanded alleles the longer
-                                    // allele typically attracts fewer fragments (more IRRs, fewer spanners
-                                    // and flankers), so the haplotype with higher allele depth is the
-                                    // shorter one.
-                                    isShortAllele = (metrics.alleleDepth[i] > metrics.alleleDepth[1 - i]);
-                                }
-                                else
-                                {
-                                    // Single haplotype, or both capped equal AND equal depth: the short/long
-                                    // assignment is arbitrary here (metrics.genotype follows the REViewer
-                                    // haplotype-path order, which getCandidateDiplotypes sets by Path::operator<:
-                                    // the path with fewer units at the first repeat where the paths differ comes
-                                    // first, which says nothing about paths capped to the same length), so assign
-                                    // by index as a deterministic tie-break.
-                                    isShortAllele = (i == 0);
-                                }
+                                const bool isShortAllele = metrics.genotype[i] == shortSize;
                                 AlleleMetrics allele;
                                 allele.alleleNumber = isShortAllele ? 1 : 2;
                                 allele.alleleSize = isShortAllele ? shortSize : longSize;
@@ -549,7 +516,7 @@ LocusFindings LocusAnalyzer::analyze(
                                     allele.rightFlankNormalizedDepth = metrics.rightFlankNormalizedDepth[i];
                                 }
                                 // Copy highQualityUnambiguousReads for this haplotype and record the count
-                                // against the true allele size from the genotype (not the path-cap'd size).
+                                // against the allele's size.
                                 if (i < metrics.highQualityUnambiguousReads.size())
                                 {
                                     allele.highQualityUnambiguousReads = metrics.highQualityUnambiguousReads[i];
@@ -591,51 +558,35 @@ LocusFindings LocusAnalyzer::analyze(
         if (RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings))
         {
             const auto& genotype = repeatFindings->optionalGenotype();
-            if (genotype
-                && reviewer::allelesOfDifferentSizesShareOnePath(
-                    genotype->shortAlleleSizeInUnits(), genotype->longAlleleSizeInUnits(), reviewerContext->paths))
+            // Extract consensus strings and read support from the consensus result, and what each consensus
+            // leaves out of its allele. The consensuses are in the genotype's order, shorter allele first.
+            std::vector<std::string> consensusStrings;
+            std::vector<std::string> consensusReadSupport;
+            std::vector<PartsOfAlleleMissingFromConsensus> partsMissingFromConsensus;
+            for (const auto& alleleConsensus : reviewerContext->consensusResult.alleleConsensuses)
             {
-                // Both alleles are longer than the cap on path length, so the consensus pools the reads of both and
-                // belongs to neither: leave the consensus fields out, as the flanking variants and phasing do
-                spdlog::debug("Skipping consensus for locus {} - both alleles were capped to the same path",
-                              locusSpec_.locusId());
-            }
-            else
-            {
-                // Extract consensus strings and read support from the consensus result, and what each consensus
-                // leaves out of its allele. The consensuses are in the genotype's order, shorter allele first.
-                std::vector<std::string> consensusStrings;
-                std::vector<std::string> consensusReadSupport;
-                std::vector<PartsOfAlleleMissingFromConsensus> partsMissingFromConsensus;
-                for (const auto& alleleConsensus : reviewerContext->consensusResult.alleleConsensuses)
+                consensusStrings.push_back(alleleConsensus.toString());
+                consensusReadSupport.push_back(alleleConsensus.toReadSupportString());
+                PartsOfAlleleMissingFromConsensus partsMissing;
+                if (genotype)
                 {
-                    consensusStrings.push_back(alleleConsensus.toString());
-                    consensusReadSupport.push_back(alleleConsensus.toReadSupportString());
-                    PartsOfAlleleMissingFromConsensus partsMissing;
-                    if (genotype)
-                    {
-                        // The allele's path, and so its consensus, is capped at the mean fragment length in units
-                        const int alleleSize = partsMissingFromConsensus.empty() ? genotype->shortAlleleSizeInUnits()
-                                                                                 : genotype->longAlleleSizeInUnits();
-                        partsMissing.unitsLeftOutOfTheMiddle
-                            = std::max(0, alleleSize - alleleConsensus.repeatLength / genotype->repeatUnitLen());
-                    }
-                    partsMissing.interruptingIndels
-                        = alleleConsensus.findInterruptingIndels(
-                            kLongestPureSegmentMinReadsSupportingEachConsensusBase);
-                    partsMissingFromConsensus.push_back(std::move(partsMissing));
+                    const int alleleSize = partsMissingFromConsensus.empty() ? genotype->shortAlleleSizeInUnits()
+                                                                             : genotype->longAlleleSizeInUnits();
+                    partsMissing.unitsLeftOutOfTheMiddle
+                        = std::max(0, alleleSize - alleleConsensus.repeatLength / genotype->repeatUnitLen());
                 }
-
-                // Attach consensus sequences and read support only to the single repeat variant
-                repeatFindings->setConsensusSequences(consensusStrings);
-                repeatFindings->setConsensusReadSupport(consensusReadSupport);
-                repeatFindings->setPartsOfAllelesMissingFromConsensus(std::move(partsMissingFromConsensus));
-
-                spdlog::debug("Consensus sequences for locus {}: {} alleles, {} total anchors",
-                              locusSpec_.locusId(),
-                              consensusStrings.size(),
-                              reviewerContext->consensusResult.totalAnchors);
+                partsMissing.interruptingIndels
+                    = alleleConsensus.findInterruptingIndels(kLongestPureSegmentMinReadsSupportingEachConsensusBase);
+                partsMissingFromConsensus.push_back(std::move(partsMissing));
             }
+
+            // Attach consensus sequences and read support only to the single repeat variant
+            repeatFindings->setConsensusSequences(consensusStrings);
+            repeatFindings->setConsensusReadSupport(consensusReadSupport);
+            repeatFindings->setPartsOfAllelesMissingFromConsensus(std::move(partsMissingFromConsensus));
+
+            spdlog::debug("Consensus sequences for locus {}: {} alleles, {} total anchors", locusSpec_.locusId(),
+                consensusStrings.size(), reviewerContext->consensusResult.totalAnchors);
         }
     }
 
@@ -660,8 +611,8 @@ LocusFindings LocusAnalyzer::analyze(
             }
             else
             {
-                spdlog::debug("Skipping flanking variants for locus {}: the reads can't be split by allele because "
-                              "both alleles exceed the REViewer path length cap", locusSpec_.locusId());
+                spdlog::debug("Skipping flanking variants for locus {}: a flank has no reference region",
+                              locusSpec_.locusId());
             }
         }
     }

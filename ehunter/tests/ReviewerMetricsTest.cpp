@@ -76,8 +76,7 @@ LocusFindings makeFindings(const std::vector<std::pair<std::string, std::vector<
     return findings;
 }
 
-// Locus ATTCGA(C)*ATGTCG (nodes 0-2) whose two haplotype paths both hold 3 C's, as when both alleles are capped to
-// the same path length, with two fragments that align equally well to either path and are assigned to the first. All
+// Locus ATTCGA(C)*ATGTCG (nodes 0-2) whose two haplotype paths both hold 3 C's, with two fragments that align equally well to either path and are assigned to the first. All
 // 9 bases of each mate match, while each read has 9 matching bases and 5 more: soft-clipped in one fragment, inserted
 // in the other.
 struct OneRepeatLocusWithIdenticalPaths
@@ -189,18 +188,4 @@ TEST(ReviewerMetrics, SoftClippedAndInsertedBasesCountAgainstTheMatchRate)
         locus.fragPathAlignsById);
 
     EXPECT_EQ((std::vector<int>{ 2, 0 }), metricsOf(metricsByVariant, "C_REPEAT").highQualityUnambiguousReads);
-}
-
-// Two different alleles that both exceed the path length cap get identical haplotype paths, but the genotype is still
-// heterozygous: reads that fit both paths equally well can't tell the alleles apart, so none are unambiguous
-TEST(ReviewerMetrics, ReadsOfDifferentAllelesCappedToTheSamePathAreAmbiguous)
-{
-    const OneRepeatLocusWithIdenticalPaths locus;
-    const auto metricsByVariant = getMetrics(
-        locus.spec, makeFindings({ { "C_REPEAT", { 400, 500 } } }), locus.paths, locus.fragById, locus.fragAssignment,
-        locus.fragPathAlignsById);
-
-    const Metrics metrics = metricsOf(metricsByVariant, "C_REPEAT");
-    EXPECT_EQ((std::vector<int>{ 3, 3 }), metrics.genotype);
-    EXPECT_EQ((std::vector<int>{ 0, 0 }), metrics.highQualityUnambiguousReads);
 }

@@ -355,20 +355,6 @@ TEST(FindFlankingVariantsByAlleleTest, HomozygousGenotypeHasOneEntryWithEveryRea
     EXPECT_EQ(2, alleles->at(0).variants[0].altReads);
 }
 
-TEST(FindFlankingVariantsByAlleleTest, ReadsCantBeSplitWhenBothAllelePathsHaveTheSameLength)
-{
-    const Graph graph = makeLocusGraph();
-    // Both alleles were capped to the same path length
-    const Path cappedPath = makeHaplotypePath(graph, 5);
-    const Diplotype diplotype = { cappedPath, cappedPath };
-    const RepeatGenotype genotype(3, { 200, 300 });
-
-    TestReadPairs readPairs;
-    readPairs.add("frag1", kRightFlankRead, kRightFlankRead, graph, { { &cappedPath, 0 } });
-
-    EXPECT_FALSE(findVariants(graph, genotype, diplotype, readPairs).has_value());
-}
-
 TEST(FindFlankingVariantsByAlleleTest, ListsOnlyVariantsShownByAtLeastTwoReadPairsOfOneAllele)
 {
     const Graph graph = makeLocusGraph();

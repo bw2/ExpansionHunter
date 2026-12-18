@@ -90,9 +90,8 @@ constexpr int kMergeDifferencesCloserThan = 5;
 /// @param fragPathAlignsById Each read pair's alignments to the haplotype paths
 /// @param fragAssignment The alignment the REViewer step picked for each read pair
 /// @param fragIdsPlacedOnOnePathByAlignmentScore The read pairs whose alignment score is best on one path alone
-/// @return One entry per distinct allele, shorter allele first. Empty when the genotype is heterozygous but the reads
-///         can't be split by allele because both allele paths hold the same number of repeat units (both alleles
-///         were capped to the same path length).
+/// @return One entry per distinct allele, shorter allele first. Empty when a flank has no reference region, or when
+///         a heterozygous genotype does not have two haplotype paths.
 std::optional<std::vector<AlleleFlankingVariants>> findFlankingVariantsByAllele(
     const graphtools::Graph& graph, const NodeToRegionAssociation& referenceRegionOfEachNode,
     char referenceBaseAfterLeftFlank, char referenceBaseBeforeRightFlank, graphtools::NodeId repeatNode,

@@ -650,19 +650,6 @@ TEST(BuildConsensusFromAnchorsTest, OneAlleleGenotypeGetsOneConsensus)
     EXPECT_GE(consensus0.anchorReadCount, 1); // At least 1 anchor contributed
 }
 
-// Two different allele sizes on identical paths (both capped) share one path; equal sizes, or different paths, don't
-TEST(AllelesOfDifferentSizesShareOnePathTest, TrueOnlyForDifferentSizesOnIdenticalPaths)
-{
-    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGATTCGA(CAG)*ATGTCGATGTCG"));
-    Path cappedPath(&graph, 0, { 0, 1, 1, 1, 2 }, 12);
-    Path longerPath(&graph, 0, { 0, 1, 1, 1, 1, 2 }, 12);
-
-    EXPECT_TRUE(allelesOfDifferentSizesShareOnePath(600, 900, { cappedPath, cappedPath }));
-    EXPECT_FALSE(allelesOfDifferentSizesShareOnePath(3, 3, { cappedPath, cappedPath }));
-    EXPECT_FALSE(allelesOfDifferentSizesShareOnePath(3, 4, { cappedPath, longerPath }));
-    EXPECT_FALSE(allelesOfDifferentSizesShareOnePath(3, 3, { cappedPath }));
-}
-
 // Test buildConsensusFromAnchors with heterozygous case (two alleles of different sizes)
 TEST(BuildConsensusFromAnchorsTest, HeterozygousTwoAlleles)
 {

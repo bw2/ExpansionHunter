@@ -391,9 +391,7 @@ using Genotype = vector<int>;
 
 // Check if a variant's genotype is homozygous or hemizygous (all its alleles are the same size)
 // For such variants, all reads are unambiguous by definition since there's only
-// one distinct allele they could support. Decided from the called genotype rather than the haplotype paths, whose
-// repeat lengths are capped (see capLengths in GenotypePaths.cpp): two different alleles that both exceed the cap
-// have identical paths, but reads still can't tell which of the two they come from.
+// one distinct allele they could support.
 static bool isHomozygousOrHemizygous(const LocusFindings& findings, const string& variantId)
 {
     const RepeatGenotype& genotype = dynamic_cast<const RepeatFindings&>(*findings.findingsForEachVariant.at(variantId))

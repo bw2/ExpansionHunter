@@ -70,8 +70,7 @@ compareTopTwoDiplotypes(const FragById& fragById, const ScoredDiplotypes& scored
 /// @param findings Locus findings with the genotype of each repeat variant
 /// @param chosenDiplotype Top-scoring diplotype
 /// @param support Output of compareTopTwoDiplotypes for the same candidates
-/// @return Phasing summary, or empty if a variant has no genotype or if its two alleles were capped to the
-///         same path length (see capLengths in GenotypePaths.cpp), which hides which haplotype carries which
+/// @return Phasing summary, or empty if a variant has no genotype
 std::optional<RepeatAllelePhasing> summarizeRepeatAllelePhasing(
     const LocusSpecification& locusSpec, const LocusFindings& findings, const Diplotype& chosenDiplotype,
     const DiplotypeChoiceSupport& support);

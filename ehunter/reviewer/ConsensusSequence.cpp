@@ -882,11 +882,5 @@ ConsensusResult buildConsensusFromAnchors(
     return result;
 }
 
-bool allelesOfDifferentSizesShareOnePath(
-    int shortAlleleSizeInUnits, int longAlleleSizeInUnits, const Diplotype& diplotype)
-{
-    return shortAlleleSizeInUnits != longAlleleSizeInUnits && diplotype.size() == 2 && diplotype[0] == diplotype[1];
-}
-
 } // namespace reviewer
 } // namespace ehunter

@@ -154,9 +154,8 @@ TEST(GetCandidateDiplotypes, HomozygousGenotype_SingleDiplotypeWithSamePathTwice
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithGenotype("TEST_VARIANT", 3, 3);  // Homozygous 3/3
-    int meanFragLen = 300;
 
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
+    auto diplotypes = getCandidateDiplotypes(spec, findings);
 
     // Should return exactly one diplotype for homozygous genotype
     ASSERT_EQ(1u, diplotypes.size());
@@ -186,9 +185,8 @@ TEST(GetCandidateDiplotypes, HeterozygousGenotype_SingleDiplotypeWithTwoDifferen
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithGenotype("TEST_VARIANT", 2, 4);  // Heterozygous 2/4
-    int meanFragLen = 300;
 
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
+    auto diplotypes = getCandidateDiplotypes(spec, findings);
 
     // Should return exactly one diplotype for heterozygous genotype (paths are ordered)
     ASSERT_EQ(1u, diplotypes.size());
@@ -229,9 +227,8 @@ TEST(GetCandidateDiplotypes, ZeroRepeatCount_PathWithNoRepeatNodes)
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithGenotype("TEST_VARIANT", 0, 2);  // 0/2 genotype
-    int meanFragLen = 300;
 
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
+    auto diplotypes = getCandidateDiplotypes(spec, findings);
 
     ASSERT_EQ(1u, diplotypes.size());
 
@@ -255,53 +252,10 @@ TEST(GetCandidateDiplotypes, ZeroRepeatCount_PathWithNoRepeatNodes)
     EXPECT_TRUE((repeatCount0 == 0 && repeatCount1 == 2) || (repeatCount0 == 2 && repeatCount1 == 0));
 }
 
-//
-// Tests for getCandidateDiplotypes with repeat sizes capped by fragment length
-//
-
-TEST(GetCandidateDiplotypes, LargeRepeatSize_CappedByFragmentLength)
+TEST(GetCandidateDiplotypes, LargeRepeatSize_PathKeepsGenotypedSize)
 {
-    auto spec = createTestLocusSpec();
-    // Genotype with very large repeat count (500), should be capped by meanFragLen
-    auto findings = createFindingsWithGenotype("TEST_VARIANT", 10, 500);
-    int meanFragLen = 50;  // Small fragment length to cap the repeat
-
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
-
-    ASSERT_EQ(1u, diplotypes.size());
-
-    const Diplotype& diplotype = diplotypes[0];
-
-    // Find the maximum repeat count in the diplotype
-    int maxRepeatCount = 0;
-    for (const auto& path : diplotype)
-    {
-        int repeatCount = 0;
-        for (auto nodeId : path.nodeIds())
-        {
-            if (nodeId == 1)
-                ++repeatCount;
-        }
-        maxRepeatCount = std::max(maxRepeatCount, repeatCount);
-    }
-
-    // The larger repeat should be capped to meanFragLen (50)
-    EXPECT_LE(maxRepeatCount, meanFragLen);
-}
-
-TEST(GetCandidateDiplotypes, LocusUsingOfftargetRegions_RepeatKeepsGenotypedSize)
-{
-    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CAG)*ATGTCG"));
-    LocusSpecification spec(
-        "TEST_LOCUS", ChromType::kAutosome, { GenomicRegion(0, 100, 200) }, graph, {}, GenotyperParameters(10), false,
-        {});
-    spec.addVariantSpecification(
-        "TEST_VARIANT", VariantClassification(VariantType::kRepeat, VariantSubtype::kRareRepeat),
-        GenomicRegion(0, 106, 106), { 1 }, boost::none);
-    spec.setOfftargetReadExtractionRegions({ GenomicRegion(1, 1000, 2000) });
-    ASSERT_TRUE(spec.usesOfftargetRegions());
-
-    const auto diplotypes = getCandidateDiplotypes(50, spec, createFindingsWithGenotype("TEST_VARIANT", 10, 500));
+    const auto diplotypes
+        = getCandidateDiplotypes(createTestLocusSpec(), createFindingsWithGenotype("TEST_VARIANT", 10, 500));
 
     ASSERT_EQ(1u, diplotypes.size());
     std::vector<long> repeatCounts;
@@ -321,9 +275,8 @@ TEST(GetCandidateDiplotypes, HaploidGenotype_SinglePathInDiplotype)
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithHaploidGenotype("TEST_VARIANT", 5);
-    int meanFragLen = 300;
 
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
+    auto diplotypes = getCandidateDiplotypes(spec, findings);
 
     ASSERT_EQ(1u, diplotypes.size());
 
@@ -349,10 +302,9 @@ TEST(GetCandidateDiplotypes, NoGenotype_ThrowsException)
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithoutGenotype("TEST_VARIANT");
-    int meanFragLen = 300;
 
     // The function should throw when genotype is missing
-    EXPECT_THROW(getCandidateDiplotypes(meanFragLen, spec, findings), std::runtime_error);
+    EXPECT_THROW(getCandidateDiplotypes(spec, findings), std::runtime_error);
 }
 
 //
@@ -363,10 +315,9 @@ TEST(GetCandidateDiplotypes, MissingVariantFindings_ThrowsException)
 {
     auto spec = createTestLocusSpec();
     LocusFindings findings;  // Empty findings, no variant data
-    int meanFragLen = 300;
 
     // Should throw because variant findings are not found
-    EXPECT_THROW(getCandidateDiplotypes(meanFragLen, spec, findings), std::runtime_error);
+    EXPECT_THROW(getCandidateDiplotypes(spec, findings), std::runtime_error);
 }
 
 //
@@ -377,9 +328,8 @@ TEST(DiplotypeOutputStream, HomozygousDiplotype_OutputsCorrectFormat)
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithGenotype("TEST_VARIANT", 2, 2);
-    int meanFragLen = 300;
 
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
+    auto diplotypes = getCandidateDiplotypes(spec, findings);
     ASSERT_EQ(1u, diplotypes.size());
 
     std::ostringstream oss;
@@ -396,9 +346,8 @@ TEST(DiplotypeOutputStream, HeterozygousDiplotype_OutputsCorrectFormat)
 {
     auto spec = createTestLocusSpec();
     auto findings = createFindingsWithGenotype("TEST_VARIANT", 1, 3);
-    int meanFragLen = 300;
 
-    auto diplotypes = getCandidateDiplotypes(meanFragLen, spec, findings);
+    auto diplotypes = getCandidateDiplotypes(spec, findings);
     ASSERT_EQ(1u, diplotypes.size());
 
     std::ostringstream oss;

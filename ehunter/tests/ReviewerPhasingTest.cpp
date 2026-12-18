@@ -100,10 +100,10 @@ LocusFindings makeTwoRepeatFindings(
 
 // Runs the same pairing steps as runReviewerWorkflow and summarizes the chosen pairing
 std::optional<RepeatAllelePhasing> phaseRepeatAlleles(
-    const LocusSpecification& spec, const LocusFindings& findings, const FragById& fragById, int meanFragLen = 300)
+    const LocusSpecification& spec, const LocusFindings& findings, const FragById& fragById)
 {
     const ScoredDiplotypes scoredDiplotypes
-        = scoreDiplotypes(fragById, getCandidateDiplotypes(meanFragLen, spec, findings));
+        = scoreDiplotypes(fragById, getCandidateDiplotypes(spec, findings));
     return summarizeRepeatAllelePhasing(
         spec, findings, scoredDiplotypes.front().first, compareTopTwoDiplotypes(fragById, scoredDiplotypes));
 }
@@ -377,15 +377,6 @@ TEST(ReviewerPhasing_RepeatAllelePhasing, OneHomozygousRepeat_SinglePossiblePair
     EXPECT_EQ(expectedHaplotypes, phasing->repeatSizeByVariantIdOnEachHaplotype);
     EXPECT_EQ(1, phasing->numberOfPossiblePairings);
     EXPECT_FALSE(phasing->chosenPairingIsTiedWithNextBest);
-}
-
-// Both C alleles exceed the path length cap, so the paths no longer show which haplotype carries which
-TEST(ReviewerPhasing_RepeatAllelePhasing, BothAllelesCappedToSamePathLength_ReturnsEmpty)
-{
-    const LocusSpecification spec = makeTwoRepeatLocusSpec();
-    const LocusFindings findings = makeTwoRepeatFindings({ 3, 4 }, { 1, 2 });
-
-    EXPECT_FALSE(phaseRepeatAlleles(spec, findings, FragById(), 2));
 }
 
 TEST(ReviewerPhasing_RepeatAllelePhasing, EncodeJson_OmitsComparisonFieldsWhenOnlyOnePairing)
