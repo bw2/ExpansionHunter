@@ -21,7 +21,13 @@
 
 #include "locus/IrrPairFinder.hh"
 
+#include <cctype>
+#include <limits>
 #include <memory>
+#include <vector>
+
+#include "graphalign/GraphAlignmentOperations.hh"
+#include "graphutils/SequenceOperations.hh"
 
 using std::string;
 
@@ -29,6 +35,59 @@ namespace ehunter
 {
 namespace locus
 {
+
+RepeatNodeAlignment alignToRepeatNode(const graphtools::Graph& graph, graphtools::NodeId repeatNode, const string& read)
+{
+    const string& motif = graph.nodeSeq(repeatNode);
+    const int motifLen = static_cast<int>(motif.length());
+    const int readLen = static_cast<int>(read.length());
+    string upperRead(read);
+    for (char& base : upperRead)
+    {
+        base = static_cast<char>(std::toupper(static_cast<unsigned char>(base)));
+    }
+    const string strands[2] = { upperRead, graphtools::reverseComplement(upperRead) };
+
+    int bestMismatches = std::numeric_limits<int>::max();
+    int bestStrand = 0;
+    int bestOffset = 0;
+    for (int strand = 0; strand != 2; ++strand)
+    {
+        for (int offset = 0; offset != motifLen; ++offset)
+        {
+            int mismatches = 0;
+            for (int pos = 0; pos != readLen; ++pos)
+            {
+                mismatches += strands[strand][pos] != motif[(offset + pos) % motifLen];
+            }
+            if (mismatches < bestMismatches)
+            {
+                bestMismatches = mismatches;
+                bestStrand = strand;
+                bestOffset = offset;
+            }
+        }
+    }
+
+    // Run-length encode matches and mismatches into a linear CIGAR along the repeat copies
+    string cigar;
+    const string& seq = strands[bestStrand];
+    int runStart = 0;
+    for (int pos = 1; pos <= readLen; ++pos)
+    {
+        const auto isMatch = [&](int p) { return seq[p] == motif[(bestOffset + p) % motifLen]; };
+        if (pos == readLen || isMatch(pos) != isMatch(runStart))
+        {
+            cigar += std::to_string(pos - runStart) + (isMatch(runStart) ? "M" : "X");
+            runStart = pos;
+        }
+    }
+
+    const int numNodes = (bestOffset + readLen + motifLen - 1) / motifLen;
+    const int endOnLastNode = bestOffset + readLen - (numNodes - 1) * motifLen;
+    graphtools::Path path(&graph, bestOffset, std::vector<graphtools::NodeId>(numNodes, repeatNode), endOnLastNode);
+    return { graphtools::projectAlignmentOntoGraph(graphtools::Alignment(0, cigar), path), bestStrand == 1 };
+}
 
 IrrPairFinder::IrrPairFinder(string motif)
     : targetMotif_(std::move(motif))

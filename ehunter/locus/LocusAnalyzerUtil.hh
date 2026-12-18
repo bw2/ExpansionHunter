@@ -35,11 +35,12 @@ namespace locus
 /// \param[in] enableAlleleQualityMetrics Whether to enable alignment buffer for quality metrics
 /// \param[in] enableConsensusSequences Whether to build consensus allele sequences
 /// \param[in] enableFlankingVariants Whether to find variants in the locus flanks (--output-flanking-variants)
+/// \param[in] enableCompressedReadViz Whether to emit CompressedReadViz in JSON output
 ///
 std::vector<std::unique_ptr<LocusAnalyzer>> initializeLocusAnalyzers(
     const RegionCatalog& regionCatalog, const HeuristicParameters& heuristicParams, BamletWriterPtr alignmentWriter,
     int threadCount, bool enableAlleleQualityMetrics = true, bool enableConsensusSequences = true,
-    bool enableFlankingVariants = false);
+    bool enableFlankingVariants = false, bool enableCompressedReadViz = true);
 
 }
 }

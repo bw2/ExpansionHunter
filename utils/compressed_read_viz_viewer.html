@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ExpansionHunter CompressedReadViz Viewer</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #656d76;
+      --accent: #0969da;
+      --accent-soft: #ddf4ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      justify-content: space-between;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .layout {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
+    aside {
+      width: 300px;
+      min-width: 240px;
+      background: var(--card);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    aside.hidden { display: none; }
+    .sidebar-header {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sidebar-header input {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    .locus-list {
+      overflow-y: auto;
+      flex: 1;
+    }
+    .locus-item {
+      padding: 8px 12px;
+      border-bottom: 1px solid #eef1f4;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .locus-item:hover { background: #f3f6fa; }
+    .locus-item.active {
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      padding-left: 9px;
+    }
+    .locus-item .locus-name {
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .locus-item .locus-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    main {
+      flex: 1;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .input-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    textarea {
+      width: 100%;
+      min-height: 54px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      resize: vertical;
+    }
+    button, select, label.file-btn {
+      font-size: 13px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #ffffff;
+      color: var(--text);
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 500;
+    }
+    button:hover:not(:disabled), label.file-btn:hover { background: #f3f4f6; }
+    button.primary:hover:not(:disabled) { background: #0550ae; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      font-size: 13px;
+    }
+    .controls label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .stats-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      align-items: center;
+    }
+    .stats-bar strong { color: var(--text); }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #eef1f4;
+      color: var(--text);
+      font-weight: 500;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .swatch {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      border-radius: 2px;
+      vertical-align: -1px;
+      margin-right: 4px;
+    }
+    .svg-stage {
+      overflow: auto;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 220px;
+    }
+    .svg-stage svg { display: block; }
+    .svg-stage .read-seg:hover rect { filter: brightness(0.92); }
+    .error-banner {
+      color: #cf222e;
+      background: #ffebe9;
+      border: 1px solid #ff8182;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      display: none;
+    }
+    .drop-hint {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    body.drag-over .svg-stage {
+      outline: 2px dashed var(--accent);
+      background: var(--accent-soft);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>ExpansionHunter CompressedReadViz Viewer</h1>
+      <div class="subtitle">Zero-dependency browser hydrator for <code>CompressedReadViz</code> strings and <code>.json</code> / <code>.json.gz</code> outputs</div>
+    </div>
+    <div class="input-row">
+      <label class="file-btn">
+        Open EH JSON / .json.gz
+        <input id="fileInput" type="file" accept=".json,.gz,.json.gz" style="display:none" />
+      </label>
+      <button id="downloadSvgBtn" disabled>Download SVG</button>
+      <button id="copyUrlBtn" disabled>Copy Share URL</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="hidden">
+      <div class="sidebar-header">
+        <div id="fileSummary" style="font-size:12px;font-weight:600;">Loci</div>
+        <input id="locusFilter" type="search" placeholder="Filter by LocusId or genotype..." />
+      </div>
+      <div id="locusList" class="locus-list"></div>
+    </aside>
+
+    <main>
+      <div class="card">
+        <div class="input-row" style="justify-content:space-between;margin-bottom:6px;">
+          <strong style="font-size:13px;">CompressedReadViz string</strong>
+          <span class="drop-hint">Paste a string below, open/drop an ExpansionHunter <code>.json</code> or <code>.json.gz</code>, or pass <code>#&lt;string&gt;</code> in the URL</span>
+        </div>
+        <textarea id="vizInput" placeholder="Paste CompressedReadViz Base64 string here..."></textarea>
+        <div class="controls" style="margin-top:10px;">
+          <button id="renderBtn" class="primary">Render</button>
+          <label>
+            Colors:
+            <select id="colorMode">
+              <option value="reviewer">Classic REViewer</option>
+              <option value="reviewer+strand">REViewer + Strand arrows</option>
+              <option value="strand">IGV Strand (+ / -)</option>
+            </select>
+          </label>
+          <label>
+            Zoom:
+            <input id="baseWidth" type="range" min="5" max="16" value="10" />
+            <span id="baseWidthVal">10 px</span>
+          </label>
+          <label>
+            <input id="dimSoftclips" type="checkbox" />
+            Dim softclips
+          </label>
+          <label id="splitHomLabel" style="display:none;">
+            <input id="splitHom" type="checkbox" />
+            Split collapsed homozygous into 2 panels
+          </label>
+        </div>
+      </div>
+
+      <div id="errorBanner" class="error-banner"></div>
+
+      <div id="metaCard" class="card" style="display:none;">
+        <div id="statsBar" class="stats-bar"></div>
+        <div class="legend" id="legend"></div>
+      </div>
+
+      <div id="svgStage" class="svg-stage">
+        <div style="color:var(--muted);font-size:13px;">No read visualization loaded yet.</div>
+      </div>
+    </main>
+  </div>
+
+  <script src="compressed_read_viz.js"></script>
+  <script>
+    (function () {
+      const api = window.CompressedReadViz;
+      const vizInput = document.getElementById('vizInput');
+      const renderBtn = document.getElementById('renderBtn');
+      const colorModeEl = document.getElementById('colorMode');
+      const baseWidthEl = document.getElementById('baseWidth');
+      const baseWidthVal = document.getElementById('baseWidthVal');
+      const dimSoftclipsEl = document.getElementById('dimSoftclips');
+      const splitHomEl = document.getElementById('splitHom');
+      const splitHomLabel = document.getElementById('splitHomLabel');
+      const errorBanner = document.getElementById('errorBanner');
+      const metaCard = document.getElementById('metaCard');
+      const statsBar = document.getElementById('statsBar');
+      const legendEl = document.getElementById('legend');
+      const svgStage = document.getElementById('svgStage');
+      const downloadSvgBtn = document.getElementById('downloadSvgBtn');
+      const copyUrlBtn = document.getElementById('copyUrlBtn');
+      const fileInput = document.getElementById('fileInput');
+      const sidebar = document.getElementById('sidebar');
+      const fileSummary = document.getElementById('fileSummary');
+      const locusFilter = document.getElementById('locusFilter');
+      const locusList = document.getElementById('locusList');
+
+      let loadedLoci = [];
+      let activeLocus = null;
+      let currentSvg = '';
+      let currentEncoded = '';
+
+      function showError(msg) {
+        if (!msg) {
+          errorBanner.style.display = 'none';
+          errorBanner.textContent = '';
+        } else {
+          errorBanner.style.display = 'block';
+          errorBanner.textContent = msg;
+        }
+      }
+
+      function updateLegend(mode) {
+        if (mode === 'strand') {
+          legendEl.innerHTML =
+            '<span><i class="swatch" style="background:#6c9bd2"></i>Forward strand (+)</span>' +
+            '<span><i class="swatch" style="background:#e07a7a"></i>Reverse strand (-)</span>' +
+            '<span><i class="swatch" style="background:#cdcdcd"></i>Mismatch / softclip</span>' +
+            '<span><strong>|</strong> Insertion &nbsp; <strong>&mdash;</strong> Deletion &nbsp; (70% opacity = fits both alleles)</span>';
+        } else {
+          legendEl.innerHTML =
+            '<span><i class="swatch" style="background:#8da0cb"></i>Flank / non-repeat</span>' +
+            '<span><i class="swatch" style="background:#fc8d62"></i>Repeat 1</span>' +
+            '<span><i class="swatch" style="background:#66c2a5"></i>Repeat 2</span>' +
+            '<span><i class="swatch" style="background:#cdcdcd"></i>Mismatch / softclip</span>' +
+            (mode === 'reviewer+strand'
+              ? '<span><i class="swatch" style="background:#2166ac"></i>+ tip &nbsp;<i class="swatch" style="background:#b2182b"></i>- tip</span>'
+              : '') +
+            '<span><strong>|</strong> Insertion &nbsp; <strong>&mdash;</strong> Deletion &nbsp; (70% opacity = fits both alleles)</span>';
+        }
+      }
+
+      function renderCurrent() {
+        const raw = vizInput.value.trim();
+        if (!raw) {
+          showError('');
+          metaCard.style.display = 'none';
+          svgStage.innerHTML = '<div style="color:var(--muted);font-size:13px;">No read visualization loaded yet.</div>';
+          downloadSvgBtn.disabled = true;
+          copyUrlBtn.disabled = true;
+          return;
+        }
+        try {
+          showError('');
+          const viz = api.decodeCompressedReadViz(raw);
+          const opts = {
+            colorMode: colorModeEl.value,
+            baseWidth: parseInt(baseWidthEl.value, 10) || 10,
+            dimSoftclips: dimSoftclipsEl.checked,
+            splitCollapsedHomozygous: splitHomEl.checked,
+          };
+          const svg = api.renderSvg(viz, opts);
+          currentSvg = svg;
+          currentEncoded = raw;
+          svgStage.innerHTML = svg;
+          downloadSvgBtn.disabled = false;
+          copyUrlBtn.disabled = false;
+
+          splitHomLabel.style.display = viz.isCollapsedIdenticalPaths ? 'inline-flex' : 'none';
+
+          let totalReads = 0;
+          let fwdReads = 0;
+          let revReads = 0;
+          let totalConsensus = 0;
+          const panelDescs = viz.panels.map((p, idx) => {
+            totalReads += p.reads.length;
+            totalConsensus += p.consensusMismatches.length;
+            p.reads.forEach((r) => (r.isReversed ? revReads++ : fwdReads++));
+            const repeatCounts = [];
+            p.runs.forEach((run) => {
+              if (viz.nodes[run.nodeId].isLoop) {
+                repeatCounts.push(viz.nodes[run.nodeId].seq + 'x' + run.count);
+              }
+            });
+            return 'P' + (idx + 1) + ': ' + (repeatCounts.join(' ') || '0u') + ' (' + p.reads.length + ' reads)';
+          });
+
+          const locusPrefix = activeLocus
+            ? '<span><strong>' + activeLocus.locusId + '</strong>' +
+              (activeLocus.genotype ? ' &middot; GT <strong>' + activeLocus.genotype + '</strong>' : '') +
+              (activeLocus.coverage != null ? ' &middot; Cov <strong>' + activeLocus.coverage + 'x</strong>' : '') +
+              '</span>'
+            : '';
+
+          statsBar.innerHTML =
+            locusPrefix +
+            '<span><strong>' + totalReads + '</strong> reads (+' + fwdReads + ' / -' + revReads + ')</span>' +
+            '<span>' + panelDescs.join(' &nbsp;|&nbsp; ') + '</span>' +
+            (viz.isCollapsedIdenticalPaths ? '<span class="badge">Collapsed identical paths (1 combined panel)</span>' : '') +
+            (totalConsensus > 0 ? '<span class="badge">' + totalConsensus + ' clonal interruption(s)</span>' : '') +
+            '<span>Payload: <strong>' + raw.length + '</strong> chars (' + api.base64UrlDecode(raw).length + ' B raw)</span>';
+          updateLegend(opts.colorMode);
+          metaCard.style.display = 'block';
+        } catch (err) {
+          showError(err.message || String(err));
+          metaCard.style.display = 'none';
+          downloadSvgBtn.disabled = true;
+          copyUrlBtn.disabled = true;
+        }
+      }
+
+      function renderLocusList() {
+        const q = locusFilter.value.trim().toLowerCase();
+        const filtered = q
+          ? loadedLoci.filter(
+              (item) =>
+                item.locusId.toLowerCase().includes(q) ||
+                (item.genotype && item.genotype.toLowerCase().includes(q))
+            )
+          : loadedLoci;
+        locusList.innerHTML = '';
+        filtered.forEach((item) => {
+          const div = document.createElement('div');
+          div.className = 'locus-item' + (activeLocus && activeLocus.locusId === item.locusId ? ' active' : '');
+          div.innerHTML =
+            '<div class="locus-name">' + item.locusId + '</div>' +
+            '<div class="locus-meta">' +
+            (item.genotype ? 'GT ' + item.genotype + ' &middot; ' : '') +
+            (item.coverage != null ? item.coverage + 'x &middot; ' : '') +
+            item.viz.length + ' chars</div>';
+          div.addEventListener('click', () => {
+            activeLocus = item;
+            vizInput.value = item.viz;
+            renderLocusList();
+            renderCurrent();
+          });
+          locusList.appendChild(div);
+        });
+      }
+
+      async function loadJsonFile(file) {
+        try {
+          showError('');
+          let text;
+          if (file.name.endsWith('.gz') || file.name.endsWith('.bgz')) {
+            if (typeof DecompressionStream === 'undefined') {
+              throw new Error('This browser does not support DecompressionStream("gzip"); please decompress the .json.gz file first.');
+            }
+            const ds = new DecompressionStream('gzip');
+            text = await new Response(file.stream().pipeThrough(ds)).text();
+          } else {
+            text = await file.text();
+          }
+          const data = JSON.parse(text);
+          const locusResults = data.LocusResults || {};
+          loadedLoci = [];
+          for (const [locusId, rec] of Object.entries(locusResults)) {
+            if (!rec || typeof rec.CompressedReadViz !== 'string') continue;
+            const variants = rec.Variants || {};
+            const gts = Object.values(variants)
+              .filter((v) => v && v.Genotype != null)
+              .map((v) => String(v.Genotype));
+            loadedLoci.push({
+              locusId,
+              genotype: gts.join(', '),
+              coverage: rec.Coverage,
+              viz: rec.CompressedReadViz,
+            });
+          }
+          if (loadedLoci.length === 0) {
+            throw new Error('No loci with CompressedReadViz found in ' + file.name);
+          }
+          sidebar.classList.remove('hidden');
+          fileSummary.textContent = file.name + ' (' + loadedLoci.length + ' loci with ReadViz)';
+          activeLocus = loadedLoci[0];
+          vizInput.value = activeLocus.viz;
+          renderLocusList();
+          renderCurrent();
+        } catch (err) {
+          showError('Failed to load ' + file.name + ': ' + (err.message || String(err)));
+        }
+      }
+
+      renderBtn.addEventListener('click', () => {
+        activeLocus = null;
+        renderCurrent();
+      });
+      colorModeEl.addEventListener('change', renderCurrent);
+      dimSoftclipsEl.addEventListener('change', renderCurrent);
+      splitHomEl.addEventListener('change', renderCurrent);
+      baseWidthEl.addEventListener('input', () => {
+        baseWidthVal.textContent = baseWidthEl.value + ' px';
+        renderCurrent();
+      });
+      locusFilter.addEventListener('input', renderLocusList);
+
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) loadJsonFile(e.target.files[0]);
+      });
+
+      document.body.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        document.body.classList.add('drag-over');
+      });
+      document.body.addEventListener('dragleave', () => document.body.classList.remove('drag-over'));
+      document.body.addEventListener('drop', (e) => {
+        e.preventDefault();
+        document.body.classList.remove('drag-over');
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadJsonFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      downloadSvgBtn.addEventListener('click', () => {
+        if (!currentSvg) return;
+        const blob = new Blob([currentSvg], { type: 'image/svg+xml' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (activeLocus ? activeLocus.locusId : 'read_viz') + '.svg';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+
+      copyUrlBtn.addEventListener('click', async () => {
+        if (!currentEncoded) return;
+        const url = window.location.origin + window.location.pathname + '#' + encodeURIComponent(currentEncoded);
+        try {
+          await navigator.clipboard.writeText(url);
+          copyUrlBtn.textContent = 'Copied!';
+          setTimeout(() => (copyUrlBtn.textContent = 'Copy Share URL'), 1500);
+        } catch (_) {
+          window.location.hash = encodeURIComponent(currentEncoded);
+        }
+      });
+
+      // Auto-load from URL hash (#<CompressedReadViz>)
+      if (window.location.hash && window.location.hash.length > 1) {
+        vizInput.value = decodeURIComponent(window.location.hash.slice(1));
+        renderCurrent();
+      }
+    })();
+  </script>
+</body>
+</html>

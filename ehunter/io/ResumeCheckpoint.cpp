@@ -217,6 +217,7 @@ std::string buildRunSignature(const ProgramParameters& params)
     signature["MaxDepth"] = params.maxDepth();
     signature["QualityMetrics"] = params.enableAlleleQualityMetrics();
     signature["ConsensusSequences"] = params.enableConsensusSequences();
+    signature["CompressedReadViz"] = params.enableCompressedReadViz();
     signature["CopyCatalogFields"] = params.copyCatalogFields();
     signature["PlotAll"] = params.plotAll();
     signature["DisableAllPlots"] = params.disableAllPlots();

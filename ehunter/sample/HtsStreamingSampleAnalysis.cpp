@@ -241,7 +241,8 @@ SampleFindings htsStreamingSampleAnalysis(
         = initializeLocusAnalyzers(regionCatalog, heuristicParams, bamletWriter, threadCount,
                                    programParams.enableAlleleQualityMetrics(),
                                    programParams.enableConsensusSequences(),
-                                   programParams.enableFlankingVariants());
+                                   programParams.enableFlankingVariants(),
+                                   programParams.enableCompressedReadViz());
     GenomeQueryCollection genomeQuery(locusAnalyzerThreadSharedData.locusAnalyzers);
 
     spdlog::info("Streaming reads");

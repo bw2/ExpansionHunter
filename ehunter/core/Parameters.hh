@@ -241,7 +241,8 @@ public:
         bool initEnableConsensusSequences = true, int initMaxDepth = 150, bool initOutputGenotypeTiming = false,
         bool initResume = false, size_t initAbortAfterLoci = 0,
         MotifCompositionMode initMotifCompositionMode = MotifCompositionMode::kOff,
-        bool initEnableFlankingVariants = false)
+        bool initEnableFlankingVariants = false,
+        bool initEnableCompressedReadViz = true)
         : threadCount(initThreadCount)
         , enableBamletOutput(initEnableBamletOutput)
         , enableAlleleQualityMetrics_(initEnableAlleleQualityMetrics)
@@ -256,6 +257,7 @@ public:
         , abortAfterLoci_(initAbortAfterLoci)
         , motifCompositionMode_(initMotifCompositionMode)
         , enableFlankingVariants_(initEnableFlankingVariants)
+        , enableCompressedReadViz_(initEnableCompressedReadViz)
         , inputPaths_(std::move(inputPaths))
         , sortCatalogBy_(sortCatalogBy)
         , outputPaths_(std::move(outputPaths))
@@ -317,6 +319,8 @@ public:
     // --output-flanking-variants: write the small variants in each locus's flanks, with REF and ALT read-pair counts
     // for each repeat allele, to the JSON output (see reviewer/FlankingVariantsByAllele.hh).
     bool enableFlankingVariants() const { return enableFlankingVariants_; }
+    // --disable-compressed-readviz-output: omit the compact CompressedReadViz read-pileup string from JSON output.
+    bool enableCompressedReadViz() const { return enableCompressedReadViz_; }
 
     // The genotype-quality model used to annotate output (embedded by default, or loaded
     // from --genotype-quality-model). Null when no model is available, in which case no
@@ -346,6 +350,7 @@ private:
     size_t abortAfterLoci_;
     MotifCompositionMode motifCompositionMode_;
     bool enableFlankingVariants_;
+    bool enableCompressedReadViz_;
     InputPaths inputPaths_;
     SortCatalogBy sortCatalogBy_;
     OutputPaths outputPaths_;

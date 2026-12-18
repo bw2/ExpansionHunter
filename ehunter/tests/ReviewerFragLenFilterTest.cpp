@@ -21,6 +21,10 @@
 
 #include "reviewer/FragLenFilter.hh"
 
+#include <map>
+#include <set>
+#include <tuple>
+
 #include "gtest/gtest.h"
 
 #include "graphalign/GraphAlignment.hh"
@@ -302,4 +306,121 @@ TEST(ResolveByFragLen, MultipleFragments_ProcessesEachIndependently)
     EXPECT_EQ(2u, result.size());
     EXPECT_FALSE(result["frag1"].empty());
     EXPECT_FALSE(result["frag2"].empty());
+}
+
+namespace
+{
+
+// Left flank (10 bp), CAG repeat, right flank (10 bp)
+graphtools::Path makeRepeatPath(const Graph& graph, int numUnits)
+{
+    std::vector<graphtools::NodeId> nodes = { 0 };
+    nodes.insert(nodes.end(), numUnits, 1);
+    nodes.push_back(2);
+    return graphtools::Path(&graph, 0, nodes, 10);
+}
+
+// One in-repeat read pair, both mates CAGCAG on two repeat units
+FragById makeInrepeatFragById(const Graph& graph)
+{
+    FragById fragById;
+    fragById.emplace(
+        "frag",
+        makeFrag(
+            "frag", "CAGCAG", decodeGraphAlignment(0, "1[3M]1[3M]", &graph), "CAGCAG",
+            decodeGraphAlignment(0, "1[3M]1[3M]", &graph)));
+    return fragById;
+}
+
+}  // namespace
+
+TEST(PlaceInrepeatPairsByFragLen, LongRepeat_PlacedInsideRepeatAtMeanFragLen)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("AAAAAAAAAA(CAG)*TTTTTTTTTT"));
+    std::mt19937 rng(1);
+
+    const FragPathAlignsById result
+        = placeInrepeatPairsByFragLen(12, { makeRepeatPath(graph, 20) }, makeInrepeatFragById(graph), rng);
+
+    ASSERT_EQ(1u, result.at("frag").size());
+    const FragPathAlign& placement = result.at("frag").front();
+    EXPECT_EQ(0, placement.readAlign.pathIndex);
+    const int fragStart = std::min(placement.readAlign.begin, placement.mateAlign.begin);
+    const int fragEnd = std::max(placement.readAlign.end, placement.mateAlign.end);
+    EXPECT_EQ(12, fragEnd - fragStart);
+    EXPECT_GE(fragStart, 10);
+    EXPECT_LE(fragEnd, 10 + 20 * 3);
+}
+
+TEST(PlaceInrepeatPairsByFragLen, PathsFittingEquallyWell_OnePlacementOnEach)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("AAAAAAAAAA(CAG)*TTTTTTTTTT"));
+    std::mt19937 rng(1);
+
+    const FragPathAlignsById result = placeInrepeatPairsByFragLen(
+        12, { makeRepeatPath(graph, 20), makeRepeatPath(graph, 30) }, makeInrepeatFragById(graph), rng);
+
+    ASSERT_EQ(2u, result.at("frag").size());
+    EXPECT_NE(result.at("frag")[0].readAlign.pathIndex, result.at("frag")[1].readAlign.pathIndex);
+}
+
+TEST(PlaceInrepeatPairsByFragLen, ChosenPlacement_UniformOverAllBestPlacements)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("AAAAAAAAAA(CAG)*TTTTTTTTTT"));
+    const FragById fragById = makeInrepeatFragById(graph);
+    const Diplotype paths = { makeRepeatPath(graph, 20), makeRepeatPath(graph, 30) };
+
+    // Every best placement, enumerated the way projection would: each 2-unit mate starts at any unit of the repeat
+    // (which starts at position 10) that keeps it on the repeat, and the fragment length must be 12
+    std::set<std::tuple<int, int, int>> bestPlacements;
+    for (int pathIndex = 0; pathIndex != 2; ++pathIndex)
+    {
+        const int numUnits = pathIndex == 0 ? 20 : 30;
+        for (int readUnit = 0; readUnit <= numUnits - 2; ++readUnit)
+        {
+            for (int mateUnit = 0; mateUnit <= numUnits - 2; ++mateUnit)
+            {
+                const int readBegin = 10 + 3 * readUnit;
+                const int mateBegin = 10 + 3 * mateUnit;
+                if (std::max(readBegin, mateBegin) + 6 - std::min(readBegin, mateBegin) == 12)
+                {
+                    bestPlacements.emplace(pathIndex, readBegin, mateBegin);
+                }
+            }
+        }
+    }
+    ASSERT_EQ(34u + 54u, bestPlacements.size());
+
+    std::map<std::tuple<int, int, int>, int> timesChosen;
+    std::mt19937 rng(1);
+    const int numDraws = 8800;
+    for (int draw = 0; draw != numDraws; ++draw)
+    {
+        const FragPathAlign chosen = placeInrepeatPairsByFragLen(12, paths, fragById, rng).at("frag").front();
+        ++timesChosen[{ chosen.readAlign.pathIndex, chosen.readAlign.begin, chosen.mateAlign.begin }];
+    }
+
+    // Each of the 88 best placements is expected 100 times
+    ASSERT_EQ(bestPlacements.size(), timesChosen.size());
+    for (const auto& [placement, count] : timesChosen)
+    {
+        EXPECT_EQ(1u, bestPlacements.count(placement));
+        EXPECT_GT(count, 50);
+        EXPECT_LT(count, 150);
+    }
+}
+
+TEST(PlaceInrepeatPairsByFragLen, PathFittingWorseOrTooShort_Skipped)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("AAAAAAAAAA(CAG)*TTTTTTTTTT"));
+    const FragById fragById = makeInrepeatFragById(graph);
+    std::mt19937 rng(1);
+
+    // The 3-unit path is too short for a 12 bp fragment and the 1-unit path is too short for either mate
+    const FragPathAlignsById result = placeInrepeatPairsByFragLen(
+        12, { makeRepeatPath(graph, 1), makeRepeatPath(graph, 3), makeRepeatPath(graph, 20) }, fragById, rng);
+    ASSERT_EQ(1u, result.at("frag").size());
+    EXPECT_EQ(2, result.at("frag").front().readAlign.pathIndex);
+
+    EXPECT_TRUE(placeInrepeatPairsByFragLen(12, { makeRepeatPath(graph, 1) }, fragById, rng).empty());
 }

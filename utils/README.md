@@ -142,3 +142,16 @@ python3 evaluate_longest_pure_segments_vs_truth.py --truth HG002.tandem_repeat_g
   full genotyper) and by whether the allele's MotifComposition contradicts its consensus sequence
   (`--min-occurrences-for-contradiction`, `--min-reads-for-contradiction`), and then by truth allele size minus
   reference size. `--output-tsv` also writes every scored value.
+
+### Render `CompressedReadViz` read visualizations: `compressed_read_viz_viewer.html` and `compressed_read_viz.js`
+
+- **`compressed_read_viz.js`**: Zero-dependency browser and Node.js decoder and SVG renderer for the
+  `CompressedReadViz` field in ExpansionHunter output JSONs (`decodeCompressedReadViz`, `hydrateToLanePlots`,
+  `renderSvg`). Supports classic REViewer colors, strand arrows, IGV-style strand coloring, softclip dimming,
+  and an optional 2-panel split for collapsed homozygous loci.
+- **`compressed_read_viz_viewer.html`**: Standalone browser viewer (open directly or serve alongside
+  `compressed_read_viz.js`). Supports loading/dragging ExpansionHunter `.json` or `.json.gz` files, pasting
+  a single `CompressedReadViz` string, sharing via URL hash (`#<string>`), zooming, toggling strand views,
+  and downloading SVGs.
+- **`compressed_read_viz_tests.js`**: Unit and end-to-end SVG parity tests (`node utils/compressed_read_viz_tests.js`).
+

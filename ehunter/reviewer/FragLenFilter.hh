@@ -23,6 +23,7 @@
 #pragma once
 
 #include <map>
+#include <random>
 #include <vector>
 
 #include "reviewer/Aligns.hh"
@@ -48,6 +49,21 @@ FragPathAlignsById resolveByFragLen(
     int meanFragLen,
     const Diplotype& paths,
     const PairPathAlignById& pairPathAlignById);
+
+/// Place in-repeat read pairs, whose mates both align to one repeat node alone (Frag::isOfftargetIrrPair), the way
+/// project() followed by resolveByFragLen() and a uniform choice among the results would, without enumerating every
+/// placement of both mates: that enumeration takes O(n^2) time for a repeat of n units, this takes O(n). Considering
+/// the paths with enough repeat units for both mates, a pair goes where its fragment length is closest to meanFragLen,
+/// chosen uniformly among all the placements on all the paths that fit equally well. (Unlike projection, it never
+/// places a mate on a path with fewer repeat units than the mate spans.)
+/// @param meanFragLen Mean fragment length
+/// @param paths Diplotype paths
+/// @param inrepeatFragById In-repeat read pairs
+/// @param rng Random number generator for choosing among equally good placements
+/// @return For each pair that fits on at least one path, the chosen placement first, followed by one placement on
+///         each other path where the fit is equally good (so that the pair is shown as fitting several haplotypes)
+FragPathAlignsById placeInrepeatPairsByFragLen(
+    int meanFragLen, const Diplotype& paths, const FragById& inrepeatFragById, std::mt19937& rng);
 
 }  // namespace reviewer
 }  // namespace ehunter

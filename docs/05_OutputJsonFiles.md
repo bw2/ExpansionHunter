@@ -17,6 +17,11 @@ record.
 The locus results contain these fields:
 
  * `AlleleCount` The expected number of alleles at the locus
+ * `CompressedReadViz` (optional) Compact, lossless post-REViewer read-pileup string
+   (URL-safe Base64) that can be hydrated client-side in a browser into an SVG read
+   visualization with per-read strand information (see
+   [Compressed read visualization](#compressed-read-visualization)). Emitted by default
+   for full-genotyped repeat loci unless `--disable-compressed-readviz-output` is passed.
  * `Coverage` Estimated read coverage over the two reference flanks of the locus, from reads whose alignment starts in a flank. The flanks sit outside the locus's reference regions, so the estimate does not depend on the allele size. Every locus reports the same quantity, but the values are not computed identically: loci genotyped by the `optimized-streaming` fast path estimate it from the reads' original alignments rather than from realignment to the locus graph, so they count reads the graph aligner would have rejected. Loci that the fast path declines are genotyped in full even in that mode, and report the graph-based estimate.
  * `FragmentLength` The fragment size estimated from read pairs fully contained in either the left or right flank of the repeat region
  * `LocusId` Locus identifier
@@ -233,8 +238,11 @@ always match what full genotyping would produce for the same locus:
   genotype vote deliberately does not count (it is reported separately as
   `MeanInsertedBasesWithinRepeats`). A read with, say, a 4 bp insertion inside a 3 bp-motif repeat
   contributes 4 bases the called allele size does not account for.
-  The full genotyper reports exactly `AlleleSize` motifs, except that it caps a haplotype path at the
-  mean fragment length, so an allele larger than that reports the capped length.
+  The full genotyper reports exactly `AlleleSize` motifs, except that it caps a haplotype path at as many
+  repeat units as the mean fragment length has base pairs, so an allele larger than that reports the
+  capped length. (At a locus whose
+  `RareRepeat` uses `OfftargetRegions` the path is not capped; see
+  [Loci that use off-target regions](#loci-that-use-off-target-regions).)
 * An insertion the aligner placed exactly on a locus edge is treated as part of the repeat, matching
   how the genotype vote already counts it, so an expansion written that way reports the expanded
   sequence rather than the reference one. (This is specific to the fast path -- the note above about
@@ -601,6 +609,64 @@ Limitations:
   aligner, in which case they are not reported, or only partly reported. For example, at FGF14 the
   aligner places most of the 17-bp replacement on the flank and its last bases (`ACCCC`) in the
   repeat, so it is reported as `chr13-102161566-GAAGAAAGA-TAGTCATAGT`.
+
+## Compressed read visualization
+
+By default, every locus in `LocusResults` that goes through the full genotyper and REViewer
+workflow (repeat-only loci with a called genotype and at least one read overlapping the repeat
+region) includes a `CompressedReadViz` string. Pass `--disable-compressed-readviz-output` to
+omit it. In `--analysis-mode optimized-streaming`, fast-path (`QuickGenotype: true`) loci and
+loci containing `SmallVariant` specs do not emit `CompressedReadViz`.
+
+`CompressedReadViz` encodes the post-REViewer clipped alignment state (±50 bp flanks, haplotype
+paths, per-read positions, strand, phasing ambiguity, and sparse sequence edits) as an
+unpadded URL-safe Base64 string (`A-Za-z0-9-_`). It can be decoded synchronously in a browser
+with zero external dependencies via `utils/compressed_read_viz.js` or opened interactively in
+`utils/compressed_read_viz_viewer.html`.
+
+* **Homozygous / identical visual paths:** When a diploid locus has two identical visual
+  haplotype paths (a homozygous genotype, or two alleles both capped to the same fragment-length
+  bound), reads are combined into a single panel (`flags & 0x02`) rather than randomly split
+  across two identical panels.
+* **Per-read strand:** Each read includes a reverse-strand bit (`flags & 0x04`), enabling
+  optional strand coloring or directional indicators in addition to classic REViewer colors.
+* **Off-target reads:** Each read includes a bit marking a read from an off-target in-repeat read
+  pair (see [Loci that use off-target regions](#loci-that-use-off-target-regions)); such reads are
+  drawn in light teal (`#9edae5`).
+* **Wire format (v1):** Byte 0 holds `(version << 4) | flags` (`version = 1`; flags:
+  `0x01` reserved/deflated, `0x02` collapsed identical paths, `0x04` strand bits present,
+  `0x08` majority-consensus mismatch table present), followed by the clipped graph node list
+  (2-bit packed `ACGT` or ASCII for IUPAC/N nodes), 1 or 2 panels (run-length node counts,
+  optional majority-consensus mismatches, 4-bit packed read flags (`0x1` reverse strand, `0x2`
+  phasing ambiguous, `0x4` read ends at the end of the drawn path, `0x8` off-target read),
+  delta-coded read starts, mode-relative spans for reads ending before `hapLen`, per-read sparse
+  residual edits `X`/`D`/`I`/`S`/`R` (an edit count, 0 for most reads, then the edits),
+  and a 2-bit packed base stream with a lossless side-table for non-`ACGT` bases and IUPAC match
+  query bases). Because outer `.json.gz` compression shares patterns across loci more efficiently
+  than per-locus zlib headers, v1 does not apply inner deflate.
+
+## Loci that use off-target regions
+
+Some loci, C9ORF72 and FMR1 in the bundled catalogs, have a `RareRepeat` with `OfftargetRegions`. At
+these loci, in-repeat read pairs that mapped elsewhere in the genome also count toward the genotype.
+Since these are the loci where large expansions matter most, their REViewer images (and
+`CompressedReadViz`) are drawn a bit differently:
+
+* Each allele is drawn at its full genotyped size. At other loci, long alleles are cut off at as many
+  repeat units as the mean fragment length has base pairs.
+* The in-repeat read pairs that count toward the genotype without aligning to the locus show up in
+  light teal. Almost all of them were mapped to the off-target regions; the rest were mapped to the
+  locus itself but have no flanking sequence to anchor them. Their reads don't tell us where in the
+  repeat they came from, so each pair is dropped at a random spot inside the repeat, at roughly the
+  expected fragment length.
+
+Apart from the genotype (and `MotifComposition`, with `--output-motif-composition`), these pairs
+only show up in the images: `AlleleQualityMetrics`, `ConsensusSequences`, `FlankingVariants` and the
+RFC1 motif analysis ignore them. Because alleles are no longer cut off, `Depth` and the
+flank-normalized depths in `AlleleQualityMetrics` are relative to the full allele length. For a long
+expansion, the middle of its consensus sequence is mostly `N`. The genotype-quality model doesn't
+make predictions (`pOk` and so on) for the `RareRepeat` at these loci; another repeat at the same
+locus still gets them.
 
 ## Catalog field passthrough
 

@@ -64,7 +64,8 @@ void initializeLocusAnalyzerThread(
     BamletWriterPtr bamletWriter, std::vector<std::unique_ptr<LocusAnalyzer>>& locusAnalyzers,
     LocusInitThreadSharedData& locusInitThreadSharedData,
     std::vector<LocusThreadLocalData>& locusInitThreadLocalDataPool,
-    bool enableAlleleQualityMetrics, bool enableConsensusSequences, bool enableFlankingVariants)
+    bool enableAlleleQualityMetrics, bool enableConsensusSequences, bool enableFlankingVariants,
+    bool enableCompressedReadViz)
 {
     LocusThreadLocalData& locusThreadData(locusInitThreadLocalDataPool[threadIndex]);
     std::string locusId = "Unknown";
@@ -87,7 +88,7 @@ void initializeLocusAnalyzerThread(
             const auto& locusSpec(regionCatalog[locusIndex]);
             locusId = locusSpec.locusId();
 
-            locusAnalyzers[locusIndex].reset(new LocusAnalyzer(locusSpec, heuristicParams, bamletWriter, enableAlleleQualityMetrics, enableConsensusSequences, enableFlankingVariants));
+            locusAnalyzers[locusIndex].reset(new LocusAnalyzer(locusSpec, heuristicParams, bamletWriter, enableAlleleQualityMetrics, enableConsensusSequences, enableFlankingVariants, enableCompressedReadViz));
         }
     }
     catch (const std::exception& e)
@@ -114,7 +115,8 @@ void initializeLocusAnalyzerThread(
 
 std::vector<std::unique_ptr<LocusAnalyzer>> initializeLocusAnalyzers(
     const RegionCatalog& regionCatalog, const HeuristicParameters& heuristicParams, BamletWriterPtr bamletWriter,
-    const int threadCount, bool enableAlleleQualityMetrics, bool enableConsensusSequences, bool enableFlankingVariants)
+    const int threadCount, bool enableAlleleQualityMetrics, bool enableConsensusSequences, bool enableFlankingVariants,
+    bool enableCompressedReadViz)
 {
     assert(threadCount >= 1);
 
@@ -131,7 +133,7 @@ std::vector<std::unique_ptr<LocusAnalyzer>> initializeLocusAnalyzers(
             initializeLocusAnalyzerThread, threadIndex, std::cref(regionCatalog), std::cref(heuristicParams),
             bamletWriter, std::ref(locusAnalyzers), std::ref(locusInitThreadSharedData),
             std::ref(locusInitThreadLocalDataPool), enableAlleleQualityMetrics, enableConsensusSequences,
-            enableFlankingVariants);
+            enableFlankingVariants, enableCompressedReadViz);
     }
 
     joinWorkersAndRethrowFirstException(initThreads, locusInitThreadLocalDataPool);

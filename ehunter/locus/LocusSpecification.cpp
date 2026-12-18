@@ -106,6 +106,14 @@ bool LocusSpecification::requiresGenomeWideDepth() const
     return false;
 }
 
+bool LocusSpecification::usesOfftargetRegions() const
+{
+    return !offtargetReadExtractionRegions_.empty()
+        && std::any_of(variantSpecs_.begin(), variantSpecs_.end(), [](const VariantSpecification& variantSpec) {
+               return variantSpec.classification().subtype == VariantSubtype::kRareRepeat;
+           });
+}
+
 std::ostream& operator<<(std::ostream& out, const LocusDescription& locusDescription)
 {
 	out << "[" << locusDescription.locusId() << ": " << (locusDescription.locusContigIndex()+1) << ":" << locusDescription.locusAndFlanksStart() << "-" << locusDescription.locusAndFlanksEnd() << "]";

@@ -32,6 +32,7 @@
 
 #include "graphcore/Path.hh"
 
+#include "core/GenomicRegion.hh"
 #include "reviewer/Aligns.hh"
 #include "reviewer/Origin.hh"
 
@@ -39,6 +40,40 @@ namespace ehunter
 {
 namespace reviewer
 {
+
+/// A single read aligned to a clipped haplotype path, ready for rendering or serialization
+struct ClippedRead
+{
+    ClippedRead(
+        std::string read, GraphAlign align, GenomicRegion origin,
+        bool consistentWithMultipleHaplotypes, bool isReversed = false, bool isOfftarget = false)
+        : read(std::move(read))
+        , align(std::move(align))
+        , origin(origin)
+        , consistentWithMultipleHaplotypes(consistentWithMultipleHaplotypes)
+        , isReversed(isReversed)
+        , isOfftarget(isOfftarget)
+    {
+    }
+
+    std::string read;
+    GraphAlign align;
+    GenomicRegion origin;
+    bool consistentWithMultipleHaplotypes;
+    bool isReversed;
+    bool isOfftarget;  // Read of an off-target in-repeat read pair (Frag::isOfftargetIrrPair)
+};
+
+/// Fill color (light teal) of the matched bases of reads from off-target in-repeat read pairs
+constexpr const char* kOfftargetReadColor = "#9edae5";
+
+/// Extract reads assigned to haplotypes, drop flank-only reads, and clip haplotype flanks in place.
+std::list<ClippedRead> extractClippedReads(
+    std::vector<graphtools::Path>& paths,
+    const FragById& fragById,
+    const FragAssignment& fragAssignment,
+    const FragPathAlignsById& fragPathAlignsById,
+    int flankBasesToKeep = 50);
 
 /// Types of visual features in lane plots
 enum class FeatureType

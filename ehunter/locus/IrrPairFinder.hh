@@ -21,12 +21,27 @@
 
 #include <string>
 
+#include "graphalign/GraphAlignment.hh"
+#include "graphcore/Graph.hh"
+
 #include "core/WeightedPurityCalculator.hh"
 
 namespace ehunter
 {
 namespace locus
 {
+
+struct RepeatNodeAlignment
+{
+    graphtools::GraphAlignment align;
+    bool isReverseComplemented;  // Whether align is of the reverse complement of the read
+};
+
+/// Ungapped alignment of an in-repeat read (or its reverse complement, whichever fits better) to copies of a repeat
+/// node, starting at the motif rotation with the fewest mismatches; ties go to the forward strand and the earliest
+/// rotation. Bases are compared case-insensitively.
+RepeatNodeAlignment
+alignToRepeatNode(const graphtools::Graph& graph, graphtools::NodeId repeatNode, const std::string& read);
 
 class IrrPairFinder
 {

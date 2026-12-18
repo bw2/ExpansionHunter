@@ -63,7 +63,7 @@ public:
 
     LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParameters& params, BamletWriterPtr writer,
                   bool enableAlleleQualityMetrics = true, bool enableConsensusSequences = true,
-                  bool enableFlankingVariants = false);
+                  bool enableFlankingVariants = false, bool enableCompressedReadViz = true);
     ~LocusAnalyzer();
 
     const std::string& locusId() const { return locusSpec_.locusId(); }
@@ -96,6 +96,9 @@ private:
 
     // Whether to find variants in the locus flanks (controlled by --output-flanking-variants flag)
     bool enableFlankingVariants_;
+
+    // Whether to emit CompressedReadViz in JSON output (disabled by --disable-compressed-readviz-output)
+    bool enableCompressedReadViz_;
 
     // Read alignments are optionally buffered for custom additional analysis at certain loci
     std::shared_ptr<locus::AlignmentBuffer> alignmentBuffer_;

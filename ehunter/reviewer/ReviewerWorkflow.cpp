@@ -171,7 +171,7 @@ static FragById convertToFragById(const locus::AlignmentBuffer& buffer)
         ehunter::Read ehMate(mateId, alignedFrag.mateBases, mateIsReversed);
         ReadWithAlign mate(std::move(ehMate), alignedFrag.mateAlignment);
 
-        fragById.emplace(fragId, Frag(std::move(read), std::move(mate)));
+        fragById.emplace(fragId, Frag(std::move(read), std::move(mate), alignedFrag.isOfftargetIrrPair));
     }
     return fragById;
 }
@@ -242,6 +242,24 @@ std::optional<ReviewerContext> runReviewerWorkflow(
     }
     spdlog::debug("REViewer workflow: Generated {} candidate diplotypes", candidateDiplotypes.size());
 
+    // Haplotype paths at a locus that uses off-target regions keep the genotyped repeat size (getCandidateDiplotypes),
+    // which can be thousands of units. Projecting an off-target in-repeat read pair (scoring the diplotypes, then
+    // resolveByFragLen) enumerates every placement of both mates, so such pairs are set aside here and placed by
+    // placeInrepeatPairsByFragLen. They cannot tell candidate diplotypes apart: their mates lie on one repeat node,
+    // whose alleles every candidate shares.
+    FragById inrepeatFragById;
+    for (auto fragIt = fragById.begin(); fragIt != fragById.end();)
+    {
+        if (fragIt->second.isOfftargetIrrPair)
+        {
+            inrepeatFragById.insert(fragById.extract(fragIt++));
+        }
+        else
+        {
+            ++fragIt;
+        }
+    }
+
     // Score diplotypes by alignment support. A lone candidate, as at every single-repeat locus, gets an unused
     // placeholder score instead, since scoring it would project every fragment onto it only to rank it against nothing.
     const ScoredDiplotypes scoredDiplotypes = candidateDiplotypes.size() == 1
@@ -273,11 +291,26 @@ std::optional<ReviewerContext> runReviewerWorkflow(
 
     // Filter by fragment length
     auto fragPathAlignsById = resolveByFragLen(effectiveMeanFragLen, topDiplotype, pairPathAlignById);
-    spdlog::debug("REViewer workflow: Resolved {} fragment alignments", fragPathAlignsById.size());
 
     // Assign fragment origins (determines which alignment to use for each fragment)
     // This must happen before consensus building so consensus uses the same alignments as visualization
     auto fragAssignment = getBestFragAssignment(topDiplotype, fragPathAlignsById, rng);
+
+    // Place the in-repeat read pairs set aside above with a generator of their own, after the other fragments, so that
+    // they do not change which haplotype the other fragments are assigned to (and thus the allele quality metrics,
+    // which skip them). Each pair is assigned its first placement, the one placeInrepeatPairsByFragLen chose. They stay
+    // out of fragIdsPlacedOnOnePathByAlignmentScore, which only the flanking variant search reads, and they have no
+    // flank bases.
+    std::mt19937 inrepeatRng(14345);
+    auto inrepeatFragPathAlignsById
+        = placeInrepeatPairsByFragLen(effectiveMeanFragLen, topDiplotype, inrepeatFragById, inrepeatRng);
+    for (const auto& fragIdAndPlacements : inrepeatFragPathAlignsById)
+    {
+        fragAssignment.fragIds.push_back(fragIdAndPlacements.first);
+        fragAssignment.alignIndexByFrag.push_back(0);
+    }
+    fragPathAlignsById.merge(inrepeatFragPathAlignsById);
+    fragById.merge(inrepeatFragById);
     spdlog::debug("REViewer workflow: Assigned {} fragments", fragAssignment.fragIds.size());
 
     // Build consensus sequences from anchor reads using the same alignment selection as visualization.

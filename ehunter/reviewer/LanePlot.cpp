@@ -59,22 +59,6 @@ static bool overlaps(const Segment& first, const Segment& second)
     return leftBound <= rightBound;
 }
 
-struct ReadAlignOrigin
-{
-    ReadAlignOrigin(std::string read, GraphAlign align, GenomicRegion origin, bool consistentWithMultipleHaplotypes)
-        : read(std::move(read))
-        , align(std::move(align))
-        , origin(origin)
-        , consistentWithMultipleHaplotypes(consistentWithMultipleHaplotypes)
-    {
-    }
-
-    std::string read;
-    GraphAlign align;
-    GenomicRegion origin;
-    bool consistentWithMultipleHaplotypes;
-};
-
 static bool singlePath(const vector<FragPathAlign>& fragPathAligns)
 {
     optional<int> pathIndex;
@@ -94,10 +78,10 @@ static bool singlePath(const vector<FragPathAlign>& fragPathAligns)
     return true;
 }
 
-static list<ReadAlignOrigin> extractReadInfo(
+static list<ClippedRead> extractReadInfo(
     const FragAssignment& fragAssignment, const FragById& fragById, const FragPathAlignsById& fragPathAlignsById)
 {
-    list<ReadAlignOrigin> readInfo;
+    list<ClippedRead> readInfo;
     for (size_t fragIndex = 0; fragIndex != fragAssignment.fragIds.size(); ++fragIndex)
     {
         const auto& fragId = fragAssignment.fragIds[fragIndex];
@@ -108,15 +92,19 @@ static list<ReadAlignOrigin> extractReadInfo(
         const bool consistentWithMultiplePaths = !singlePath(fragPathAlignsById.at(fragId));
 
         GenomicRegion readRegion(fragAlign.readAlign.pathIndex, fragAlign.readAlign.begin, fragAlign.readAlign.end);
-        readInfo.emplace_back(frag.read.bases(), *fragAlign.readAlign.align, readRegion, consistentWithMultiplePaths);
+        readInfo.emplace_back(
+            frag.read.bases(), *fragAlign.readAlign.align, readRegion, consistentWithMultiplePaths,
+            frag.read.read.isReversed(), frag.isOfftargetIrrPair);
 
         GenomicRegion mateRegion(fragAlign.mateAlign.pathIndex, fragAlign.mateAlign.begin, fragAlign.mateAlign.end);
-        readInfo.emplace_back(frag.mate.bases(), *fragAlign.mateAlign.align, mateRegion, consistentWithMultiplePaths);
+        readInfo.emplace_back(
+            frag.mate.bases(), *fragAlign.mateAlign.align, mateRegion, consistentWithMultiplePaths,
+            frag.mate.read.isReversed(), frag.isOfftargetIrrPair);
     }
     return readInfo;
 }
 
-static void clipFlanks(vector<Path>& hapPaths, int flankBasesToKeep, list<ReadAlignOrigin>& infoByRead)
+static void clipFlanks(vector<Path>& hapPaths, int flankBasesToKeep, list<ClippedRead>& infoByRead)
 {
     const auto& graph = *hapPaths.front().graphRawPtr();
 
@@ -128,8 +116,10 @@ static void clipFlanks(vector<Path>& hapPaths, int flankBasesToKeep, list<ReadAl
         const int leftFlankLen = static_cast<int>(graph.nodeSeq(hapPath.firstNodeId()).length());
         const int rightFlankLen = static_cast<int>(graph.nodeSeq(hapPath.lastNodeId()).length());
 
-        const int clipRegionStart = leftFlankLen - flankBasesToKeep;
-        const int clipRegionEnd = static_cast<int>(hapPath.length()) - rightFlankLen + flankBasesToKeep;
+        const int leftClip = std::max(0, leftFlankLen - flankBasesToKeep);
+        const int rightClip = std::max(0, rightFlankLen - flankBasesToKeep);
+        const int clipRegionStart = leftClip;
+        const int clipRegionEnd = static_cast<int>(hapPath.length()) - rightClip;
 
         auto& origin = readInfoIt->origin;
         auto& align = readInfoIt->align;
@@ -161,7 +151,7 @@ static void clipFlanks(vector<Path>& hapPaths, int flankBasesToKeep, list<ReadAl
         const int hapIndex = origin.contigIndex();
         const auto& hapPath = hapPaths[hapIndex];
         const int leftFlankLen = static_cast<int>(graph.nodeSeq(hapPath.firstNodeId()).length());
-        const int clipRegionStart = leftFlankLen - flankBasesToKeep;
+        const int clipRegionStart = std::max(0, leftFlankLen - flankBasesToKeep);
 
         origin.setStart(origin.start() - clipRegionStart);
         origin.setEnd(origin.end() - clipRegionStart);
@@ -171,8 +161,8 @@ static void clipFlanks(vector<Path>& hapPaths, int flankBasesToKeep, list<ReadAl
     {
         const int leftFlankLen = static_cast<int>(graph.nodeSeq(hapPath.firstNodeId()).length());
         const int rightFlankLen = static_cast<int>(graph.nodeSeq(hapPath.lastNodeId()).length());
-        hapPath.shrinkStartBy(leftFlankLen - flankBasesToKeep);
-        hapPath.shrinkEndBy(rightFlankLen - flankBasesToKeep);
+        hapPath.shrinkStartBy(std::max(0, leftFlankLen - flankBasesToKeep));
+        hapPath.shrinkEndBy(std::max(0, rightFlankLen - flankBasesToKeep));
     }
 }
 
@@ -220,11 +210,9 @@ static string toUpperCase(const string& s)
     return result;
 }
 
-static optional<Feature>
-getFeature(const ColorPicker& colorPicker, NodeId node, const Operation& op, const string& ref, const string& query)
+static optional<Feature> getFeature(const string& fill, const Operation& op, const string& ref, const string& query)
 {
     optional<Feature> feature;
-    const string fill = colorPicker.getReadColor(node);
     const int opLength = static_cast<int>(op.length());
     const string atcg = "ATCG";
     if (op.type() == OperationType::kMatch)
@@ -270,7 +258,7 @@ getFeature(const ColorPicker& colorPicker, NodeId node, const Operation& op, con
     return feature;
 }
 
-static list<Segment> getSegments(int hapIndex, const list<ReadAlignOrigin>& infoByRead)
+static list<Segment> getSegments(int hapIndex, const list<ClippedRead>& infoByRead)
 {
     list<Segment> segments;
     if (infoByRead.empty())
@@ -319,7 +307,9 @@ static list<Segment> getSegments(int hapIndex, const list<ReadAlignOrigin>& info
             {
                 const auto& opRefSeq = opReadPieceIt->first;
                 const auto& opQuerySeq = opReadPieceIt->second;
-                auto feature = getFeature(colorPicker, node, operation, opRefSeq, opQuerySeq);
+                auto feature = getFeature(
+                    readInfo.isOfftarget ? kOfftargetReadColor : colorPicker.getReadColor(node), operation, opRefSeq,
+                    opQuerySeq);
                 if (feature)
                 {
                     features.push_back(*feature);
@@ -346,13 +336,13 @@ static list<Segment> trimSegments(const Path& hapPath, const list<Segment>& segm
         vector<Feature> trimmedFeatures;
         int segmentPos = segment.start;
         auto featureIter = segment.features.begin();
-        while (segmentPos + featureIter->length <= 0)
+        while (featureIter != segment.features.end() && segmentPos + featureIter->length <= 0)
         {
             segmentPos += featureIter->length;
             ++featureIter;
         }
 
-        if (segmentPos < 0)
+        if (featureIter != segment.features.end() && segmentPos < 0)
         {
             const int trimmedLen = featureIter->length + segmentPos;
             trimmedFeatures.emplace_back(featureIter->type, trimmedLen, featureIter->fill, featureIter->stroke);
@@ -491,7 +481,7 @@ static LanePlot getLanePlot(const Path& path, list<Segment>& hapSegments)
     return lanePlot;
 }
 
-static void removeFlankingReads(list<ReadAlignOrigin>& infoByRead)
+static void removeFlankingReads(list<ClippedRead>& infoByRead)
 {
     if (infoByRead.empty())
     {
@@ -519,13 +509,24 @@ static void removeFlankingReads(list<ReadAlignOrigin>& infoByRead)
     }
 }
 
+list<ClippedRead> extractClippedReads(
+    vector<Path>& paths, const FragById& fragById, const FragAssignment& fragAssignment,
+    const FragPathAlignsById& fragPathAlignsById, int flankBasesToKeep)
+{
+    auto infoByRead = extractReadInfo(fragAssignment, fragById, fragPathAlignsById);
+    removeFlankingReads(infoByRead);
+    if (!paths.empty())
+    {
+        clipFlanks(paths, flankBasesToKeep, infoByRead);
+    }
+    return infoByRead;
+}
+
 vector<LanePlot> generateBlueprint(
     vector<Path> paths, const FragById& fragById, const FragAssignment& fragAssignment,
     const FragPathAlignsById& fragPathAlignsById)
 {
-    auto infoByRead = extractReadInfo(fragAssignment, fragById, fragPathAlignsById);
-    removeFlankingReads(infoByRead);
-    clipFlanks(paths, 50, infoByRead);
+    auto infoByRead = extractClippedReads(paths, fragById, fragAssignment, fragPathAlignsById, 50);
     if (infoByRead.empty())
     {
         throw std::runtime_error("There are no read alignments in the target region");

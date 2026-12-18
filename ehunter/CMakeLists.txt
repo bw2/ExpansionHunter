@@ -341,6 +341,7 @@ add_executable(UnitTests
         tests/CatalogLoadingRFC1MotifAnalysisTest.cpp
         tests/StreamingOutputMergeTest.cpp
         tests/ClassifierOfAlignmentsToVariantTest.cpp
+        tests/CompressedReadVizTest.cpp
         tests/ConcurrentQueueTest.cpp
         tests/ConsensusSequenceTest.cpp
         tests/CountTableTest.cpp

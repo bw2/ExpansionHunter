@@ -133,6 +133,11 @@ public:
     // like every other locus and this predicate has no observable effect.
     bool requiresGenomeWideDepth() const;
 
+    // True for a locus that lists OfftargetRegions and has a RareRepeat variant: the only kind of locus whose
+    // genotype counts the in-repeat read pairs found in those regions (LocusAnalyzer::processOfftargetMates).
+    // REViewer draws such a locus's haplotype paths at the genotyped repeat size and shows those read pairs.
+    bool usesOfftargetRegions() const;
+
     bool useRFC1MotifAnalysis() const { return useRFC1MotifAnalysis_; }
 
     const std::vector<PlotReadVisualization>& plotConditions() const { return plotConditions_; }

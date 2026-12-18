@@ -289,6 +289,30 @@ TEST(GetCandidateDiplotypes, LargeRepeatSize_CappedByFragmentLength)
     EXPECT_LE(maxRepeatCount, meanFragLen);
 }
 
+TEST(GetCandidateDiplotypes, LocusUsingOfftargetRegions_RepeatKeepsGenotypedSize)
+{
+    Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CAG)*ATGTCG"));
+    LocusSpecification spec(
+        "TEST_LOCUS", ChromType::kAutosome, { GenomicRegion(0, 100, 200) }, graph, {}, GenotyperParameters(10), false,
+        {});
+    spec.addVariantSpecification(
+        "TEST_VARIANT", VariantClassification(VariantType::kRepeat, VariantSubtype::kRareRepeat),
+        GenomicRegion(0, 106, 106), { 1 }, boost::none);
+    spec.setOfftargetReadExtractionRegions({ GenomicRegion(1, 1000, 2000) });
+    ASSERT_TRUE(spec.usesOfftargetRegions());
+
+    const auto diplotypes = getCandidateDiplotypes(50, spec, createFindingsWithGenotype("TEST_VARIANT", 10, 500));
+
+    ASSERT_EQ(1u, diplotypes.size());
+    std::vector<long> repeatCounts;
+    for (const auto& path : diplotypes[0])
+    {
+        repeatCounts.push_back(std::count(path.nodeIds().begin(), path.nodeIds().end(), 1));
+    }
+    std::sort(repeatCounts.begin(), repeatCounts.end());
+    EXPECT_EQ((std::vector<long> { 10, 500 }), repeatCounts);
+}
+
 //
 // Tests for getCandidateDiplotypes with haploid genotype
 //

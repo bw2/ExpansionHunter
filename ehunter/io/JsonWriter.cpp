@@ -152,6 +152,10 @@ Json buildLocusRecord(
     {
         locusRecord["RepeatAllelePhasing"] = encodeRepeatAllelePhasing(*locusFindings.repeatAllelePhasing);
     }
+    if (locusFindings.compressedReadViz)
+    {
+        locusRecord["CompressedReadViz"] = *locusFindings.compressedReadViz;
+    }
     return locusRecord;
 }
 

@@ -23,11 +23,14 @@
 
 #include <algorithm>
 
+#include "graphutils/SequenceOperations.hh"
+
 #include "locus/AlleleQualityMetrics.hh"
 #include "locus/LocusAligner.hh"
 #include "locus/RFC1MotifAnalysis.hh"
 #include "locus/RepeatAnalyzer.hh"
 #include "locus/SmallVariantAnalyzer.hh"
+#include "reviewer/CompressedReadViz.hh"
 #include "reviewer/FlankingVariantsByAllele.hh"
 #include "reviewer/GenerateSvg.hh"
 #include "reviewer/LanePlot.hh"
@@ -89,18 +92,20 @@ static RepeatFindings* findOnlyRepeatFindings(const LocusSpecification& locusSpe
 
 LocusAnalyzer::LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParameters& params, BamletWriterPtr writer,
                              bool enableAlleleQualityMetrics, bool enableConsensusSequences,
-                             bool enableFlankingVariants)
+                             bool enableFlankingVariants, bool enableCompressedReadViz)
     : locusSpec_(std::move(locusSpec))
     , enableAlleleQualityMetrics_(enableAlleleQualityMetrics)
     , enableConsensusSequences_(enableConsensusSequences)
     , enableFlankingVariants_(enableFlankingVariants)
+    , enableCompressedReadViz_(enableCompressedReadViz)
     // Create buffer if requiresAlignmentBuffer() (RFC1, plot-all policy, or has plot conditions)
-    // or if allele quality metrics, consensus sequences or flanking variants are enabled (all run via the
-    // reviewer workflow, which needs the buffer). Keep these independent so e.g. --dont-output-quality-metrics
-    // does not also suppress consensus output. Loci with more than one repeat variant always get the
-    // buffer, since the reviewer workflow also decides how their repeat alleles pair onto haplotypes.
+    // or if allele quality metrics, consensus sequences, flanking variants or compressed read visualization
+    // are enabled (all run via the reviewer workflow, which needs the buffer). Keep these independent so e.g.
+    // --dont-output-quality-metrics does not suppress consensus or CompressedReadViz output. Loci with more
+    // than one repeat variant always get the buffer, since the reviewer workflow also decides how their
+    // repeat alleles pair onto haplotypes.
     , alignmentBuffer_((locusSpec_.requiresAlignmentBuffer() || enableAlleleQualityMetrics || enableConsensusSequences
-                        || enableFlankingVariants || hasMoreThanOneRepeatVariant(locusSpec_))
+                        || enableFlankingVariants || enableCompressedReadViz || hasMoreThanOneRepeatVariant(locusSpec_))
                        ? std::make_shared<locus::AlignmentBuffer>() : nullptr)
     , aligner_(locusSpec_.locusId(), &locusSpec_.regionGraph(), params, std::move(writer), alignmentBuffer_)
     , statsCalc_(locusSpec_.typeOfChromLocusLocatedOn(), locusSpec_.regionGraph())
@@ -226,6 +231,28 @@ void LocusAnalyzer::processOfftargetMates(const Read& read, const Read& mate)
             const string message = "Locus " + locusSpec_.locusId() + " must have exactly one rare motif";
             throw std::logic_error(message);
         }
+
+        // Buffer the pair so REViewer can show it. It has no position at the locus, so both mates are laid on the
+        // rare repeat's node alone, and REViewer places them inside the repeat. Read 1 goes in the read slot, as in
+        // LocusAligner::align.
+        if (alignmentBuffer_ && locusSpec_.usesOfftargetRegions())
+        {
+            const auto& variantSpecs = locusSpec_.variantSpecs();
+            const graphtools::NodeId repeatNode
+                = std::find_if(variantSpecs.begin(), variantSpecs.end(), [](const VariantSpecification& variantSpec) {
+                      return variantSpec.classification().subtype == VariantSubtype::kRareRepeat;
+                  })->nodes().front();
+            const bool isMateRead1 = mate.isFirstMate() && !read.isFirstMate();
+            const Read& read1 = isMateRead1 ? mate : read;
+            const Read& read2 = isMateRead1 ? read : mate;
+            RepeatNodeAlignment align1 = alignToRepeatNode(locusSpec_.regionGraph(), repeatNode, read1.sequence());
+            RepeatNodeAlignment align2 = alignToRepeatNode(locusSpec_.regionGraph(), repeatNode, read2.sequence());
+            alignmentBuffer_->tryInsertFragment({ read1.fragmentId(),
+                align1.isReverseComplemented ? graphtools::reverseComplement(read1.sequence()) : read1.sequence(),
+                std::move(align1.align), read1.isReversed() == align1.isReverseComplemented,
+                align2.isReverseComplemented ? graphtools::reverseComplement(read2.sequence()) : read2.sequence(),
+                std::move(align2.align), read2.isReversed() == align2.isReverseComplemented, true });
+        }
     }
 }
 
@@ -272,7 +299,8 @@ LocusFindings LocusAnalyzer::analyze(
     const bool phaseRepeatAlleles = hasMoreThanOneRepeatVariant(locusSpec_);
     const bool needsReviewer = alignmentBuffer_ &&
         (reviewer::shouldPlotReadVisualization(locusSpec_, locusFindings)
-         || ((enableAlleleQualityMetrics_ || enableConsensusSequences_ || enableFlankingVariants_ || phaseRepeatAlleles)
+         || ((enableAlleleQualityMetrics_ || enableConsensusSequences_ || enableFlankingVariants_
+              || enableCompressedReadViz_ || phaseRepeatAlleles)
              && alignmentBuffer_->getBuffer().size() > 0));
 
     // The reviewer workflow's path-construction step (getCandidateDiplotypes) throws if any of the
@@ -635,6 +663,21 @@ LocusFindings LocusAnalyzer::analyze(
                 spdlog::debug("Skipping flanking variants for locus {}: the reads can't be split by allele because "
                               "both alleles exceed the REViewer path length cap", locusSpec_.locusId());
             }
+        }
+    }
+
+    // Encode compact post-REViewer read visualization payload into JSON (default-on unless disabled)
+    if (enableCompressedReadViz_ && reviewerContext)
+    {
+        try
+        {
+            locusFindings.compressedReadViz = reviewer::encodeCompressedReadViz(
+                reviewerContext->paths, reviewerContext->fragById,
+                reviewerContext->fragAssignment, reviewerContext->fragPathAlignsById);
+        }
+        catch (const std::exception& e)
+        {
+            spdlog::debug("Failed to encode CompressedReadViz for locus {}: {}", locusSpec_.locusId(), e.what());
         }
     }
 

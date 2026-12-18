@@ -509,6 +509,12 @@ static AllAccumulators accumulateAllMetrics(
     for (size_t fragIndex = 0; fragIndex != fragAssignment.fragIds.size(); ++fragIndex)
     {
         const auto& fragId = fragAssignment.fragIds[fragIndex];
+        // Off-target in-repeat read pairs are drawn but kept out of the metrics, so that these depend only on the
+        // reads that aligned to the locus
+        if (fragById.at(fragId).isOfftargetIrrPair)
+        {
+            continue;
+        }
         const int alignIndex = fragAssignment.alignIndexByFrag[fragIndex];
         const auto& fragPathAlign = fragPathAlignsById.at(fragId)[alignIndex];
         const size_t hapIndex = static_cast<size_t>(fragPathAlign.readAlign.pathIndex);

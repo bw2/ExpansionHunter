@@ -746,8 +746,9 @@ std::optional<vector<AlleleFlankingVariants>> findFlankingVariantsByAllele(
         const int alignIndex = fragAssignment.alignIndexByFrag[fragIndex];
         const auto alignsIt = fragPathAlignsById.find(fragId);
         const auto fragIt = fragById.find(fragId);
-        if (alignsIt == fragPathAlignsById.end() || fragIt == fragById.end() || alignIndex < 0
-            || alignIndex >= static_cast<int>(alignsIt->second.size()))
+        // Off-target in-repeat read pairs are buffered only for REViewer images
+        if (alignsIt == fragPathAlignsById.end() || fragIt == fragById.end() || fragIt->second.isOfftargetIrrPair
+            || alignIndex < 0 || alignIndex >= static_cast<int>(alignsIt->second.size()))
         {
             continue;
         }

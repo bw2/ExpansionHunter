@@ -77,6 +77,10 @@ optional arguments.
   default, ExpansionHunter computes quality metrics (QD, strand bias, flank depth,
   etc.) for each allele and outputs them in the JSON file. Use this flag to skip
   this computation if the metrics are not needed.
+* `--disable-compressed-readviz-output` Disable the compact `CompressedReadViz`
+  read-visualization string in the JSON output. By default, ExpansionHunter emits
+  `CompressedReadViz` for every full-genotyped repeat locus (see
+  [Compressed read visualization](05_OutputJsonFiles.md#compressed-read-visualization)).
 * `--enable-bamlet-output` Output a BAM file containing realigned reads
   that overlap or are located in close proximity to each variant. The file is
   written to `<output-prefix>_realigned.bam`.

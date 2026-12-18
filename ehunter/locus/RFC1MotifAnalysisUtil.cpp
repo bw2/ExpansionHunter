@@ -54,7 +54,8 @@ std::vector<RFC1ReadAlignment> extractRFC1ReadAlignments(const locus::AlignmentB
 
         // Only extract the read (not mate) to match original RFC1 behavior.
         // The old AlignmentBuffer::testAndPushRead() only ever buffered the read side.
-        if (testRepeatMotifOverlap(fragment.readAlignment))
+        // Off-target in-repeat read pairs are buffered only for REViewer images.
+        if (!fragment.isOfftargetIrrPair && testRepeatMotifOverlap(fragment.readAlignment))
         {
             result.push_back(RFC1ReadAlignment {
                 fragment.readBases,

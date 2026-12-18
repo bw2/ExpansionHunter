@@ -220,7 +220,7 @@ LocusOutput genotypeLocusFull(const ProgramParameters& params, Reference& refere
         // std::move's its by-value parameter.
         out.analyzer = std::make_shared<LocusAnalyzer>(std::move(locusSpec), params.heuristics(), bamletWriter,
                                     params.enableAlleleQualityMetrics(), params.enableConsensusSequences(),
-                                    params.enableFlankingVariants());
+                                    params.enableFlankingVariants(), params.enableCompressedReadViz());
         // Route each cached read pair to the analyzer the same way seeking and streaming modes do via
         // AnalyzerFinder::query (sample/AnalyzerFinder.cpp). When the two ends are nearby but only ONE of
         // them is contained in the locus's target extraction region, that pair is processed single-ended,
@@ -354,7 +354,7 @@ LocusOutput genotypeLocusWithOfftargetRegions(const ProgramParameters& params, R
         std::vector<std::unique_ptr<LocusAnalyzer>> locusAnalyzers;
         locusAnalyzers.push_back(std::make_unique<LocusAnalyzer>(std::move(locusSpec), seekingModeHeuristics,
             bamletWriter, params.enableAlleleQualityMetrics(), params.enableConsensusSequences(),
-            params.enableFlankingVariants()));
+            params.enableFlankingVariants(), params.enableCompressedReadViz()));
         out.findings = genotypeLocusWithSeekingModeReads(
             params, locusAnalyzers, htsFileSeeker, mateExtractor, alignerSelector, reference, typicalReadLength);
         out.analyzer = std::move(locusAnalyzers.front());

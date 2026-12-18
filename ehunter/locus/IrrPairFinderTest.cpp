@@ -23,8 +23,38 @@
 
 #include "gmock/gmock.h"
 
+#include "graphalign/GraphAlignmentOperations.hh"
+
+#include "io/GraphBlueprint.hh"
+#include "io/RegionGraph.hh"
+
+using graphtools::decodeGraphAlignment;
 using namespace ehunter;
 using namespace locus;
+
+TEST(AligningToRepeatNode, ReadStartingInsideMotif_AlignedFromThatRotation)
+{
+    const graphtools::Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CGG)*ATGTCG"));
+    const RepeatNodeAlignment result = alignToRepeatNode(graph, 1, "GGCGGCGGC");
+    EXPECT_FALSE(result.isReverseComplemented);
+    EXPECT_EQ(decodeGraphAlignment(1, "1[2M]1[3M]1[3M]1[1M]", &graph), result.align);
+}
+
+TEST(AligningToRepeatNode, ReverseStrandRead_AlignedAsReverseComplement)
+{
+    const graphtools::Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CGG)*ATGTCG"));
+    const RepeatNodeAlignment result = alignToRepeatNode(graph, 1, "GCCGCCGCC");
+    EXPECT_TRUE(result.isReverseComplemented);
+    EXPECT_EQ(decodeGraphAlignment(1, "1[2M]1[3M]1[3M]1[1M]", &graph), result.align);
+}
+
+TEST(AligningToRepeatNode, ReadWithMismatchAndLowercaseBases_MismatchReported)
+{
+    const graphtools::Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(CGG)*ATGTCG"));
+    const RepeatNodeAlignment result = alignToRepeatNode(graph, 1, "cggCTGCGG");
+    EXPECT_FALSE(result.isReverseComplemented);
+    EXPECT_EQ(decodeGraphAlignment(0, "1[3M]1[1M1X1M]1[3M]", &graph), result.align);
+}
 
 TEST(CreatingIrrPairFinder, TypicalArguments_Created)
 {

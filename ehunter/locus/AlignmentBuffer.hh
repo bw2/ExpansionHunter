@@ -49,11 +49,18 @@ struct AlignedFragment
     std::string mateBases;
     graphtools::GraphAlignment mateAlignment;
     bool mateIsForwardStrand;
+
+    // True for an in-repeat read pair that did not align to the locus but was counted toward its rare repeat
+    // (LocusAnalyzer::processOfftargetMates). Its alignments place both mates on the repeat node only. REViewer
+    // draws such pairs; allele quality metrics, flanking variants and the RFC1 motif analysis skip them.
+    bool isOfftargetIrrPair = false;
 };
 
 /// \brief Buffer for paired-end fragment alignments at a single locus
 ///
-/// Stores fragments (read pairs) that have both mates successfully aligned to the locus graph.
+/// Stores fragments (read pairs) that have both mates successfully aligned to the locus graph, plus, at a locus that
+/// uses off-target regions, in-repeat read pairs laid on the repeat node for REViewer images only
+/// (AlignedFragment::isOfftargetIrrPair), which every other analysis must skip.
 /// This buffer supports:
 /// - REViewer SVG visualization (needs paired data for fragment length and phasing)
 /// - RFC1 motif analysis (uses read data only, via adapter)

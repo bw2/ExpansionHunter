@@ -65,6 +65,9 @@ struct LocusFindings
     std::unordered_map<std::string, std::unique_ptr<VariantFindings>> findingsForEachVariant;
     // Set only for loci with more than one repeat variant, when the REViewer step ran successfully
     std::optional<RepeatAllelePhasing> repeatAllelePhasing;
+    // Compact lossless post-REViewer read visualization payload (URL-safe Base64), emitted by default on
+    // full-genotyped repeat loci unless --disable-compressed-readviz-output is set.
+    std::optional<std::string> compressedReadViz;
 };
 
 using SampleFindings = std::vector<LocusFindings>;

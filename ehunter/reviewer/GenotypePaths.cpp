@@ -98,7 +98,8 @@ static vector<int> capLengths(int upperBound, const vector<int>& lengths)
 /// @return Sequences of nodes for each allele indexed by the range of nodes corresponding to the entire variant
 ///
 /// Assumption: Locus contains only STRs
-/// Detail: STR lengths are capped by fragment length (see implementation)
+/// Detail: STR lengths are capped by fragment length (see implementation), except at a locus whose genotype counts
+/// off-target in-repeat read pairs (LocusSpecification::usesOfftargetRegions), where they keep the genotyped size
 /// Example:
 ///  An STR corresponding to RE (CAG)* with genotype 3/4 corresponds to the
 ///  output {{1, 1}: {{1, 1, 1}, {1, 1, 1, 1}}
@@ -118,7 +119,10 @@ getGenotypeNodesByNodeRange(int meanFragLen, const LocusSpecification& locusSpec
         NodeVectors genotypeNodes;
 
         auto repeatLens = extractRepeatLengths(variantSpec.id(), findings);
-        repeatLens = capLengths(meanFragLen, repeatLens);
+        if (!locusSpec.usesOfftargetRegions())
+        {
+            repeatLens = capLengths(meanFragLen, repeatLens);
+        }
 
         genotypeNodes.reserve(repeatLens.size());
         for (int repeatLen : repeatLens)

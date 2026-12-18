@@ -81,6 +81,7 @@ struct UserParameters
     bool cacheMates = false;
     bool disableQualityMetrics = false;
     bool disableConsensusSequences = false;
+    bool disableCompressedReadViz = false;
     bool copyCatalogFields = false;
     bool skipHomRef = false;
     bool skipMissingGenotypes = false;
@@ -138,6 +139,7 @@ boost::optional<UserParameters> tryParsingUserParameters(int argc, char** argv)
         ("log-level", po::value<string>(&params.logLevel)->default_value("info"), "'trace', 'debug', 'info', 'warn', or 'error'")
         ("dont-output-quality-metrics", po::bool_switch(&params.disableQualityMetrics), "Disable per-allele quality metrics in JSON output")
         ("dont-output-consensus-sequences", po::bool_switch(&params.disableConsensusSequences), "Disable consensus allele sequences (ConsensusSequences and ConsensusSequencesReadSupport) in JSON output")
+        ("disable-compressed-readviz-output", po::bool_switch(&params.disableCompressedReadViz), "Disable compact read visualization strings (CompressedReadViz) in JSON output")
         ("enable-bamlet-output", po::bool_switch(&params.enableBamletOutput), "Enable bamlet output (BAM file of realigned reads)")
         ("genotyping-approach", po::value<string>(&params.genotypingApproach)->default_value("auto"), "In optimized-streaming mode, this selects which genotyper(s) run on each locus. 'auto': evaluates the read data at a locus and automatically decides whether to use the fast spanning-read heuristics to genotype the locus, or, if there's evidence of a larger expansion, whether to fall back on the original computationally-heavy ExpansionHunter genotyper which realigns reads to a graph. 'only-quick': tries to use fast heuristics for all loci, skipping those that cannot be genotyped using spanning reads. Mainly for benchmarking and debugging. 'only-full': disables the fast heuristic genotyper and uses the original ExpansionHunter genotyper on all loci (this mode was previously available as a separate --analysis-mode called 'low-mem-streaming'). RareRepeat loci that list OfftargetRegions are always genotyped using the same steps as in seeking mode.")
         ("max-depth", po::value<int>(&params.maxDepth)->default_value(150), "In optimized-streaming mode, cap the average base-level depth processed per locus (reads * read length / locus-window width) using reservoir sampling, to bound memory and runtime at pathological high-coverage loci (e.g. centromeric/satellite repeats). Not applied to RareRepeat loci that list OfftargetRegions, which are genotyped as in seeking mode. 0 disables the cap")
@@ -679,7 +681,8 @@ boost::optional<ProgramParameters> tryLoadingProgramParameters(int argc, char** 
         userParams.skipMissingGenotypes, decodeOptimizedStreamingGenotypingApproach(userParams.genotypingApproach),
         !userParams.disableConsensusSequences,
         userParams.maxDepth, userParams.outputGenotypeTiming, userParams.resume, userParams.abortAfterLoci,
-        decodeMotifCompositionMode(userParams.motifCompositionMode), userParams.outputFlankingVariants);
+        decodeMotifCompositionMode(userParams.motifCompositionMode), userParams.outputFlankingVariants,
+        !userParams.disableCompressedReadViz);
     programParameters.setGenotypeQualityModel(std::move(genotypeQualityModel));
     return programParameters;
 }

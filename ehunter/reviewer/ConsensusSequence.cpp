@@ -808,6 +808,11 @@ ConsensusResult buildConsensusFromAnchors(
     for (const auto& fragAlignsPair : fragPathAlignsById)
     {
         const std::string& fragId = fragAlignsPair.first;
+        // Off-target in-repeat read pairs are buffered only for REViewer images; their position is arbitrary
+        if (fragById.at(fragId).isOfftargetIrrPair)
+        {
+            continue;
+        }
 
         AnchorClassification classification;
 

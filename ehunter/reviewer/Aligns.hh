@@ -63,14 +63,16 @@ struct ReadWithAlign
 /// A paired-end fragment containing both reads (using ReadWithAlign wrapper)
 struct Frag
 {
-    Frag(ReadWithAlign read, ReadWithAlign mate)
+    Frag(ReadWithAlign read, ReadWithAlign mate, bool isOfftargetIrrPair = false)
         : read(std::move(read))
         , mate(std::move(mate))
+        , isOfftargetIrrPair(isOfftargetIrrPair)
     {
     }
 
     ReadWithAlign read;
     ReadWithAlign mate;
+    bool isOfftargetIrrPair;  // See locus::AlignedFragment::isOfftargetIrrPair
 };
 
 /// Map of fragments indexed by fragment ID

@@ -1,6 +1,7 @@
 target_sources(ExpansionHunterLib
     PRIVATE
     Aligns.hh Aligns.cpp
+    CompressedReadViz.hh CompressedReadViz.cpp
     ConsensusSequence.hh ConsensusSequence.cpp
     FlankingVariantsByAllele.hh FlankingVariantsByAllele.cpp
     FragLenFilter.hh FragLenFilter.cpp

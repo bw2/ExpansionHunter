@@ -25,12 +25,115 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 
 namespace ehunter
 {
 namespace reviewer
 {
+
+FragPathAlignsById placeInrepeatPairsByFragLen(
+    int meanFragLen, const Diplotype& paths, const FragById& inrepeatFragById, std::mt19937& rng)
+{
+    FragPathAlignsById fragPathAlignsById;
+    for (const auto& [fragId, frag] : inrepeatFragById)
+    {
+        const GraphAlign& readAlign = frag.read.align;
+        const GraphAlign& mateAlign = frag.mate.align;
+        const graphtools::NodeId repeatNode = readAlign.path().nodeIds().front();
+        const int motifLen = static_cast<int>(readAlign.path().graphRawPtr()->nodeSeq(repeatNode).length());
+        const int readUnits = static_cast<int>(readAlign.path().numNodes());
+        const int mateUnits = static_cast<int>(mateAlign.path().numNodes());
+        const int readStart = static_cast<int>(readAlign.path().startPosition());
+        const int mateStart = static_cast<int>(mateAlign.path().startPosition());
+        const int readEnd = readStart + static_cast<int>(readAlign.referenceLength());
+        const int mateLen = static_cast<int>(mateAlign.referenceLength());
+        const auto countRepeatUnits = [repeatNode](const GraphPath& path)
+        { return static_cast<int>(std::count(path.nodeIds().begin(), path.nodeIds().end(), repeatNode)); };
+
+        // The mate's start unit minus the read's start unit ("shift") determines the fragment length. Collect, for
+        // each path, the shifts whose fragment length is closest to meanFragLen across all paths.
+        int bestDeviation = std::numeric_limits<int>::max();
+        std::map<int, std::vector<int>> bestShiftsByPathIndex;
+        for (int pathIndex = 0; pathIndex != static_cast<int>(paths.size()); ++pathIndex)
+        {
+            const int pathUnits = countRepeatUnits(paths[pathIndex]);
+            if (pathUnits < std::max(readUnits, mateUnits))
+            {
+                continue;
+            }
+            for (int shift = readUnits - pathUnits; shift <= pathUnits - mateUnits; ++shift)
+            {
+                const int mateBegin = shift * motifLen + mateStart;
+                const int fragLen = std::max(readEnd, mateBegin + mateLen) - std::min(readStart, mateBegin);
+                const int deviation = std::abs(fragLen - meanFragLen);
+                if (deviation < bestDeviation)
+                {
+                    bestDeviation = deviation;
+                    bestShiftsByPathIndex.clear();
+                }
+                if (deviation == bestDeviation)
+                {
+                    bestShiftsByPathIndex[pathIndex].push_back(shift);
+                }
+            }
+        }
+
+        if (bestShiftsByPathIndex.empty())
+        {
+            continue;
+        }
+
+        // The read's start units, for a given shift, that keep both mates on the repeat
+        const auto firstAndLastReadIndex = [&](int pathUnits, int shift)
+        { return std::make_pair(std::max(0, -shift), std::min(pathUnits - readUnits, pathUnits - mateUnits - shift)); };
+
+        // Choose uniformly among all the best placements: a (path, shift, read start) combination
+        int numBestPlacements = 0;
+        for (const auto& [pathIndex, shifts] : bestShiftsByPathIndex)
+        {
+            for (int shift : shifts)
+            {
+                const auto [firstReadIndex, lastReadIndex] = firstAndLastReadIndex(countRepeatUnits(paths[pathIndex]), shift);
+                numBestPlacements += lastReadIndex - firstReadIndex + 1;
+            }
+        }
+        int chosenPlacement = std::uniform_int_distribution<int>(0, numBestPlacements - 1)(rng);
+
+        const auto readAlignPtr = std::make_shared<GraphAlign>(readAlign);
+        const auto mateAlignPtr = std::make_shared<GraphAlign>(mateAlign);
+        auto& placements = fragPathAlignsById[fragId];
+        for (const auto& [pathIndex, shifts] : bestShiftsByPathIndex)
+        {
+            const GraphPath& path = paths[pathIndex];
+            const int pathUnits = countRepeatUnits(path);
+            const int repeatStartIndex
+                = static_cast<int>(std::find(path.nodeIds().begin(), path.nodeIds().end(), repeatNode) - path.nodeIds().begin());
+            // The chosen placement if it is on this path, otherwise the path's first best placement
+            int shift = shifts.front();
+            int readIndex = firstAndLastReadIndex(pathUnits, shift).first;
+            bool isChosen = false;
+            for (int candidateShift : shifts)
+            {
+                const auto [firstReadIndex, lastReadIndex] = firstAndLastReadIndex(pathUnits, candidateShift);
+                if (0 <= chosenPlacement && chosenPlacement <= lastReadIndex - firstReadIndex)
+                {
+                    shift = candidateShift;
+                    readIndex = firstReadIndex + chosenPlacement;
+                    isChosen = true;
+                }
+                chosenPlacement -= lastReadIndex - firstReadIndex + 1;
+            }
+            const FragPathAlign placement(
+                ReadPathAlign(path, pathIndex, repeatStartIndex + readIndex, readAlignPtr),
+                ReadPathAlign(path, pathIndex, repeatStartIndex + readIndex + shift, mateAlignPtr));
+            placements.insert(isChosen ? placements.begin() : placements.end(), placement);
+        }
+    }
+
+    return fragPathAlignsById;
+}
 
 static int calcFragLen(const ReadPathAlign& readAlign, const ReadPathAlign& mateAlign)
 {

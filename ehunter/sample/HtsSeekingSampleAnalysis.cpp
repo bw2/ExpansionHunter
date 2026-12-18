@@ -357,7 +357,8 @@ void processLocus(
             auto analyzer(std::make_unique<LocusAnalyzer>(locusSpec, heuristicParams, alignmentWriter,
                                                           programParams.enableAlleleQualityMetrics(),
                                                           programParams.enableConsensusSequences(),
-                                                          programParams.enableFlankingVariants()));
+                                                          programParams.enableFlankingVariants(),
+                                                          programParams.enableCompressedReadViz()));
             locusAnalyzers.emplace_back(std::move(analyzer));
             sampleFindings[locusIndex] = genotypeLocusWithSeekingModeReads(programParams, locusAnalyzers,
                 htsFileSeeker, mateExtractor, alignerSelector, reference, typicalReadLength);
