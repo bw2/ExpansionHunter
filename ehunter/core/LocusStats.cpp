@@ -119,8 +119,12 @@ LocusStats LocusStatsCalculator::estimate(Sex sampleSex)
     }
 
     const int meanReadLength = boost::accumulators::mean(readLengthAccumulator_);
+    // Reads at least as long as the two flanks combined leave no start positions; report zero depth rather than
+    // dividing by zero or by a negative number
     const int numberOfStartPositions = leftFlankLength_ + rightFlankLength_ - meanReadLength;
-    const double depth = meanReadLength * (static_cast<double>(readCount) / numberOfStartPositions);
+    const double depth = (numberOfStartPositions > 0)
+        ? meanReadLength * (static_cast<double>(readCount) / numberOfStartPositions)
+        : 0.0;
 
     int meanFragLen = 0;
     const int fragCount = boost::accumulators::count(fragLengthAccumulator_);
@@ -313,7 +317,7 @@ LocusStats LocusStatsCalculatorFromReadAlignments::estimate(Sex sampleSex)
     // flank lengths less one read length (a read starting within meanReadLength of the far edge of the
     // right flank extends past the locus window and is never collected).
     //
-    // Unlike the graph-based calculator this guards the denominator: --region-extension-length small
+    // Like the graph-based calculator this guards the denominator: --region-extension-length small
     // relative to the read length (or a locus at the very start of a contig) would otherwise divide by
     // zero or by a negative number.
     const int64_t leftFlankLength = locusRegion_.start() - leftFlankStart_;

@@ -372,7 +372,7 @@ void assertValidity(const UserParameters& userParameters)
 
     if (userParameters.analysisMode == "optimized-streaming" and userParameters.sortCatalogBy != "position")
     {
-        throw std::invalid_argument("--sort-catalog-by position must be specified when --analysis-mode is set to '" + userParameters.analysisMode);
+        throw std::invalid_argument("--sort-catalog-by position must be specified when --analysis-mode is set to '" + userParameters.analysisMode + "'");
     }
 
     if (not isURL(userParameters.referencePath))

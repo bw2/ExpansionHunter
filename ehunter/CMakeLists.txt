@@ -388,6 +388,7 @@ add_executable(UnitTests
         tests/SoftclippingAlignerTest.cpp
         tests/StrAlignTest.cpp
         tests/StrGenotyperTest.cpp
+        tests/StringUtilsTest.cpp
         tests/UnitTests.cpp
         tests/VcfHeaderTest.cpp
         tests/WeightedPurityCalculatorTest.cpp

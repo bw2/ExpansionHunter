@@ -2,11 +2,11 @@
 
 
 std::string add_commas_at_thousands(std::string n) {
-    if (n.length() > 3) {
-        // Loop to insert commas for thousands separators in the string
-        for (int i = n.length() - 3; i > 0; i -= 3) {
-            n.insert(i, ",");
-        }
+    // Digits start after a leading minus sign, which must not be followed by a comma (-100, not -,100)
+    const int firstDigit = (!n.empty() && n[0] == '-') ? 1 : 0;
+    // Loop to insert commas for thousands separators in the string
+    for (int i = static_cast<int>(n.length()) - 3; i > firstDigit; i -= 3) {
+        n.insert(i, ",");
     }
 
     return n;

@@ -66,6 +66,21 @@ TEST(LocusStatsCalculator, TypicalReadLengths_StatsCalculated)
     ASSERT_EQ(LocusStats(AlleleCount::kTwo, 3, 0, 18), statsCalculator.estimate(Sex::kFemale));
 }
 
+TEST(LocusStatsCalculator, ReadsAtLeastAsLongAsBothFlanks_ZeroDepth)
+{
+    // Flanks are 5 + 8 = 13 bases, so reads of 13 or more bases leave no start positions; depth used to come out
+    // infinite (13-base reads) or negative (14-base reads)
+    graphtools::Graph graph = graphtools::makeStrGraph("TAATG", "CCG", "CCTTATTA");
+
+    LocusStatsCalculator calculatorFor13BaseReads(ChromType::kAutosome, graph);
+    calculatorFor13BaseReads.recordReadLen(decodeGraphAlignment(0, "0[5M]1[3M]1[3M]2[2M]", &graph));
+    ASSERT_EQ(LocusStats(AlleleCount::kTwo, 13, 0, 0.0), calculatorFor13BaseReads.estimate(Sex::kFemale));
+
+    LocusStatsCalculator calculatorFor14BaseReads(ChromType::kAutosome, graph);
+    calculatorFor14BaseReads.recordReadLen(decodeGraphAlignment(0, "0[5M]1[3M]1[3M]2[3M]", &graph));
+    ASSERT_EQ(LocusStats(AlleleCount::kTwo, 14, 0, 0.0), calculatorFor14BaseReads.estimate(Sex::kFemale));
+}
+
 // -- LocusStatsCalculatorFromReadAlignments (the optimized-streaming fast path) ------------------------
 //
 // Its depth is deliberately the same quantity LocusStatsCalculator reports: coverage of the two reference

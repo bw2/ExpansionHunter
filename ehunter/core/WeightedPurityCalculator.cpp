@@ -118,8 +118,9 @@ const std::array<std::array<double, kMaxQueryBaseCode + 1>, kMaxReferenceBaseCod
 
 static inline double scoreBases(char referenceBase, char queryBase)
 {
-    return kReferenceQueryCodeScoreLookupTable[kReferenceBaseEncodingTable[referenceBase]]
-                                              [kQueryBaseEncodingTable[queryBase]];
+    // char is signed on x86-64, so index through unsigned char: a byte >= 128 would otherwise be a negative index
+    return kReferenceQueryCodeScoreLookupTable[kReferenceBaseEncodingTable[static_cast<unsigned char>(referenceBase)]]
+                                              [kQueryBaseEncodingTable[static_cast<unsigned char>(queryBase)]];
 }
 }
 

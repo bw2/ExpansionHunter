@@ -94,6 +94,22 @@ TEST(RFC1MotifAnalysisTests, FindUsableBaseRange_Test)
     }
 }
 
+TEST(RFC1MotifAnalysisTests, FindUsableBaseRange_ReadShorterThanQualityWindow_ReturnsNone)
+{
+    // A read shorter than the 10-base quality window has no high-quality window in either orientation
+    for (const size_t readSize : { 0, 1, 9 })
+    {
+        const std::vector<uint8_t> binaryQuals(readSize, 1);
+        EXPECT_FALSE(findUsableReadBaseRange(binaryQuals, false)) << "readSize=" << readSize;
+        EXPECT_FALSE(findUsableReadBaseRange(binaryQuals, true)) << "readSize=" << readSize;
+    }
+
+    // A read exactly one window long is usable end to end
+    const std::vector<uint8_t> binaryQuals(10, 1);
+    EXPECT_EQ(std::make_pair(0u, 9u), *findUsableReadBaseRange(binaryQuals, false));
+    EXPECT_EQ(std::make_pair(0u, 9u), *findUsableReadBaseRange(binaryQuals, true));
+}
+
 // Tests for extractRFC1ReadAlignments
 //
 // Creates a graph with regex "TAAT(CCG)*CCTT" where:

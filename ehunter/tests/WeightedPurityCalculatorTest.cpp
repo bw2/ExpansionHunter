@@ -69,3 +69,16 @@ TEST(CalculatingWeightedPurityScore, MeetsMinPurityMatchesScore)
         EXPECT_FALSE(wpCalculator.meetsMinPurity("", 0, 0.0));
     }
 }
+
+TEST(CalculatingWeightedPurityScore, NonAsciiQueryBytes_ScoredAsMismatches)
+{
+    // Bytes >= 128 are negative as a signed char; they must score like any other non-ACGT base (N)
+    WeightedPurityCalculator wpCalculator("CAG");
+    const string withN = "CAGCAGNAGCAGCAGCAG";
+    string withNonAscii = withN;
+    withNonAscii[6] = static_cast<char>(0xC3);
+    EXPECT_DOUBLE_EQ(wpCalculator.score(withN), wpCalculator.score(withNonAscii));
+    EXPECT_EQ(
+        wpCalculator.meetsMinPurity(withN.data(), withN.size(), 0.9),
+        wpCalculator.meetsMinPurity(withNonAscii.data(), withNonAscii.size(), 0.9));
+}

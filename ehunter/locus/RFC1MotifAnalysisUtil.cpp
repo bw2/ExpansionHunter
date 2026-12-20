@@ -90,7 +90,12 @@ boost::optional<unsigned> findLastUsableReadCycle(const std::vector<uint8_t>& bi
     const unsigned minQsum(10);
 
     const unsigned readSize(binaryQuals.size());
-    assert(readSize >= qualWinSize);
+    // A read shorter than one window has no high-quality window. Without this check, readSize - (qualWinSize - 1)
+    // below would wrap around and the loop would read past the end of binaryQuals.
+    if (readSize < qualWinSize)
+    {
+        return {};
+    }
     const unsigned maxCycleIndex(readSize - (qualWinSize - 1));
     unsigned cycleIndex(0);
     for (; cycleIndex < maxCycleIndex; ++cycleIndex)
