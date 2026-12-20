@@ -484,9 +484,11 @@
             if (typeof rec.CompressedReadVizWithOfftargetReads === 'string') {
               loadedLoci.push({
                 locusId: locusId + '.with_offtarget_reads',
+                // The other repeats of the locus are drawn at their regular genotypes
                 genotype: Object.values(variants)
-                  .filter((v) => v && v.GenotypeWithOfftargetReads != null)
-                  .map((v) => String(v.GenotypeWithOfftargetReads))
+                  .map((v) => v && (v.GenotypeWithOfftargetReads ?? v.Genotype))
+                  .filter((genotype) => genotype != null)
+                  .map(String)
                   .join(', '),
                 coverage: rec.Coverage,
                 viz: rec.CompressedReadVizWithOfftargetReads,

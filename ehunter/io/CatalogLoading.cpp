@@ -308,35 +308,63 @@ bool decodeIsInsidePseudoautosomalRegion(const Json& locusJson, const string& lo
     return field->get<bool>();
 }
 
-// Off-target region discovery adds a second genotype for a single repeat. A locus that lists OfftargetRegions is left
-// out so the two kinds of off-target regions don't mix: at a RareRepeat, the fixed regions already count toward the
-// regular genotype.
-static bool canDiscoverOfftargetRegions(const Json& locusJson, const std::vector<VariantTypeFromUser>& variantTypes)
+// Off-target region discovery adds a second genotype for one Repeat variant of a locus. A locus with a RareRepeat or
+// that lists OfftargetRegions is left out so the two kinds of off-target regions don't mix: at a RareRepeat, the fixed
+// regions already count toward the regular genotype.
+static bool canDiscoverOfftargetRegions(
+    const Json& locusJson, const std::vector<VariantTypeFromUser>& variantTypes, size_t variantIndex)
 {
-    return variantTypes.size() == 1 && variantTypes.front() == VariantTypeFromUser::kCommonRepeat
+    return variantTypes[variantIndex] == VariantTypeFromUser::kCommonRepeat
+        && std::find(variantTypes.begin(), variantTypes.end(), VariantTypeFromUser::kRareRepeat) == variantTypes.end()
         && !checkIfFieldExists(locusJson, "OfftargetRegions");
 }
 
-bool decodeDiscoverOfftargetRegions(
+std::optional<size_t> decodeDiscoverOfftargetRegions(
     const Json& locusJson, const string& locusId, const std::vector<VariantTypeFromUser>& variantTypes)
 {
     const auto field = locusJson.find("DiscoverOfftargetRegions");
-    if (field == locusJson.end())
+    if (field == locusJson.end() || (field->is_boolean() && !field->get<bool>()))
     {
-        return false;
+        return std::nullopt;
     }
-    if (!field->is_boolean())
+    if (field->is_boolean())
     {
-        throw std::runtime_error(
-            "DiscoverOfftargetRegions of locus " + locusId + " must be true or false, not " + field->dump());
+        if (variantTypes.size() != 1 || !canDiscoverOfftargetRegions(locusJson, variantTypes, 0))
+        {
+            throw std::runtime_error("Locus " + locusId + " has \"DiscoverOfftargetRegions\": true, but only a locus "
+                "with a single variant of type Repeat and no OfftargetRegions can have it. A locus with several "
+                "variants can list one true or false per variant instead");
+        }
+        return 0;
     }
-    if (field->get<bool>() && !canDiscoverOfftargetRegions(locusJson, variantTypes))
+    if (!field->is_array() || field->size() != variantTypes.size()
+        || !std::all_of(field->begin(), field->end(), [](const Json& value) { return value.is_boolean(); }))
     {
-        throw std::runtime_error(
-            "Locus " + locusId + " has \"DiscoverOfftargetRegions\": true, but only a locus with a single variant of "
-            "type Repeat and no OfftargetRegions can have it");
+        throw std::runtime_error("DiscoverOfftargetRegions of locus " + locusId
+            + " must be true, false, or a list of one true or false per variant, not " + field->dump());
     }
-    return field->get<bool>();
+    std::optional<size_t> variantIndex;
+    for (size_t index = 0; index != field->size(); ++index)
+    {
+        if (!(*field)[index].get<bool>())
+        {
+            continue;
+        }
+        if (variantIndex)
+        {
+            throw std::runtime_error(
+                "DiscoverOfftargetRegions of locus " + locusId + " can be true for only one variant");
+        }
+        // LocusDescription keeps the index in one byte
+        if (!canDiscoverOfftargetRegions(locusJson, variantTypes, index) || index > UINT8_MAX)
+        {
+            throw std::runtime_error("DiscoverOfftargetRegions of locus " + locusId + " is true for variant "
+                + std::to_string(index + 1) + ", but only a Repeat variant (one of the first 256) at a locus with no "
+                "RareRepeat and no OfftargetRegions can have it");
+        }
+        variantIndex = index;
+    }
+    return variantIndex;
 }
 
 /// \brief Translate a single locus from the catalog file json structure into an intermediate locus configuration
@@ -451,10 +479,19 @@ static LocusDescription loadLocusDescription(
 
     std::vector<std::string> knownMotifs = decodeKnownMotifs(locusJson, locusId);
 
-    // The catalog field is validated even when --disable-offtarget-discovery overrides it
-    const bool discoverOfftargetRegions = decodeDiscoverOfftargetRegions(locusJson, locusId, variantTypesFromUser)
-        ? !params.disableOfftargetDiscovery()
-        : params.discoverOfftargetRegions() && canDiscoverOfftargetRegions(locusJson, variantTypesFromUser);
+    // The catalog field is validated even when --disable-offtarget-discovery overrides it. --discover-offtarget-regions
+    // adds discovery only at loci with a single variant, since it can't tell which of several repeats to use.
+    std::optional<size_t> offtargetDiscoveryVariantIndex
+        = decodeDiscoverOfftargetRegions(locusJson, locusId, variantTypesFromUser);
+    if (params.disableOfftargetDiscovery())
+    {
+        offtargetDiscoveryVariantIndex.reset();
+    }
+    else if (!offtargetDiscoveryVariantIndex && params.discoverOfftargetRegions() && variantTypesFromUser.size() == 1
+        && canDiscoverOfftargetRegions(locusJson, variantTypesFromUser, 0))
+    {
+        offtargetDiscoveryVariantIndex = 0;
+    }
 
     // Define known fields that ExpansionHunter processes
     static const std::set<std::string> knownFields = {
@@ -513,7 +550,7 @@ static LocusDescription loadLocusDescription(
         plotConditions,
         extraFields,
         knownMotifs,
-        discoverOfftargetRegions
+        offtargetDiscoveryVariantIndex
     );
 }
 

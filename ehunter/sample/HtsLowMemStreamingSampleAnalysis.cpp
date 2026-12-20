@@ -230,7 +230,7 @@ LocusOutput genotypeLocusFull(const ProgramParameters& params, Reference& refere
         LocusSpecification locusSpec = decodeLocusSpecification(locusDescription, reference, params.heuristics(), true);
         applyPlotPolicyFromCommandLine(params, locusSpec);
         // No readers means discovery does not run here (see above), so the analyzer does not collect for it
-        if (!indexSeeker) { locusSpec.setDiscoverOfftargetRegions(false); }
+        if (!indexSeeker) { locusSpec.setOfftargetDiscoveryVariantIndex(std::nullopt); }
 
         // analyze the read data
         //

@@ -84,7 +84,7 @@ TEST(CreatingLocusAnalyzer, LocusWithOfftargetRegionDiscoveryGetsASeparateInrepe
 {
     // A regular irrPairFinder() would make the regular genotype count in-repeat pairs that do not align to the locus
     auto locusSpec = buildStrSpec("ATTCGA(C)*ATGTCG");
-    locusSpec.setDiscoverOfftargetRegions(true);
+    locusSpec.setOfftargetDiscoveryVariantIndex(0);
     HeuristicParameters heuristicParams(1000, 10, 20, true, AlignerType::DAG_ALIGNER, 4, 1, 5, 4, 1);
     LocusAnalyzer locusAnalyzer(locusSpec, heuristicParams, std::make_shared<BamletWriter>());
     EXPECT_FALSE(locusAnalyzer.irrPairFinder());
@@ -114,7 +114,7 @@ TEST(CreatingLocusAnalyzer, InrepeatReadPairThatDoesNotAlignCountsOnlyAtALocusWi
     for (bool discoverOfftargetRegions : { false, true })
     {
         auto locusSpec = buildStrSpec("ATTCGA(C)*ATGTCG");
-        locusSpec.setDiscoverOfftargetRegions(discoverOfftargetRegions);
+        locusSpec.setOfftargetDiscoveryVariantIndex(discoverOfftargetRegions ? std::optional<size_t>(0) : std::nullopt);
         LocusAnalyzer locusAnalyzer(locusSpec, heuristicParams, std::make_shared<BamletWriter>());
         Read read(ReadId("read", MateNumber::kFirstMate), "CCCCCCCCCC", true);
         Read mate(ReadId("read", MateNumber::kSecondMate), "CCCCCCCCCC", false);
@@ -132,6 +132,36 @@ TEST(CreatingLocusAnalyzer, InrepeatReadPairThatDoesNotAlignCountsOnlyAtALocusWi
     }
 }
 
+TEST(CreatingLocusAnalyzer, AtALocusWithTwoRepeatsOnlyTheRepeatWithDiscoveryCountsOfftargetReadPairs)
+{
+    auto locusSpec = buildStrSpec("ATTCGA(C)*(AG)*ATGTCG");
+    locusSpec.addVariantSpecification("repeat2", VariantClassification(VariantType::kRepeat,
+        VariantSubtype::kCommonRepeat), GenomicRegion(1, 2, 3), { 2 }, 2);
+    locusSpec.setOfftargetDiscoveryVariantIndex(1);
+    HeuristicParameters heuristicParams(1000, 10, 20, true, AlignerType::DAG_ALIGNER, 4, 1, 5, 4, 1);
+    graphtools::AlignerSelector selector(heuristicParams.alignerType());
+    LocusAnalyzer locusAnalyzer(locusSpec, heuristicParams, std::make_shared<BamletWriter>());
+    ASSERT_TRUE(locusAnalyzer.offtargetDiscoveryIrrPairFinder());
+    EXPECT_EQ(locusAnalyzer.offtargetDiscoveryIrrPairFinder()->targetMotif(), "AG");
+
+    // An in-repeat pair of each repeat placed at the locus, whose reads don't align: only the second repeat's counts
+    for (const std::string sequence : { "CCCCCCCCCC", "AGAGAGAGAG" })
+    {
+        Read read(ReadId(sequence, MateNumber::kFirstMate), sequence, true);
+        Read mate(ReadId(sequence, MateNumber::kSecondMate), sequence, false);
+        locusAnalyzer.processMates(read, &mate, RegionType::kTarget, selector);
+    }
+    const Read read(ReadId("pair", MateNumber::kFirstMate), "AGAGAGAGAG", false);
+    const Read mate(ReadId("pair", MateNumber::kSecondMate), "AGAGAGAGAG", true);
+    locusAnalyzer.setDiscoveredOfftargetReadPairs(vector<std::pair<Read, Read>>(7, { read, mate }));
+    LocusFindings locusFindings = locusAnalyzer.analyze(Sex::kFemale, boost::none);
+    const auto* firstRepeatFindings = dynamic_cast<RepeatFindings*>(locusFindings.findingsForEachVariant["repeat"].get());
+    const auto* secondRepeatFindings
+        = dynamic_cast<RepeatFindings*>(locusFindings.findingsForEachVariant["repeat2"].get());
+    EXPECT_EQ(firstRepeatFindings->countOfDiscoveredOfftargetReadPairs(), boost::none);
+    EXPECT_EQ(secondRepeatFindings->countOfDiscoveredOfftargetReadPairs(), 8);
+}
+
 // Analyzes GCTAGCATTCGA(C)*ATGTCGTACGAT, with off-target region discovery, from two pairs of 20 bp reads spanning the
 // repeat with 2 and 3 units and, if `addLongInrepeatRead`, a pair with a read made of 20 units (its mate anchors it
 // with 12 flank bases, as a pair needs 10 outside the repeat), which lets the genotype with off-target reads add the
@@ -139,7 +169,7 @@ TEST(CreatingLocusAnalyzer, InrepeatReadPairThatDoesNotAlignCountsOnlyAtALocusWi
 static LocusFindings analyzeLocusWithDiscoveredPairs(bool addLongInrepeatRead, int numDiscoveredPairs)
 {
     auto locusSpec = buildStrSpec("GCTAGCATTCGA(C)*ATGTCGTACGAT");
-    locusSpec.setDiscoverOfftargetRegions(true);
+    locusSpec.setOfftargetDiscoveryVariantIndex(0);
     HeuristicParameters heuristicParams(1000, 10, 20, true, AlignerType::DAG_ALIGNER, 4, 1, 5, 4, 1);
     graphtools::AlignerSelector selector(heuristicParams.alignerType());
     LocusAnalyzer locusAnalyzer(locusSpec, heuristicParams, std::make_shared<BamletWriter>());

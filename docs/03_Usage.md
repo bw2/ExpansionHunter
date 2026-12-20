@@ -47,7 +47,8 @@ optional arguments.
    to search for informative reads. Set to 1000 by default.
 * `--discover-offtarget-regions` Turns on off-target region discovery, which adds `GenotypeWithOfftargetReads` (and,
    where it differs from `Genotype`, read visualizations of it) to the output, at every locus with a single `Repeat` variant and no `OfftargetRegions`, as if its catalog record had
-   `"DiscoverOfftargetRegions": true`. `--disable-offtarget-discovery` turns it off at every locus, overriding the
+   `"DiscoverOfftargetRegions": true`. A locus with several repeats gets discovery only from a
+   `DiscoverOfftargetRegions` list in its catalog record. `--disable-offtarget-discovery` turns it off at every locus, overriding the
    catalog. The two options are mutually exclusive. Discovery is not supported in `streaming` mode, and in
    `optimized-streaming` mode it runs only at loci genotyped by the full genotyper (every locus under
    `--genotyping-approach only-full`) whose reads were not reservoir-sampled (`--max-depth`). See

@@ -139,11 +139,13 @@ public:
     bool usesOfftargetRegions() const;
 
     // Whether off-target regions are found for each sample and a second genotype is computed with the in-repeat read
-    // pairs found there (see LocusDescription::discoverOfftargetRegions)
-    bool discoverOfftargetRegions() const { return discoverOfftargetRegions_; }
-    void setDiscoverOfftargetRegions(bool discoverOfftargetRegions)
+    // pairs found there, and for which repeat: the index of that variant in variantSpecs() (see
+    // LocusDescription::offtargetDiscoveryVariantIndex)
+    bool discoverOfftargetRegions() const { return offtargetDiscoveryVariantIndex_.has_value(); }
+    const std::optional<size_t>& offtargetDiscoveryVariantIndex() const { return offtargetDiscoveryVariantIndex_; }
+    void setOfftargetDiscoveryVariantIndex(std::optional<size_t> variantIndex)
     {
-        discoverOfftargetRegions_ = discoverOfftargetRegions;
+        offtargetDiscoveryVariantIndex_ = variantIndex;
     }
 
     bool useRFC1MotifAnalysis() const { return useRFC1MotifAnalysis_; }
@@ -175,7 +177,7 @@ private:
     char referenceBaseBeforeRightFlank_ = 'N';
     GenotyperParameters parameters_;
     bool useRFC1MotifAnalysis_;
-    bool discoverOfftargetRegions_ = false;
+    std::optional<size_t> offtargetDiscoveryVariantIndex_;
     std::vector<PlotReadVisualization> plotConditions_;
     PlotPolicy plotPolicy_ = PlotPolicy::kConditional;
     std::optional<nlohmann::json> extraFields_;
@@ -210,7 +212,7 @@ public:
         std::vector<PlotReadVisualization> plotConditions = {},
         std::optional<nlohmann::json> extraFields = std::nullopt,
         std::vector<std::string> knownMotifs = {},
-        bool discoverOfftargetRegions = false
+        std::optional<size_t> offtargetDiscoveryVariantIndex = std::nullopt
     );
 
     LocusDescription(const LocusDescription& other);
@@ -230,8 +232,13 @@ public:
     int64_t locusWithoutFlanksEnd() const { return locusWithoutFlanksEnd_; }
     bool useRFC1MotifAnalysis() const { return (flags_ & kUseRFC1MotifAnalysis) != 0; }
     // The catalog's "DiscoverOfftargetRegions" field, after --discover-offtarget-regions and
-    // --disable-offtarget-discovery are applied (see io/CatalogLoading.hh)
+    // --disable-offtarget-discovery are applied (see io/CatalogLoading.hh): the index, among the locus's variants, of the
+    // repeat that off-target region discovery runs for, if it runs at the locus
     bool discoverOfftargetRegions() const { return (flags_ & kDiscoverOfftargetRegions) != 0; }
+    std::optional<size_t> offtargetDiscoveryVariantIndex() const
+    {
+        return discoverOfftargetRegions() ? std::optional<size_t>(offtargetDiscoveryVariantIndex_) : std::nullopt;
+    }
 
     size_t numReferenceRegions() const;
     GenomicRegion referenceRegion(size_t index) const;
@@ -283,6 +290,9 @@ private:
     uint8_t chromType_;
     uint8_t singleVariantType_;
     uint8_t flags_;
+    // Set only with kDiscoverOfftargetRegions; one byte fits in the padding before extended_ (catalog loading allows
+    // discovery only for one of a locus's first 256 variants)
+    uint8_t offtargetDiscoveryVariantIndex_;
     std::unique_ptr<ExtendedFields> extended_;
 };
 

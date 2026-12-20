@@ -340,7 +340,7 @@ int main(int argc, char** argv)
                              "GenotypeWithOfftargetReads. Use seeking or optimized-streaming mode for it");
                 for (auto& locusSpec : regionCatalog)
                 {
-                    locusSpec.setDiscoverOfftargetRegions(false);
+                    locusSpec.setOfftargetDiscoveryVariantIndex(std::nullopt);
                 }
             }
             sampleFindings = htsStreamingSampleAnalysis(params, heuristicParams, regionCatalog, bamletWriter);

@@ -666,10 +666,11 @@ at these loci; another repeat at the same locus still gets them.
 
 ## Off-target region discovery
 
-At a locus with `"DiscoverOfftargetRegions": true` in the catalog, or at every locus with a single `Repeat` variant
-and no `OfftargetRegions` under `--discover-offtarget-regions`, ExpansionHunter finds, in each sample, the regions where
-in-repeat reads from a long expansion at the locus aligned elsewhere in the genome (see
-[Variant catalog files](04_VariantCatalogFiles.md)). It then adds three fields to the repeat's record:
+At a locus with `"DiscoverOfftargetRegions": true` in the catalog (or `true` for one of its repeats, in a list), or at
+every locus with a single `Repeat` variant and no `OfftargetRegions` under `--discover-offtarget-regions`,
+ExpansionHunter finds, in each sample, the regions where in-repeat reads from a long expansion at the locus aligned
+elsewhere in the genome (see [Variant catalog files](04_VariantCatalogFiles.md)). It then adds three fields to the
+record of that repeat:
 
 * `CountOfOfftargetReadPairs` The number of read pairs found in those regions whose reads are both in-repeat
   reads, plus the in-repeat read pairs placed at the locus itself whose reads don't align to it, since they have no
@@ -683,9 +684,10 @@ in-repeat reads from a long expansion at the locus aligned elsewhere in the geno
   read pairs from deep inside a long allele aren't counted.
 * `GenotypeConfidenceIntervalWithOfftargetReads` Its confidence interval.
 
-Where `GenotypeWithOfftargetReads` differs from `Genotype`, the read visualizations also come in a second version,
-which draws the haplotypes at the sizes of `GenotypeWithOfftargetReads` and shows the read pairs it adds, in light
-teal, as at [loci that use off-target regions](#loci-that-use-off-target-regions):
+Where `GenotypeWithOfftargetReads` differs from `Genotype`, the read visualizations also come in a second version
+(except at loci with a `SmallVariant`, which get no read visualizations), which draws the haplotypes at the sizes of `GenotypeWithOfftargetReads` (and of `Genotype` for any other repeat at the
+locus) and shows the read pairs it adds, in light teal, as at
+[loci that use off-target regions](#loci-that-use-off-target-regions):
 `CompressedReadVizWithOfftargetReads` (unless `--disable-compressed-readviz-output` is passed), and the image
 `<output-prefix>.<LocusId>.with_offtarget_reads.svg` when the locus's `PlotReadVisualization` conditions hold for
 either genotype (or under `--plot-all`).

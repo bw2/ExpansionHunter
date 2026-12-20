@@ -264,22 +264,23 @@ vector<GenomicRegion> findDiscoverySeeds(
     return seeds;
 }
 
-// The rate of mapped read starts per base in the `flankLength` bases on each side of the repeat, from the locus's reads
+// The rate of mapped read starts per base in the `flankLength` bases on each side of `variantsRegion` (the locus's
+// variants), from the locus's reads
 double computeFlankReadStartsPerBase(
-    const vector<const FullReadPair*>& locusReadPairs, const GenomicRegion& repeatRegion, int64_t flankLength)
+    const vector<const FullReadPair*>& locusReadPairs, const GenomicRegion& variantsRegion, int64_t flankLength)
 {
-    const int64_t leftFlankStart = std::max<int64_t>(0, repeatRegion.start() - flankLength);
+    const int64_t leftFlankStart = std::max<int64_t>(0, variantsRegion.start() - flankLength);
     const auto startsInFlank = [&](const std::optional<FullRead>& read) {
-        return read && read->s.isMapped && read->s.chromId == repeatRegion.contigIndex()
-            && ((leftFlankStart <= read->s.pos && read->s.pos < repeatRegion.start())
-                || (repeatRegion.end() <= read->s.pos && read->s.pos < repeatRegion.end() + flankLength));
+        return read && read->s.isMapped && read->s.chromId == variantsRegion.contigIndex()
+            && ((leftFlankStart <= read->s.pos && read->s.pos < variantsRegion.start())
+                || (variantsRegion.end() <= read->s.pos && read->s.pos < variantsRegion.end() + flankLength));
     };
     int numReadsStartingInFlanks = 0;
     for (const FullReadPair* readPair : locusReadPairs)
     {
         numReadsStartingInFlanks += startsInFlank(readPair->firstMate) + startsInFlank(readPair->secondMate);
     }
-    return numReadsStartingInFlanks / static_cast<double>(repeatRegion.start() - leftFlankStart + flankLength);
+    return numReadsStartingInFlanks / static_cast<double>(variantsRegion.start() - leftFlankStart + flankLength);
 }
 
 void analyzeReadPair(
@@ -489,8 +490,12 @@ vector<std::pair<Read, Read>> findReadPairsInDiscoveredOfftargetRegions(
         return {};
     }
 
-    const double flankReadStartsPerBase = computeFlankReadStartsPerBase(
-        locusReadPairs, locusSpec.variantSpecs().front().referenceLocus(), flankLength);
+    // The flanks are on each side of the locus's variants, from the start of the first to the end of the last
+    const GenomicRegion& firstVariantRegion = locusSpec.variantSpecs().front().referenceLocus();
+    const double flankReadStartsPerBase = computeFlankReadStartsPerBase(locusReadPairs,
+        GenomicRegion(firstVariantRegion.contigIndex(), firstVariantRegion.start(),
+            locusSpec.variantSpecs().back().referenceLocus().end()),
+        flankLength);
     // Pairs already among the locus's reads are left out, so no pair is counted twice
     std::unordered_set<string> locusFragmentIds;
     for (const FullReadPair* readPair : locusReadPairs)

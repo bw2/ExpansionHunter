@@ -133,6 +133,21 @@ class OfftargetDiscoveryTest(unittest.TestCase):
             json.dump(catalog, f)
         return path
 
+    def write_catalog_with_two_repeats(self):
+        """Writes a catalog that defines RFC1 as two repeats, the 2 bp poly-A before its repeat and the repeat, with
+        discovery for the second, and returns its path."""
+        path = os.path.join(self.work_dir, "catalog_with_two_repeats.json")
+        with open(path, "w") as f:
+            json.dump([{
+                "LocusId": "RFC1",
+                "LocusStructure": "(A)*(AARRG)*",
+                "ReferenceRegion": ["chr4_39344000:4422-4424", "chr4_39344000:4424-4479"],
+                "VariantId": ["RFC1_PolyA", "RFC1"],
+                "VariantType": ["Repeat", "Repeat"],
+                "DiscoverOfftargetRegions": [False, True],
+            }], f)
+        return path
+
     def test_turning_discovery_on_only_adds_its_fields(self):
         common_args = ["--plot-all", "--enable-bamlet-output"]
         for mode_args in (["--analysis-mode", "seeking"],
@@ -212,6 +227,22 @@ class OfftargetDiscoveryTest(unittest.TestCase):
             "no_viz", ["--analysis-mode", "seeking", "--plot-all", "--disable-compressed-readviz-output"])
         self.assertNotIn(READ_VIZ_FIELD, self.rfc1_locus(prefix))
         self.assertTrue(os.path.exists(prefix + ".RFC1" + IMAGE_SUFFIX))
+
+    def test_a_list_picks_the_repeat_at_a_locus_with_two_repeats(self):
+        for mode in ("seeking", "optimized-streaming"):
+            with self.subTest(analysis_mode=mode):
+                one_repeat = self.rfc1_record(self.run_eh(f"{mode}_one_repeat", ["--analysis-mode", mode]))
+                prefix = self.run_eh(f"{mode}_two_repeats", ["--analysis-mode", mode, "--plot-all"],
+                                     catalog=self.write_catalog_with_two_repeats())
+                locus = self.rfc1_locus(prefix)
+                for field in DISCOVERY_FIELDS:
+                    self.assertNotIn(field, locus["Variants"]["RFC1_PolyA"])
+                record = locus["Variants"]["RFC1"]
+                self.assertEqual(record["CountOfOfftargetReadPairs"], DISCOVERED_PAIR_COUNT)
+                self.assertEqual(record["GenotypeWithOfftargetReads"], one_repeat["GenotypeWithOfftargetReads"])
+                # The read visualizations of the genotype with off-target reads draw both repeats
+                self.assertIn(READ_VIZ_FIELD, locus)
+                self.assertTrue(os.path.exists(prefix + ".RFC1" + IMAGE_SUFFIX))
 
     def test_seeking_and_optimized_streaming_find_the_same_read_pairs(self):
         seeking = self.rfc1_record(self.run_eh("seeking", ["--analysis-mode", "seeking"]))

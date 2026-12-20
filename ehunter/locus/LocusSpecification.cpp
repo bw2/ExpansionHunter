@@ -140,7 +140,7 @@ LocusDescription::LocusDescription(
     std::vector<PlotReadVisualization> plotConditions,
     std::optional<nlohmann::json> extraFields,
     std::vector<std::string> knownMotifs,
-    bool discoverOfftargetRegions)
+    std::optional<size_t> offtargetDiscoveryVariantIndex)
     : locusId_(std::move(locusId))
     , locusStructure_(std::move(locusStructure))
     , locusAndFlanksStart_(locusAndFlanksStart)
@@ -150,7 +150,9 @@ LocusDescription::LocusDescription(
     , locusContigIndex_(locusContigIndex)
     , chromType_(static_cast<uint8_t>(chromType))
     , singleVariantType_(0)
-    , flags_((useRFC1MotifAnalysis ? kUseRFC1MotifAnalysis : 0) | (discoverOfftargetRegions ? kDiscoverOfftargetRegions : 0))
+    , flags_((useRFC1MotifAnalysis ? kUseRFC1MotifAnalysis : 0)
+          | (offtargetDiscoveryVariantIndex ? kDiscoverOfftargetRegions : 0))
+    , offtargetDiscoveryVariantIndex_(static_cast<uint8_t>(offtargetDiscoveryVariantIndex.value_or(0)))
 {
     auto ensureExtended = [&]() -> ExtendedFields& {
         if (!extended_)
@@ -238,6 +240,7 @@ LocusDescription::LocusDescription(const LocusDescription& other)
     , chromType_(other.chromType_)
     , singleVariantType_(other.singleVariantType_)
     , flags_(other.flags_)
+    , offtargetDiscoveryVariantIndex_(other.offtargetDiscoveryVariantIndex_)
     , extended_(other.extended_ ? std::make_unique<ExtendedFields>(*other.extended_) : nullptr)
 {
 }

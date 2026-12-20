@@ -51,7 +51,7 @@ SampleFindings htsSeekingSampleAnalysis(
 
 // Off-target region discovery (see locus/OfftargetRegionDiscovery.hh) for a locus whose analyzer has an
 // offtargetDiscoveryIrrPairFinder(). `locusReadPairs` are the read pairs the locus is genotyped from, with the far-away
-// mates of its reads, and give the seeds and the coverage of the `flankLength` bases on each side of the repeat. Reads
+// mates of its reads, and give the seeds and the coverage of the `flankLength` bases on each side of its variants. Reads
 // the discovered regions through the index, recovers the far-away mates of their in-repeat reads, and returns the
 // read pairs found there whose reads are both in-repeat reads (first mate first), leaving out the fragments in
 // `locusReadPairs`. A pair is kept as it would be at a locus that listed the regions as OfftargetRegions: only if both

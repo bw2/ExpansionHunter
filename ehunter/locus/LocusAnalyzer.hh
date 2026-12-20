@@ -43,6 +43,8 @@
 
 namespace ehunter
 {
+class RepeatAnalyzer;
+
 namespace locus
 {
 
@@ -78,14 +80,15 @@ public:
     const boost::optional<IrrPairFinder>& irrPairFinder() const { return irrPairFinder_; }
     void addIrrPairFinder(std::string motif);
 
-    // For a locus with off-target region discovery (LocusSpecification::discoverOfftargetRegions), the in-repeat read
-    // test for its repeat. It is kept apart from irrPairFinder(), whose presence would make the regular genotype count
-    // in-repeat pairs that do not align to the locus.
+    // For a locus with off-target region discovery, the in-repeat read test for the repeat discovery runs for
+    // (LocusSpecification::offtargetDiscoveryVariantIndex). It is kept apart from irrPairFinder(), whose presence would
+    // make the regular genotype count in-repeat pairs that do not align to the locus.
     const boost::optional<IrrPairFinder>& offtargetDiscoveryIrrPairFinder() const
     {
         return offtargetDiscoveryIrrPairFinder_;
     }
-    // Gives the repeat's analyzer the number of in-repeat read pairs found in the discovered off-target regions (see
+    // At a locus with off-target region discovery, gives the analyzer of the repeat discovery runs for the number of
+    // in-repeat read pairs found in the discovered off-target regions (see
     // RepeatAnalyzer::setCountOfDiscoveredOfftargetReadPairs), and keeps the pairs for the read visualizations of the
     // genotype with off-target reads (see analyze)
     void setDiscoveredOfftargetReadPairs(std::vector<std::pair<Read, Read>> readPairs);
@@ -99,8 +102,9 @@ private:
     void processOfftargetMates(const Read& read, const Read& mate);
     void runVariantAnalysis(const Read& read, const Align& readAlign, const Read& mate, const Align& mateAlign);
     // At a locus with off-target region discovery whose genotype with off-target reads (GenotypeWithOfftargetReads)
-    // differs from its regular genotype, runs REViewer a second time, with that genotype, on the buffered reads plus
-    // offtargetReadPairs_, drawn as off-target reads. Sets the findings' compressedReadVizWithOfftargetReads, and
+    // differs from its regular genotype, runs REViewer a second time, with that genotype for the repeat discovery runs
+    // for and the regular genotypes of any other repeats, on the buffered reads plus offtargetReadPairs_, drawn as
+    // off-target reads. Sets the findings' compressedReadVizWithOfftargetReads, and
     // writes <outputPrefix>.<LocusId>.with_offtarget_reads.svg when the plot policy calls for an image with either
     // genotype. The regular outputs stay as they are.
     void addReadVisualizationsWithOfftargetReads(LocusFindings& locusFindings, const std::string& outputPrefix) const;
@@ -126,6 +130,9 @@ private:
     LocusStatsCalculator statsCalc_;
     boost::optional<IrrPairFinder> irrPairFinder_;
     boost::optional<IrrPairFinder> offtargetDiscoveryIrrPairFinder_;
+    // The analyzer of the repeat off-target region discovery runs for, owned by variantAnalyzers_ (null without
+    // discovery)
+    RepeatAnalyzer* offtargetDiscoveryRepeatAnalyzer_ = nullptr;
     // At a locus with off-target region discovery, the in-repeat read pairs the genotype with off-target reads adds:
     // those found in the discovered regions, and those placed at the locus whose reads didn't align to it. Kept only
     // when there is an alignment buffer, for addReadVisualizationsWithOfftargetReads.

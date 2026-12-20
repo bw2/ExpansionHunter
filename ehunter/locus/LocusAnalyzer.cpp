@@ -59,6 +59,16 @@ static bool hasMoreThanOneRepeatVariant(const LocusSpecification& locusSpec)
     }) > 1;
 }
 
+// The reviewer workflow's path-construction step (getCandidateDiplotypes) throws if any of the locus's variants is a
+// SmallVariant
+static bool hasSmallVariant(const LocusSpecification& locusSpec)
+{
+    const auto& variantSpecs = locusSpec.variantSpecs();
+    return std::any_of(variantSpecs.begin(), variantSpecs.end(), [](const VariantSpecification& variantSpec) {
+        return variantSpec.classification().type == VariantType::kSmallVariant;
+    });
+}
+
 // The locus's repeat variant, or nullptr unless the locus has exactly one
 static const VariantSpecification* findOnlyRepeatVariantSpec(const LocusSpecification& locusSpec)
 {
@@ -77,18 +87,20 @@ static const VariantSpecification* findOnlyRepeatVariantSpec(const LocusSpecific
     return repeatVariantSpec;
 }
 
+// The findings of a repeat variant, or nullptr if it has none
+static RepeatFindings* findRepeatFindings(const VariantSpecification& repeatVariantSpec, LocusFindings& locusFindings)
+{
+    const auto findingsIt = locusFindings.findingsForEachVariant.find(repeatVariantSpec.id());
+    return findingsIt == locusFindings.findingsForEachVariant.end()
+        ? nullptr
+        : dynamic_cast<RepeatFindings*>(findingsIt->second.get());
+}
+
 // The findings of the locus's repeat variant, or nullptr unless the locus has exactly one repeat variant
 static RepeatFindings* findOnlyRepeatFindings(const LocusSpecification& locusSpec, LocusFindings& locusFindings)
 {
     const VariantSpecification* repeatVariantSpec = findOnlyRepeatVariantSpec(locusSpec);
-    if (!repeatVariantSpec)
-    {
-        return nullptr;
-    }
-    const auto findingsIt = locusFindings.findingsForEachVariant.find(repeatVariantSpec->id());
-    return findingsIt == locusFindings.findingsForEachVariant.end()
-        ? nullptr
-        : dynamic_cast<RepeatFindings*>(findingsIt->second.get());
+    return repeatVariantSpec ? findRepeatFindings(*repeatVariantSpec, locusFindings) : nullptr;
 }
 
 // An in-repeat read pair with no position at the locus, as an off-target in-repeat read pair for REViewer: both mates
@@ -134,8 +146,10 @@ LocusAnalyzer::LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParame
         aligner_.bamletWriter()->initLocusSpec(locusSpec_);
     }
 
-    for (const auto& variantSpec : locusSpec_.variantSpecs())
+    const auto& variantSpecs = locusSpec_.variantSpecs();
+    for (size_t variantIndex = 0; variantIndex != variantSpecs.size(); ++variantIndex)
     {
+        const VariantSpecification& variantSpec = variantSpecs[variantIndex];
         if (variantSpec.classification().type == VariantType::kRepeat)
         {
             const auto& graph = locusSpec_.regionGraph();
@@ -152,13 +166,13 @@ LocusAnalyzer::LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParame
                 }
                 addIrrPairFinder(motif);
             }
-            // Catalog loading lets only a locus with a single repeat have discovery
-            if (locusSpec_.discoverOfftargetRegions())
+            addRepeatAnalyzer(variantSpec.id(), repeatNodeId);
+            // Catalog loading lets discovery run only for a Repeat variant
+            if (locusSpec_.offtargetDiscoveryVariantIndex() == variantIndex)
             {
                 offtargetDiscoveryIrrPairFinder_ = IrrPairFinder(motif);
+                offtargetDiscoveryRepeatAnalyzer_ = static_cast<RepeatAnalyzer*>(variantAnalyzers_.back().get());
             }
-
-            addRepeatAnalyzer(variantSpec.id(), repeatNodeId);
         }
         else if (variantSpec.classification().type == VariantType::kSmallVariant)
         {
@@ -216,13 +230,7 @@ void LocusAnalyzer::processOntargetMates(Read& read, Read* mate, graphtools::Ali
     if (offtargetDiscoveryIrrPairFinder_ && neitherMateAligned && mate
         && offtargetDiscoveryIrrPairFinder_->check(read.sequence(), mate->sequence()))
     {
-        for (auto& variantAnalyzer : variantAnalyzers_)
-        {
-            if (auto repeatAnalyzer = dynamic_cast<RepeatAnalyzer*>(variantAnalyzer.get()))
-            {
-                repeatAnalyzer->addUnalignedInrepeatReadPair();
-            }
-        }
+        offtargetDiscoveryRepeatAnalyzer_->addUnalignedInrepeatReadPair();
         if (alignmentBuffer_)
         {
             offtargetReadPairs_.emplace_back(read, *mate);
@@ -333,23 +341,15 @@ LocusFindings LocusAnalyzer::analyze(
               || enableCompressedReadViz_ || phaseRepeatAlleles)
              && alignmentBuffer_->getBuffer().size() > 0));
 
-    // The reviewer workflow's path-construction step (getCandidateDiplotypes) throws if any of the
-    // locus's variant specs is a SmallVariant. Bail out early with an info-level message so the
+    // Bail out early at a locus with a SmallVariant (see hasSmallVariant) with an info-level message so the
     // exception isn't caught silently at debug level below (which used to make quality metrics
     // disappear for mixed loci without any visible warning).
     bool reviewerSupportsLocus = true;
-    if (needsReviewer)
+    if (needsReviewer && hasSmallVariant(locusSpec_))
     {
-        for (const auto& variantSpec : locusSpec_.variantSpecs())
-        {
-            if (variantSpec.classification().type == VariantType::kSmallVariant)
-            {
-                spdlog::info("Skipping reviewer workflow for locus {}: contains SmallVariant specs which REViewer doesn't support",
-                    locusSpec_.locusId());
-                reviewerSupportsLocus = false;
-                break;
-            }
-        }
+        spdlog::info("Skipping reviewer workflow for locus {}: contains SmallVariant specs which REViewer doesn't support",
+            locusSpec_.locusId());
+        reviewerSupportsLocus = false;
     }
 
     if (needsReviewer && reviewerSupportsLocus)
@@ -685,9 +685,15 @@ LocusFindings LocusAnalyzer::analyze(
 void LocusAnalyzer::addReadVisualizationsWithOfftargetReads(
     LocusFindings& locusFindings, const string& outputPrefix) const
 {
-    const RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings);
-    if (!alignmentBuffer_ || !repeatFindings || !repeatFindings->optionalGenotype()
-        || !repeatFindings->genotypeWithOfftargetReads())
+    // REViewer doesn't support a locus with a SmallVariant (see hasSmallVariant), as for the regular visualizations
+    if (!alignmentBuffer_ || !locusSpec_.offtargetDiscoveryVariantIndex() || hasSmallVariant(locusSpec_))
+    {
+        return;
+    }
+    const VariantSpecification& repeatVariantSpec
+        = locusSpec_.variantSpecs()[*locusSpec_.offtargetDiscoveryVariantIndex()];
+    const RepeatFindings* repeatFindings = findRepeatFindings(repeatVariantSpec, locusFindings);
+    if (!repeatFindings || !repeatFindings->optionalGenotype() || !repeatFindings->genotypeWithOfftargetReads())
     {
         return;
     }
@@ -699,8 +705,7 @@ void LocusAnalyzer::addReadVisualizationsWithOfftargetReads(
         return;
     }
 
-    // REViewer reads only the genotype from the findings, and draws the off-target read pairs only if they were counted
-    const VariantSpecification& repeatVariantSpec = *findOnlyRepeatVariantSpec(locusSpec_);
+    // REViewer reads only the genotypes from the findings, and draws the off-target read pairs only if they were counted
     LocusFindings findingsWithOfftargetReads(locusFindings.stats);
     auto repeatFindingsWithOfftargetReads = std::make_unique<RepeatFindings>(CountTable(), CountTable(), CountTable(),
         repeatFindings->alleleCount(), genotypeWithOfftargetReads, repeatFindings->genotypeFilter());
@@ -708,11 +713,26 @@ void LocusAnalyzer::addReadVisualizationsWithOfftargetReads(
     findingsWithOfftargetReads.findingsForEachVariant.emplace(
         repeatVariantSpec.id(), std::move(repeatFindingsWithOfftargetReads));
 
+    // At a locus with several repeats, the PlotReadVisualization conditions are checked against the genotype with
+    // off-target reads before the other repeats are added below
     const bool plotImage = reviewer::shouldPlotReadVisualization(locusSpec_, locusFindings)
         || reviewer::shouldPlotReadVisualization(locusSpec_, findingsWithOfftargetReads);
     if (!enableCompressedReadViz_ && !plotImage)
     {
         return;
+    }
+
+    // REViewer draws every repeat of the locus: the others with their regular genotypes
+    for (const auto& variantSpec : locusSpec_.variantSpecs())
+    {
+        const RepeatFindings* otherRepeatFindings = findRepeatFindings(variantSpec, locusFindings);
+        if (&variantSpec != &repeatVariantSpec && otherRepeatFindings && otherRepeatFindings->optionalGenotype())
+        {
+            findingsWithOfftargetReads.findingsForEachVariant.emplace(variantSpec.id(),
+                std::make_unique<RepeatFindings>(CountTable(), CountTable(), CountTable(),
+                    otherRepeatFindings->alleleCount(), *otherRepeatFindings->optionalGenotype(),
+                    otherRepeatFindings->genotypeFilter()));
+        }
     }
 
     AlignmentBuffer alignmentBufferWithOfftargetReads = *alignmentBuffer_;
@@ -747,13 +767,7 @@ void LocusAnalyzer::addIrrPairFinder(std::string motif) { irrPairFinder_ = IrrPa
 
 void LocusAnalyzer::setDiscoveredOfftargetReadPairs(std::vector<std::pair<Read, Read>> readPairs)
 {
-    for (auto& variantAnalyzer : variantAnalyzers_)
-    {
-        if (auto repeatAnalyzer = dynamic_cast<RepeatAnalyzer*>(variantAnalyzer.get()))
-        {
-            repeatAnalyzer->setCountOfDiscoveredOfftargetReadPairs(static_cast<int>(readPairs.size()));
-        }
-    }
+    offtargetDiscoveryRepeatAnalyzer_->setCountOfDiscoveredOfftargetReadPairs(static_cast<int>(readPairs.size()));
     if (alignmentBuffer_)
     {
         offtargetReadPairs_.insert(offtargetReadPairs_.end(), std::make_move_iterator(readPairs.begin()),

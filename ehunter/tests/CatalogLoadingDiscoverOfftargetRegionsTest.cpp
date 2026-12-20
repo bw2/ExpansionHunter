@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,6 +35,8 @@ namespace
 {
 
 const std::vector<VariantTypeFromUser> kRepeat = { VariantTypeFromUser::kCommonRepeat };
+const std::vector<VariantTypeFromUser> kTwoRepeats
+    = { VariantTypeFromUser::kCommonRepeat, VariantTypeFromUser::kCommonRepeat };
 
 Json makeRecordWithField(const Json& value)
 {
@@ -54,7 +57,10 @@ LocusDescriptionCatalog loadCatalog(bool discoverOfftargetRegions, bool disableO
             {"LocusId": "RARE_REPEAT", "LocusStructure": "(GGCCCC)*", "ReferenceRegion": "chr2:2000-2030",
              "VariantType": "RareRepeat", "OfftargetRegions": ["chr3:1000-1500"]},
             {"LocusId": "TWO_REPEATS", "LocusStructure": "(CAG)*(CCG)*", "ReferenceRegion": ["chr2:3000-3030", "chr2:3030-3060"],
-             "VariantType": ["Repeat", "Repeat"]}
+             "VariantType": ["Repeat", "Repeat"]},
+            {"LocusId": "TWO_REPEATS_LISTED", "LocusStructure": "(CAG)*(CCG)*",
+             "ReferenceRegion": ["chr4:2000-2030", "chr4:2030-2060"], "VariantType": ["Repeat", "Repeat"],
+             "DiscoverOfftargetRegions": [false, true]}
         ])";
     }
     FastaReference reference(
@@ -70,24 +76,23 @@ LocusDescriptionCatalog loadCatalog(bool discoverOfftargetRegions, bool disableO
 
     LocusDescriptionCatalog catalog = loadLocusDescriptions(params, reference);
     std::remove(catalogPath.c_str());
-    // The flag reaches the locus specification the genotyper uses
+    // The variant index reaches the locus specification the genotyper uses
     for (const LocusDescription& locus : catalog)
     {
-        EXPECT_EQ(
-            decodeLocusSpecification(locus, reference, params.heuristics(), true).discoverOfftargetRegions(),
-            locus.discoverOfftargetRegions())
+        EXPECT_EQ(decodeLocusSpecification(locus, reference, params.heuristics(), true).offtargetDiscoveryVariantIndex(),
+            locus.offtargetDiscoveryVariantIndex())
             << locus.locusId();
     }
     return catalog;
 }
 
-// LocusId -> discoverOfftargetRegions()
-std::map<std::string, bool> discoveryByLocusId(const LocusDescriptionCatalog& catalog)
+// LocusId -> offtargetDiscoveryVariantIndex()
+std::map<std::string, std::optional<size_t>> discoveryByLocusId(const LocusDescriptionCatalog& catalog)
 {
-    std::map<std::string, bool> discovery;
+    std::map<std::string, std::optional<size_t>> discovery;
     for (const LocusDescription& locus : catalog)
     {
-        discovery[locus.locusId()] = locus.discoverOfftargetRegions();
+        discovery[locus.locusId()] = locus.offtargetDiscoveryVariantIndex();
     }
     return discovery;
 }
@@ -98,22 +103,39 @@ TEST(DecodeDiscoverOfftargetRegions, AbsentFieldMeansFalse)
 {
     Json record = makeRecordWithField(true);
     record.erase("DiscoverOfftargetRegions");
-    EXPECT_FALSE(decodeDiscoverOfftargetRegions(record, "LOCUS", kRepeat));
+    EXPECT_EQ(decodeDiscoverOfftargetRegions(record, "LOCUS", kRepeat), std::nullopt);
 }
 
 TEST(DecodeDiscoverOfftargetRegions, TrueAndFalseAreAcceptedAtASingleRepeat)
 {
-    EXPECT_TRUE(decodeDiscoverOfftargetRegions(makeRecordWithField(true), "LOCUS", kRepeat));
-    EXPECT_FALSE(decodeDiscoverOfftargetRegions(makeRecordWithField(false), "LOCUS", kRepeat));
+    EXPECT_EQ(decodeDiscoverOfftargetRegions(makeRecordWithField(true), "LOCUS", kRepeat), 0u);
+    EXPECT_EQ(decodeDiscoverOfftargetRegions(makeRecordWithField(false), "LOCUS", kRepeat), std::nullopt);
 }
 
-TEST(DecodeDiscoverOfftargetRegions, ValuesOtherThanTrueOrFalseAreAnError)
+TEST(DecodeDiscoverOfftargetRegions, AListPicksTheVariant)
 {
-    for (const Json& value : { Json("true"), Json(1), Json(nullptr), Json::array({ true }) })
+    EXPECT_EQ(decodeDiscoverOfftargetRegions(makeRecordWithField({ false, true }), "LOCUS", kTwoRepeats), 1u);
+    EXPECT_EQ(decodeDiscoverOfftargetRegions(makeRecordWithField({ true, false }), "LOCUS", kTwoRepeats), 0u);
+    EXPECT_EQ(
+        decodeDiscoverOfftargetRegions(makeRecordWithField({ false, false }), "LOCUS", kTwoRepeats), std::nullopt);
+    EXPECT_EQ(decodeDiscoverOfftargetRegions(makeRecordWithField(Json::array({ true })), "LOCUS", kRepeat), 0u);
+}
+
+TEST(DecodeDiscoverOfftargetRegions, ValuesOtherThanABooleanOrAListOfOnePerVariantAreAnError)
+{
+    for (const Json& value : { Json("true"), Json(1), Json(nullptr), Json::array({ 1, 0 }),
+             Json::array({ "false", "true" }), Json::array({ true }), Json::array({ false, false, true }) })
     {
-        EXPECT_THROW(decodeDiscoverOfftargetRegions(makeRecordWithField(value), "LOCUS", kRepeat), std::runtime_error)
+        EXPECT_THROW(
+            decodeDiscoverOfftargetRegions(makeRecordWithField(value), "LOCUS", kTwoRepeats), std::runtime_error)
             << value;
     }
+}
+
+TEST(DecodeDiscoverOfftargetRegions, AListWithMoreThanOneTrueIsAnError)
+{
+    EXPECT_THROW(
+        decodeDiscoverOfftargetRegions(makeRecordWithField({ true, true }), "LOCUS", kTwoRepeats), std::runtime_error);
 }
 
 TEST(DecodeDiscoverOfftargetRegions, TrueAtALocusThatIsNotASingleRepeatIsAnError)
@@ -126,35 +148,55 @@ TEST(DecodeDiscoverOfftargetRegions, TrueAtALocusThatIsNotASingleRepeatIsAnError
     {
         EXPECT_THROW(
             decodeDiscoverOfftargetRegions(makeRecordWithField(true), "LOCUS", variantTypes), std::runtime_error);
-        EXPECT_FALSE(decodeDiscoverOfftargetRegions(makeRecordWithField(false), "LOCUS", variantTypes));
+        EXPECT_EQ(decodeDiscoverOfftargetRegions(makeRecordWithField(false), "LOCUS", variantTypes), std::nullopt);
+    }
+}
+
+TEST(DecodeDiscoverOfftargetRegions, TrueInAListForAVariantThatCannotHaveItIsAnError)
+{
+    // The variant is not a Repeat, or the locus has a RareRepeat
+    const std::vector<std::vector<VariantTypeFromUser>> variantTypesThatCannotHaveIt
+        = { { VariantTypeFromUser::kCommonRepeat, VariantTypeFromUser::kSmallVariant },
+            { VariantTypeFromUser::kRareRepeat, VariantTypeFromUser::kCommonRepeat } };
+    for (const auto& variantTypes : variantTypesThatCannotHaveIt)
+    {
+        EXPECT_THROW(decodeDiscoverOfftargetRegions(makeRecordWithField({ false, true }), "LOCUS", variantTypes),
+            std::runtime_error);
     }
 }
 
 TEST(DecodeDiscoverOfftargetRegions, TrueAtALocusWithOfftargetRegionsIsAnError)
 {
-    Json record = makeRecordWithField(true);
-    record["OfftargetRegions"] = Json::array({ "chr2:1000-1500" });
-    EXPECT_THROW(decodeDiscoverOfftargetRegions(record, "LOCUS", kRepeat), std::runtime_error);
+    for (const auto& [value, variantTypes] :
+        std::vector<std::pair<Json, std::vector<VariantTypeFromUser>>> { { true, kRepeat },
+            { { false, true }, kTwoRepeats } })
+    {
+        Json record = makeRecordWithField(value);
+        record["OfftargetRegions"] = Json::array({ "chr2:1000-1500" });
+        EXPECT_THROW(decodeDiscoverOfftargetRegions(record, "LOCUS", variantTypes), std::runtime_error) << value;
+    }
 }
 
 TEST(LoadingLocusDescriptions, DiscoveryFollowsTheCatalogFieldByDefault)
 {
-    const std::map<std::string, bool> expected
-        = { { "FLAGGED", true }, { "NOT_FLAGGED", false }, { "RARE_REPEAT", false }, { "TWO_REPEATS", false } };
+    const std::map<std::string, std::optional<size_t>> expected = { { "FLAGGED", 0 }, { "NOT_FLAGGED", std::nullopt },
+        { "RARE_REPEAT", std::nullopt }, { "TWO_REPEATS", std::nullopt }, { "TWO_REPEATS_LISTED", 1 } };
     EXPECT_EQ(discoveryByLocusId(loadCatalog(false, false)), expected);
 }
 
 TEST(LoadingLocusDescriptions, DiscoverOfftargetRegionsOptionTurnsDiscoveryOnAtEverySingleRepeat)
 {
-    // A RareRepeat with OfftargetRegions and a locus with two repeats can't have discovery, so the option skips them
-    const std::map<std::string, bool> expected
-        = { { "FLAGGED", true }, { "NOT_FLAGGED", true }, { "RARE_REPEAT", false }, { "TWO_REPEATS", false } };
+    // A RareRepeat with OfftargetRegions can't have discovery, and the option can't tell which of two repeats to use, so
+    // it skips both. A list in the catalog still picks the repeat.
+    const std::map<std::string, std::optional<size_t>> expected = { { "FLAGGED", 0 }, { "NOT_FLAGGED", 0 },
+        { "RARE_REPEAT", std::nullopt }, { "TWO_REPEATS", std::nullopt }, { "TWO_REPEATS_LISTED", 1 } };
     EXPECT_EQ(discoveryByLocusId(loadCatalog(true, false)), expected);
 }
 
 TEST(LoadingLocusDescriptions, DisableOfftargetDiscoveryOptionOverridesTheCatalogField)
 {
-    const std::map<std::string, bool> expected
-        = { { "FLAGGED", false }, { "NOT_FLAGGED", false }, { "RARE_REPEAT", false }, { "TWO_REPEATS", false } };
+    const std::map<std::string, std::optional<size_t>> expected
+        = { { "FLAGGED", std::nullopt }, { "NOT_FLAGGED", std::nullopt }, { "RARE_REPEAT", std::nullopt },
+              { "TWO_REPEATS", std::nullopt }, { "TWO_REPEATS_LISTED", std::nullopt } };
     EXPECT_EQ(discoveryByLocusId(loadCatalog(false, true)), expected);
 }

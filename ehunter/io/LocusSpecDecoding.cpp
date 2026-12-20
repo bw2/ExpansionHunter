@@ -334,7 +334,7 @@ LocusSpecification decodeLocusSpecification(
             locusDescription.extraFields(),
             locusDescription.knownMotifs());
         locusSpec.setOfftargetReadExtractionRegions(locusDescription.offtargetRegions());
-        locusSpec.setDiscoverOfftargetRegions(locusDescription.discoverOfftargetRegions());
+        locusSpec.setOfftargetDiscoveryVariantIndex(locusDescription.offtargetDiscoveryVariantIndex());
         locusSpec.setReferenceBasesNextToFlanks(referenceBaseAfterLeftFlank, referenceBaseBeforeRightFlank);
 
         int variantIndex = 0;

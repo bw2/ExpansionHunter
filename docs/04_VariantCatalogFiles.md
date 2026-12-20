@@ -187,9 +187,13 @@ itself.
   in-repeat read pairs found there (`GenotypeWithOfftargetReads`, see
   [Off-target region discovery](05_OutputJsonFiles.md#off-target-region-discovery)), with
   read visualizations of its own where it differs from `Genotype`. Everything else in the
-  output, `Genotype` included, stays the same. Setting it to `true`
-  is an error unless the locus has a single variant of type `Repeat` and no
-  `OfftargetRegions`, or for any value other than `true` or `false`.
+  output, `Genotype` included, stays the same. At a locus with several variants, list one
+  `true` or `false` per variant, in the order of `VariantType`, with `true` for the one
+  repeat to run discovery for (eg. `[false, true]` for the GAA repeat of FXN's
+  `(A)*(GAA)*`). `true` is an error for a variant that is not a `Repeat`, at a locus with
+  a `RareRepeat` or `OfftargetRegions`, and, without a list, at a locus with several
+  variants. So is any value other than `true`, `false`, or a list of one of them per
+  variant with at most one `true`.
 
   The regions are found from the read pairs that have one read near the locus and a mate
   far away (on another contig, or at least 1 kb away) that is an in-repeat read. Each such
@@ -204,9 +208,11 @@ itself.
   a read (eg. FGF14), since the in-repeat reads of an expansion there align back to the
   locus.
 
-  `--discover-offtarget-regions` turns discovery on at every locus that could have the
-  field, and `--disable-offtarget-discovery` turns it off everywhere, overriding the
-  catalog. Discovery runs in `seeking` mode, and in `optimized-streaming` mode at loci
+  `--discover-offtarget-regions` turns discovery on at every locus that could have
+  `"DiscoverOfftargetRegions": true` (a single `Repeat` variant and no `OfftargetRegions`),
+  and `--disable-offtarget-discovery` turns it off everywhere, overriding the catalog. A
+  locus with several repeats gets discovery only from a list in its catalog record, since
+  ExpansionHunter can't tell which of its repeats to use. Discovery runs in `seeking` mode, and in `optimized-streaming` mode at loci
   genotyped by the full genotyper whose reads were not reservoir-sampled (`--max-depth`).
   `streaming` mode doesn't support it.
 
