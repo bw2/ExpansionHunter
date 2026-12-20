@@ -267,8 +267,11 @@ an SVG file will be generated with the naming pattern `<output-prefix>.<LocusId>
 At a locus with `DiscoverOfftargetRegions` whose `GenotypeWithOfftargetReads` differs from
 its `Genotype`, a second image, `<output-prefix>.<LocusId>.with_offtarget_reads.svg`, shows
 the genotype with off-target reads. It is generated if any condition is true for either
-genotype, so an expansion that only the genotype with off-target reads reaches still gets
-it, while the first image still follows `Genotype` alone.
+genotype of the repeat that discovery runs for (its `Genotype` or its
+`GenotypeWithOfftargetReads`), so an expansion that only the genotype with off-target
+reads reaches still gets it, while the first image still follows `Genotype` alone. At a
+locus with several repeats, the first image's conditions apply to its first repeat, which
+may not be the one that discovery runs for (eg. FXN's poly-A rather than its GAA).
 
 #### Interaction with `optimized-streaming` (quick path)
 

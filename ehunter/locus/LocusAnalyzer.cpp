@@ -705,17 +705,24 @@ void LocusAnalyzer::addReadVisualizationsWithOfftargetReads(
         return;
     }
 
-    // REViewer reads only the genotypes from the findings, and draws the off-target read pairs only if they were counted
+    // REViewer and the PlotReadVisualization conditions read only the genotypes from the findings
+    const auto findingsWithGenotype = [](const RepeatFindings& findings, const RepeatGenotype& repeatGenotype) {
+        return std::make_unique<RepeatFindings>(CountTable(), CountTable(), CountTable(), findings.alleleCount(),
+            repeatGenotype, findings.genotypeFilter());
+    };
+    LocusFindings findingsWithRegularGenotype(locusFindings.stats);
+    findingsWithRegularGenotype.findingsForEachVariant.emplace(
+        repeatVariantSpec.id(), findingsWithGenotype(*repeatFindings, genotype));
     LocusFindings findingsWithOfftargetReads(locusFindings.stats);
-    auto repeatFindingsWithOfftargetReads = std::make_unique<RepeatFindings>(CountTable(), CountTable(), CountTable(),
-        repeatFindings->alleleCount(), genotypeWithOfftargetReads, repeatFindings->genotypeFilter());
+    auto repeatFindingsWithOfftargetReads = findingsWithGenotype(*repeatFindings, genotypeWithOfftargetReads);
+    // REViewer draws the off-target read pairs only if they were counted
     repeatFindingsWithOfftargetReads->setOfftargetIrrPairsWereCounted(true);
     findingsWithOfftargetReads.findingsForEachVariant.emplace(
         repeatVariantSpec.id(), std::move(repeatFindingsWithOfftargetReads));
 
-    // At a locus with several repeats, the PlotReadVisualization conditions are checked against the genotype with
-    // off-target reads before the other repeats are added below
-    const bool plotImage = reviewer::shouldPlotReadVisualization(locusSpec_, locusFindings)
+    // The conditions are checked against both genotypes of the repeat discovery runs for, so at a locus with several
+    // repeats they may hold for a different repeat than the one the regular image checks (the first)
+    const bool plotImage = reviewer::shouldPlotReadVisualization(locusSpec_, findingsWithRegularGenotype)
         || reviewer::shouldPlotReadVisualization(locusSpec_, findingsWithOfftargetReads);
     if (!enableCompressedReadViz_ && !plotImage)
     {
@@ -728,10 +735,8 @@ void LocusAnalyzer::addReadVisualizationsWithOfftargetReads(
         const RepeatFindings* otherRepeatFindings = findRepeatFindings(variantSpec, locusFindings);
         if (&variantSpec != &repeatVariantSpec && otherRepeatFindings && otherRepeatFindings->optionalGenotype())
         {
-            findingsWithOfftargetReads.findingsForEachVariant.emplace(variantSpec.id(),
-                std::make_unique<RepeatFindings>(CountTable(), CountTable(), CountTable(),
-                    otherRepeatFindings->alleleCount(), *otherRepeatFindings->optionalGenotype(),
-                    otherRepeatFindings->genotypeFilter()));
+            findingsWithOfftargetReads.findingsForEachVariant.emplace(
+                variantSpec.id(), findingsWithGenotype(*otherRepeatFindings, *otherRepeatFindings->optionalGenotype()));
         }
     }
 

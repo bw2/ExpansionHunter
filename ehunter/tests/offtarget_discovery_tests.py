@@ -133,19 +133,23 @@ class OfftargetDiscoveryTest(unittest.TestCase):
             json.dump(catalog, f)
         return path
 
-    def write_catalog_with_two_repeats(self):
+    def write_catalog_with_two_repeats(self, plot_condition=None):
         """Writes a catalog that defines RFC1 as two repeats, the 2 bp poly-A before its repeat and the repeat, with
-        discovery for the second, and returns its path."""
+        discovery for the second and, if given, `plot_condition` as its only PlotReadVisualization condition, and
+        returns its path."""
+        locus = {
+            "LocusId": "RFC1",
+            "LocusStructure": "(A)*(AARRG)*",
+            "ReferenceRegion": ["chr4_39344000:4422-4424", "chr4_39344000:4424-4479"],
+            "VariantId": ["RFC1_PolyA", "RFC1"],
+            "VariantType": ["Repeat", "Repeat"],
+            "DiscoverOfftargetRegions": [False, True],
+        }
+        if plot_condition:
+            locus["PlotReadVisualization"] = [plot_condition]
         path = os.path.join(self.work_dir, "catalog_with_two_repeats.json")
         with open(path, "w") as f:
-            json.dump([{
-                "LocusId": "RFC1",
-                "LocusStructure": "(A)*(AARRG)*",
-                "ReferenceRegion": ["chr4_39344000:4422-4424", "chr4_39344000:4424-4479"],
-                "VariantId": ["RFC1_PolyA", "RFC1"],
-                "VariantType": ["Repeat", "Repeat"],
-                "DiscoverOfftargetRegions": [False, True],
-            }], f)
+            json.dump([locus], f)
         return path
 
     def test_turning_discovery_on_only_adds_its_fields(self):
@@ -217,6 +221,20 @@ class OfftargetDiscoveryTest(unittest.TestCase):
             with self.subTest(condition=condition):
                 prefix = self.run_eh("conditions", ["--analysis-mode", "seeking"],
                                      catalog=self.write_catalog_with_plot_condition(condition))
+                self.assertEqual(sorted(path[len(prefix + ".RFC1"):] for path in glob.glob(prefix + ".*.svg")),
+                                 sorted(expected_images))
+                for path in glob.glob(prefix + ".*.svg"):
+                    os.remove(path)
+
+    def test_plot_conditions_for_the_image_with_offtarget_reads_check_the_repeat_with_discovery(self):
+        # The regular image checks the first repeat, the 2/2 poly-A; the image with off-target reads checks RFC1's
+        # genotypes, both with a long allele over 20 units
+        for condition, expected_images in (
+                ({"If": "LongAllele", "Is": "<=", "Threshold": 20}, [".svg"]),
+                ({"If": "LongAllele", "Is": ">=", "Threshold": 2 * UNITS_IN_A_FRAGMENT}, [IMAGE_SUFFIX])):
+            with self.subTest(condition=condition):
+                prefix = self.run_eh("two_repeat_conditions", ["--analysis-mode", "seeking"],
+                                     catalog=self.write_catalog_with_two_repeats(condition))
                 self.assertEqual(sorted(path[len(prefix + ".RFC1"):] for path in glob.glob(prefix + ".*.svg")),
                                  sorted(expected_images))
                 for path in glob.glob(prefix + ".*.svg"):

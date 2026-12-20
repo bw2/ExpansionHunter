@@ -106,7 +106,7 @@ private:
     // for and the regular genotypes of any other repeats, on the buffered reads plus offtargetReadPairs_, drawn as
     // off-target reads. Sets the findings' compressedReadVizWithOfftargetReads, and
     // writes <outputPrefix>.<LocusId>.with_offtarget_reads.svg when the plot policy calls for an image with either
-    // genotype. The regular outputs stay as they are.
+    // genotype of the repeat discovery runs for. The regular outputs stay as they are.
     void addReadVisualizationsWithOfftargetReads(LocusFindings& locusFindings, const std::string& outputPrefix) const;
 
     LocusSpecification locusSpec_;

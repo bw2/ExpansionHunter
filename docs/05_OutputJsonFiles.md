@@ -690,7 +690,8 @@ locus) and shows the read pairs it adds, in light teal, as at
 [loci that use off-target regions](#loci-that-use-off-target-regions):
 `CompressedReadVizWithOfftargetReads` (unless `--disable-compressed-readviz-output` is passed), and the image
 `<output-prefix>.<LocusId>.with_offtarget_reads.svg` when the locus's `PlotReadVisualization` conditions hold for
-either genotype (or under `--plot-all`).
+either genotype of the repeat that discovery runs for, `Genotype` or `GenotypeWithOfftargetReads` (or under
+`--plot-all`).
 
 Nothing else in the output changes: `Genotype`, the read counts, the VCF, the regular images and
 `CompressedReadViz`, the allele quality metrics and the genotype-quality model's predictions all ignore these read
