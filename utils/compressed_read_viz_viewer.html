@@ -470,9 +470,13 @@
           for (const [locusId, rec] of Object.entries(locusResults)) {
             if (!rec || typeof rec.CompressedReadViz !== 'string') continue;
             numLociWithViz++;
-            const variants = rec.Variants || {};
-            const gts = Object.values(variants)
-              .filter((v) => v && v.Genotype != null)
+            // The variants in the order the panels draw their repeats, ie. by position (the JSON orders them by ID)
+            const start = (v) => Number(String(v.ReferenceRegion).split(':').pop().split('-')[0]) || 0;
+            const variants = Object.values(rec.Variants || {})
+              .filter(Boolean)
+              .sort((a, b) => start(a) - start(b));
+            const gts = variants
+              .filter((v) => v.Genotype != null)
               .map((v) => String(v.Genotype));
             loadedLoci.push({
               locusId,
@@ -485,8 +489,8 @@
               loadedLoci.push({
                 locusId: locusId + '.with_offtarget_reads',
                 // The other repeats of the locus are drawn at their regular genotypes
-                genotype: Object.values(variants)
-                  .map((v) => v && (v.GenotypeWithOfftargetReads ?? v.Genotype))
+                genotype: variants
+                  .map((v) => v.GenotypeWithOfftargetReads ?? v.Genotype)
                   .filter((genotype) => genotype != null)
                   .map(String)
                   .join(', '),

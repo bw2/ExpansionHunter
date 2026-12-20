@@ -324,8 +324,8 @@ public:
     bool enableFlankingVariants() const { return enableFlankingVariants_; }
     // --disable-compressed-readviz-output: omit the compact CompressedReadViz read-pileup string from JSON output.
     bool enableCompressedReadViz() const { return enableCompressedReadViz_; }
-    // --discover-offtarget-regions: turn on discovery at every catalog locus with a single Repeat variant and no
-    // OfftargetRegions (a locus with several repeats gets it only from a DiscoverOfftargetRegions list).
+    // --discover-offtarget-regions: turn on discovery at every catalog locus whose only variant is a Repeat and that
+    // has no OfftargetRegions (a locus with several variants gets it only from a DiscoverOfftargetRegions list).
     // --disable-offtarget-discovery: turn it off at every locus, overriding the catalog. They are mutually exclusive,
     // and are applied when the catalog is loaded (see io/CatalogLoading.hh).
     bool discoverOfftargetRegions() const { return discoverOfftargetRegions_; }

@@ -667,7 +667,7 @@ at these loci; another repeat at the same locus still gets them.
 ## Off-target region discovery
 
 At a locus with `"DiscoverOfftargetRegions": true` in the catalog (or `true` for one of its repeats, in a list), or at
-every locus with a single `Repeat` variant and no `OfftargetRegions` under `--discover-offtarget-regions`,
+every locus whose only variant is a `Repeat` and that has no `OfftargetRegions` under `--discover-offtarget-regions`,
 ExpansionHunter finds, in each sample, the regions where in-repeat reads from a long expansion at the locus aligned
 elsewhere in the genome (see [Variant catalog files](04_VariantCatalogFiles.md)). It then adds three fields to the
 record of that repeat:

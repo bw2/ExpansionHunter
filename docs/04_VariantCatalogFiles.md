@@ -209,10 +209,10 @@ itself.
   locus.
 
   `--discover-offtarget-regions` turns discovery on at every locus that could have
-  `"DiscoverOfftargetRegions": true` (a single `Repeat` variant and no `OfftargetRegions`),
+  `"DiscoverOfftargetRegions": true` (its only variant is a `Repeat`, and it has no `OfftargetRegions`),
   and `--disable-offtarget-discovery` turns it off everywhere, overriding the catalog. A
-  locus with several repeats gets discovery only from a list in its catalog record, since
-  ExpansionHunter can't tell which of its repeats to use. Discovery runs in `seeking` mode, and in `optimized-streaming` mode at loci
+  locus with several variants (several repeats, or a `Repeat` and a `SmallVariant`) gets
+  discovery only from a list in its catalog record. Discovery runs in `seeking` mode, and in `optimized-streaming` mode at loci
   genotyped by the full genotyper whose reads were not reservoir-sampled (`--max-depth`).
   `streaming` mode doesn't support it.
 

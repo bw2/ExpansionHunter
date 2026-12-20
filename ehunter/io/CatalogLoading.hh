@@ -71,9 +71,10 @@ bool decodeIsInsidePseudoautosomalRegion(
     const nlohmann::json& locusJson, const std::string& locusId, ChromType contigChromType);
 
 // The optional "DiscoverOfftargetRegions" field of a catalog locus record, as the index of the variant whose repeat
-// off-target region discovery runs for (none if absent or false). The field is true or false at a locus with a single
-// variant, or a list of one true or false per variant, with at most one true. Throws if the value is anything else, or
-// if it is true for a variant that is not a Repeat, or at a locus with a RareRepeat or that lists OfftargetRegions.
+// off-target region discovery runs for (none if absent or false). The field is true or false (true only at a locus with
+// a single variant), or a list of one true or false per variant with at most one true. Throws if the value is anything
+// else, or if it is true for a variant that is not a Repeat, or at a locus with a RareRepeat or that lists
+// OfftargetRegions.
 // loadLocusDescriptions applies --discover-offtarget-regions (which turns discovery on at every locus with a single
 // variant that could have the field) and --disable-offtarget-discovery (which turns it off everywhere) on top of this
 // value.

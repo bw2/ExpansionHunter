@@ -480,7 +480,7 @@ static LocusDescription loadLocusDescription(
     std::vector<std::string> knownMotifs = decodeKnownMotifs(locusJson, locusId);
 
     // The catalog field is validated even when --disable-offtarget-discovery overrides it. --discover-offtarget-regions
-    // adds discovery only at loci with a single variant, since it can't tell which of several repeats to use.
+    // adds discovery only at loci with a single variant: at a locus with several, a catalog list picks the repeat.
     std::optional<size_t> offtargetDiscoveryVariantIndex
         = decodeDiscoverOfftargetRegions(locusJson, locusId, variantTypesFromUser);
     if (params.disableOfftargetDiscovery())
