@@ -195,6 +195,24 @@ class OfftargetRegionsTest(unittest.TestCase):
             "--analysis-mode", "optimized-streaming", "--genotyping-approach", "only-quick"], catalog=catalog_path)
         self.assertEqual(self.locus_results(prefix)[ORDINARY_LOCUS_ID]["Reason"], "error")
 
+    def test_offtarget_regions_on_a_contig_missing_from_the_reads_are_ignored(self):
+        # A region on a contig the BAM header lacks (e.g. a decoy contig) holds no reads, so the locus is genotyped
+        # from its other regions instead of being skipped
+        with open(os.path.join(FIXTURE_DIR, "variant_catalog.json")) as f:
+            catalog = json.load(f)
+        for locus in catalog:
+            if locus["LocusId"] == OFFTARGET_LOCUS_ID:
+                locus["OfftargetRegions"].append("chrUn_decoy:1000-1500")
+        catalog_path = os.path.join(self.work_dir, "catalog_with_a_region_on_a_missing_contig.json")
+        with open(catalog_path, "w") as f:
+            json.dump(catalog, f)
+        for mode in ("seeking", "optimized-streaming"):
+            with self.subTest(analysis_mode=mode):
+                args = ["--analysis-mode", mode]
+                self.assertEqual(
+                    self.locus_results(self.run_eh(f"{mode}_with_missing_contig", args, catalog=catalog_path)),
+                    self.locus_results(self.run_eh(mode, args)))
+
 
 if __name__ == "__main__":
     unittest.main()

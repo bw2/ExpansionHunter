@@ -125,7 +125,8 @@ itself.
   multiple variants, each one of them gets an id of the form `<LocusId>_<ReferenceRegionOfTheVariant>`.
 
 * `OfftargetRegions` Array of regions where informative reads may misalign;
-   only used for variants of type `RareRepeat`.
+   only used for variants of type `RareRepeat`. Regions on contigs that are missing from the BAM/CRAM header
+   (e.g. decoy contigs) are ignored with a warning, and the locus is genotyped using the remaining regions.
 
 * `PlotReadVisualization` Optional array of conditions that determine when to
   generate SVG read visualizations for a locus. Each condition specifies a
@@ -180,6 +181,35 @@ itself.
   `chm13v2.0.fa` (UCSC `hs1`), so genotypes at PAR loci will be less accurate in
   samples aligned to these references.
 
+* `DiscoverOfftargetRegions` Optional, `true` or `false` (the default). Set it to `true`
+  to find, in each sample, where the in-repeat reads of a long expansion at this locus
+  aligned elsewhere in the genome, and to output a second genotype that also counts the
+  in-repeat read pairs found there (`GenotypeWithOfftargetReads`, see
+  [Off-target region discovery](05_OutputJsonFiles.md#off-target-region-discovery)), with
+  read visualizations of its own where it differs from `Genotype`. Everything else in the
+  output, `Genotype` included, stays the same. Setting it to `true`
+  is an error unless the locus has a single variant of type `Repeat` and no
+  `OfftargetRegions`, or for any value other than `true` or `false`.
+
+  The regions are found from the read pairs that have one read near the locus and a mate
+  far away (on another contig, or at least 1 kb away) that is an in-repeat read. Each such
+  mate is padded by 300 bp on each side, overlapping ones are merged, and up to 25 regions,
+  those with the most such mates, are read through the BAM/CRAM index. A region that holds
+  more than 20 times as many reads as the locus's flank coverage predicts (eg. a satellite
+  pileup) is skipped. Like fixed `OfftargetRegions`, the read pairs found there count only
+  if both reads are in-repeat reads, and only if the locus has an in-repeat read nearly as
+  long as a read. As at a `RareRepeat`, the second genotype also counts the in-repeat read
+  pairs placed at the locus itself whose reads don't align to it (they have no flanking
+  sequence), which `Genotype` ignores. Discovery doesn't help at loci whose reference repeat is about as long as
+  a read (eg. FGF14), since the in-repeat reads of an expansion there align back to the
+  locus.
+
+  `--discover-offtarget-regions` turns discovery on at every locus that could have the
+  field, and `--disable-offtarget-discovery` turns it off everywhere, overriding the
+  catalog. Discovery runs in `seeking` mode, and in `optimized-streaming` mode at loci
+  genotyped by the full genotyper whose reads were not reservoir-sampled (`--max-depth`).
+  `streaming` mode doesn't support it.
+
 
 ## Using regular expressions to define locus structure
 
@@ -227,6 +257,12 @@ has three required fields:
 
 If **any** condition in the array evaluates to true for the genotyped allele sizes,
 an SVG file will be generated with the naming pattern `<output-prefix>.<LocusId>.svg`.
+
+At a locus with `DiscoverOfftargetRegions` whose `GenotypeWithOfftargetReads` differs from
+its `Genotype`, a second image, `<output-prefix>.<LocusId>.with_offtarget_reads.svg`, shows
+the genotype with off-target reads. It is generated if any condition is true for either
+genotype, so an expansion that only the genotype with off-target reads reaches still gets
+it, while the first image still follows `Genotype` alone.
 
 #### Interaction with `optimized-streaming` (quick path)
 

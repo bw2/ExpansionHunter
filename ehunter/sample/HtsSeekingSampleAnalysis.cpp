@@ -22,11 +22,14 @@
 
 #include "sample/HtsSeekingSampleAnalysis.hh"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <boost/functional/hash.hpp>
@@ -42,6 +45,7 @@
 #include "core/ReadPairs.hh"
 #include "core/WorkerThreads.hh"
 #include "locus/LocusAnalyzer.hh"
+#include "locus/OfftargetRegionDiscovery.hh"
 #include "sample/AnalyzerFinder.hh"
 #include "sample/HtsFileSeeker.hh"
 #include "sample/HtsLowMemStreamingHelpers.hh"
@@ -125,9 +129,10 @@ bool shouldRecoverMate(
     return false;
 }
 
+// Recovers the far-away mate of each read in `readPairs` collected without it, for the reads `shouldRecover` accepts
 void recoverMates(
     htshelpers::MateExtractor& mateExtractor, FullReadPairs& readPairs,
-    const vector<unique_ptr<LocusAnalyzer>>& locusAnalyzers, const AnalyzerFinder& analyzerFinder)
+    const std::function<bool(const FullRead&)>& shouldRecover)
 {
 
     // compute a vector of MateRegionToRecover structs, each of which represents a GenomicRegion + a vector of
@@ -145,8 +150,7 @@ void recoverMates(
 
         const FullRead& read = readPair.firstMate ? *readPair.firstMate : *readPair.secondMate;
 
-        if (checkIfMatesWereMappedNearby(read.s)
-            || !shouldRecoverMate(read, locusAnalyzers, analyzerFinder)) {
+        if (checkIfMatesWereMappedNearby(read.s) || !shouldRecover(read)) {
             continue;
         }
 
@@ -213,11 +217,69 @@ FullReadPairs collectCandidateReads(
     }
 
     const int numReadsBeforeRecovery = readPairs.NumReads();
-    recoverMates(mateExtractor, readPairs, locusAnalyzers, analyzerFinder);
+    recoverMates(mateExtractor, readPairs, [&](const FullRead& read) {
+        return shouldRecoverMate(read, locusAnalyzers, analyzerFinder);
+    });
     const int numReadsAfterRecovery = readPairs.NumReads() - numReadsBeforeRecovery;
     spdlog::debug("Recovered {} reads", numReadsAfterRecovery);
 
     return readPairs;
+}
+
+GenomicRegion alignedRegion(const FullRead& read)
+{
+    return GenomicRegion(read.s.chromId, read.s.pos, read.s.pos + static_cast<int64_t>(read.r.sequence().length()));
+}
+
+bool overlapsAny(const GenomicRegion& region, const vector<GenomicRegion>& regions)
+{
+    return std::any_of(regions.begin(), regions.end(), [&](const GenomicRegion& other) {
+        return region.contigIndex() == other.contigIndex() && region.start() < other.end()
+            && other.start() < region.end();
+    });
+}
+
+// The seeds of off-target region discovery among a locus's read pairs: the alignments of the far-away mates of reads in
+// the locus's target regions, when those mates are in-repeat reads
+vector<GenomicRegion> findDiscoverySeeds(
+    const vector<const FullReadPair*>& locusReadPairs, const vector<GenomicRegion>& targetRegions,
+    const locus::IrrPairFinder& irrPairFinder)
+{
+    vector<GenomicRegion> seeds;
+    const auto addSeedIfFarMateIsInrepeatRead = [&](const FullRead& anchor, const FullRead& farMate) {
+        if (overlapsAny(alignedRegion(anchor), targetRegions) && farMate.s.isMapped
+            && irrPairFinder.isInrepeatRead(farMate.r.sequence()))
+        {
+            seeds.push_back(alignedRegion(farMate));
+        }
+    };
+    for (const FullReadPair* readPair : locusReadPairs)
+    {
+        if (readPair->numMatesSet() == 2 && !checkIfMatesWereMappedNearby(readPair->firstMate->s))
+        {
+            addSeedIfFarMateIsInrepeatRead(*readPair->firstMate, *readPair->secondMate);
+            addSeedIfFarMateIsInrepeatRead(*readPair->secondMate, *readPair->firstMate);
+        }
+    }
+    return seeds;
+}
+
+// The rate of mapped read starts per base in the `flankLength` bases on each side of the repeat, from the locus's reads
+double computeFlankReadStartsPerBase(
+    const vector<const FullReadPair*>& locusReadPairs, const GenomicRegion& repeatRegion, int64_t flankLength)
+{
+    const int64_t leftFlankStart = std::max<int64_t>(0, repeatRegion.start() - flankLength);
+    const auto startsInFlank = [&](const std::optional<FullRead>& read) {
+        return read && read->s.isMapped && read->s.chromId == repeatRegion.contigIndex()
+            && ((leftFlankStart <= read->s.pos && read->s.pos < repeatRegion.start())
+                || (repeatRegion.end() <= read->s.pos && read->s.pos < repeatRegion.end() + flankLength));
+    };
+    int numReadsStartingInFlanks = 0;
+    for (const FullReadPair* readPair : locusReadPairs)
+    {
+        numReadsStartingInFlanks += startsInFlank(readPair->firstMate) + startsInFlank(readPair->secondMate);
+    }
+    return numReadsStartingInFlanks / static_cast<double>(repeatRegion.start() - leftFlankStart + flankLength);
 }
 
 void analyzeReadPair(
@@ -409,6 +471,138 @@ void processLocus(
 }
 }
 
+vector<std::pair<Read, Read>> findReadPairsInDiscoveredOfftargetRegions(
+    const LocusAnalyzer& locusAnalyzer, const vector<const FullReadPair*>& locusReadPairs, int64_t flankLength,
+    int readLength, const ReferenceContigInfo& contigInfo, HtsFileSeeker& htsFileSeeker,
+    htshelpers::MateExtractor& mateExtractor)
+{
+    const LocusSpecification& locusSpec = locusAnalyzer.locusSpec();
+    const locus::IrrPairFinder& irrPairFinder = *locusAnalyzer.offtargetDiscoveryIrrPairFinder();
+    const vector<GenomicRegion> seeds
+        = findDiscoverySeeds(locusReadPairs, locusSpec.targetReadExtractionRegions(), irrPairFinder);
+    const vector<DiscoveredRegion> regions
+        = buildDiscoveredRegions(seeds, locusSpec.targetReadExtractionRegions());
+    if (regions.empty())
+    {
+        spdlog::debug("Locus {}: off-target region discovery found {} seeds and no regions", locusSpec.locusId(),
+            seeds.size());
+        return {};
+    }
+
+    const double flankReadStartsPerBase = computeFlankReadStartsPerBase(
+        locusReadPairs, locusSpec.variantSpecs().front().referenceLocus(), flankLength);
+    // Pairs already among the locus's reads are left out, so no pair is counted twice
+    std::unordered_set<string> locusFragmentIds;
+    for (const FullReadPair* readPair : locusReadPairs)
+    {
+        locusFragmentIds.insert((readPair->firstMate ? readPair->firstMate : readPair->secondMate)->r.fragmentId());
+    }
+
+    // Read the regions with the most seeds, skipping any that holds far more reads than the locus's flank coverage
+    // predicts. A fragment is attributed to the region it was first found in, for the per-region log lines.
+    const size_t numRegionsToRead = std::min<size_t>(regions.size(), kMaxDiscoveredRegions);
+    vector<int64_t> numReadsInRegion(numRegionsToRead, 0);
+    vector<bool> regionIsTooDeep(numRegionsToRead, false);
+    FullReadPairs regionReadPairs;
+    unordered_map<string, size_t> regionIndexByFragmentId;
+    for (size_t regionIndex = 0; regionIndex != numRegionsToRead; ++regionIndex)
+    {
+        const GenomicRegion& region = regions[regionIndex].region;
+        const int64_t maxReads = maxReadsInDiscoveredRegion(flankReadStartsPerBase, region, readLength);
+        vector<FullRead> regionReads;
+        htsFileSeeker.setRegion(region);
+        while (numReadsInRegion[regionIndex] <= maxReads && htsFileSeeker.trySeekingToNextPrimaryAlignment())
+        {
+            ++numReadsInRegion[regionIndex];
+            LinearAlignmentStats alignmentStats;
+            Read read = htsFileSeeker.decodeRead(alignmentStats);
+            if (alignmentStats.isPaired && locusFragmentIds.count(read.fragmentId()) == 0)
+            {
+                regionReads.emplace_back(std::move(read), std::move(alignmentStats));
+            }
+        }
+        regionIsTooDeep[regionIndex] = numReadsInRegion[regionIndex] > maxReads;
+        if (!regionIsTooDeep[regionIndex])
+        {
+            for (FullRead& read : regionReads)
+            {
+                regionIndexByFragmentId.emplace(read.r.fragmentId(), regionIndex);
+                regionReadPairs.Add(std::move(read));
+            }
+        }
+    }
+    // As in seeking mode, the far-away mate of an off-target read is looked up only if the read is an in-repeat read
+    recoverMates(mateExtractor, regionReadPairs, [&](const FullRead& read) {
+        return irrPairFinder.isInrepeatRead(read.r.sequence());
+    });
+
+    // A pair counts under the rule AnalyzerFinder applies to fixed OfftargetRegions before processOfftargetMates checks
+    // that both reads are in-repeat reads: both reads lie inside the regions, or, if the mates are far apart, one does
+    const auto isInsideARegionThatWasRead = [&](const FullRead& read) {
+        const GenomicRegion readRegion = alignedRegion(read);
+        for (size_t regionIndex = 0; regionIndex != numRegionsToRead; ++regionIndex)
+        {
+            const GenomicRegion& region = regions[regionIndex].region;
+            if (!regionIsTooDeep[regionIndex] && region.contigIndex() == readRegion.contigIndex()
+                && isAlignmentContainedInInterval(region.start(), region.end(), readRegion.start(), readRegion.end()))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    vector<std::pair<Read, Read>> inrepeatReadPairs;
+    vector<int> numPairsInRegion(numRegionsToRead, 0);
+    for (const auto& fragmentIdAndReadPair : regionReadPairs)
+    {
+        const FullReadPair& readPair = fragmentIdAndReadPair.second;
+        if (readPair.numMatesSet() != 2)
+        {
+            continue;
+        }
+        const FullRead& read = *readPair.firstMate;
+        const FullRead& mate = *readPair.secondMate;
+        const bool readIsInside = isInsideARegionThatWasRead(read);
+        const bool mateIsInside = isInsideARegionThatWasRead(mate);
+        const bool isCountedAsOfftargetPair = areMatesNearby(read.s.chromId, read.s.pos, mate.s.chromId, mate.s.pos)
+            ? readIsInside && mateIsInside
+            : readIsInside || mateIsInside;
+        if (isCountedAsOfftargetPair && irrPairFinder.check(read.r.sequence(), mate.r.sequence()))
+        {
+            inrepeatReadPairs.emplace_back(read.r, mate.r);
+            ++numPairsInRegion[regionIndexByFragmentId.at(fragmentIdAndReadPair.first)];
+        }
+    }
+
+    const auto numTooDeep = std::count(regionIsTooDeep.begin(), regionIsTooDeep.end(), true);
+    spdlog::info(
+        "Locus {}: off-target region discovery found {} seeds and {} regions, read {} ({} skipped as too deep) and "
+        "counted {} in-repeat read pairs",
+        locusSpec.locusId(), seeds.size(), regions.size(), numRegionsToRead - numTooDeep, numTooDeep,
+        inrepeatReadPairs.size());
+    for (size_t regionIndex = 0; regionIndex != regions.size(); ++regionIndex)
+    {
+        const string region = encode(contigInfo, regions[regionIndex].region);
+        const int numSeeds = regions[regionIndex].numSeeds;
+        if (regionIndex >= numRegionsToRead)
+        {
+            spdlog::debug("Locus {}: discovered region {} with {} seeds: dropped by the cap of {} regions",
+                locusSpec.locusId(), region, numSeeds, kMaxDiscoveredRegions);
+        }
+        else if (regionIsTooDeep[regionIndex])
+        {
+            spdlog::debug("Locus {}: discovered region {} with {} seeds: skipped as too deep, with over {} reads",
+                locusSpec.locusId(), region, numSeeds, numReadsInRegion[regionIndex] - 1);
+        }
+        else
+        {
+            spdlog::debug("Locus {}: discovered region {} with {} seeds: kept, with {} reads and {} in-repeat read pairs",
+                locusSpec.locusId(), region, numSeeds, numReadsInRegion[regionIndex], numPairsInRegion[regionIndex]);
+        }
+    }
+    return inrepeatReadPairs;
+}
+
 LocusFindings genotypeLocusWithSeekingModeReads(
     const ProgramParameters& programParams, vector<unique_ptr<LocusAnalyzer>>& locusAnalyzers,
     HtsFileSeeker& htsFileSeeker, htshelpers::MateExtractor& mateExtractor,
@@ -444,6 +638,19 @@ LocusFindings genotypeLocusWithSeekingModeReads(
                 offtargetReadPairsForMotifComposition.push_back(std::make_shared<FullReadPair>(readPair));
             }
         }
+    }
+
+    // Before processReads, which reverse-complements reads in place
+    if (locusAnalyzer.offtargetDiscoveryIrrPairFinder())
+    {
+        vector<const FullReadPair*> locusReadPairs;
+        for (const auto& fragmentIdAndReadPair : readPairs)
+        {
+            locusReadPairs.push_back(&fragmentIdAndReadPair.second);
+        }
+        locusAnalyzer.setDiscoveredOfftargetReadPairs(findReadPairsInDiscoveredOfftargetRegions(
+            locusAnalyzer, locusReadPairs, programParams.heuristics().regionExtensionLength(), typicalReadLength,
+            reference.contigInfo(), htsFileSeeker, mateExtractor));
     }
 
     processReads(locusAnalyzers, readPairs, analyzerFinder, alignerSelector);

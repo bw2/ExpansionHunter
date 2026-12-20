@@ -308,11 +308,41 @@ bool decodeIsInsidePseudoautosomalRegion(const Json& locusJson, const string& lo
     return field->get<bool>();
 }
 
+// Off-target region discovery adds a second genotype for a single repeat. A locus that lists OfftargetRegions is left
+// out so the two kinds of off-target regions don't mix: at a RareRepeat, the fixed regions already count toward the
+// regular genotype.
+static bool canDiscoverOfftargetRegions(const Json& locusJson, const std::vector<VariantTypeFromUser>& variantTypes)
+{
+    return variantTypes.size() == 1 && variantTypes.front() == VariantTypeFromUser::kCommonRepeat
+        && !checkIfFieldExists(locusJson, "OfftargetRegions");
+}
+
+bool decodeDiscoverOfftargetRegions(
+    const Json& locusJson, const string& locusId, const std::vector<VariantTypeFromUser>& variantTypes)
+{
+    const auto field = locusJson.find("DiscoverOfftargetRegions");
+    if (field == locusJson.end())
+    {
+        return false;
+    }
+    if (!field->is_boolean())
+    {
+        throw std::runtime_error(
+            "DiscoverOfftargetRegions of locus " + locusId + " must be true or false, not " + field->dump());
+    }
+    if (field->get<bool>() && !canDiscoverOfftargetRegions(locusJson, variantTypes))
+    {
+        throw std::runtime_error(
+            "Locus " + locusId + " has \"DiscoverOfftargetRegions\": true, but only a locus with a single variant of "
+            "type Repeat and no OfftargetRegions can have it");
+    }
+    return field->get<bool>();
+}
+
 /// \brief Translate a single locus from the catalog file json structure into an intermediate locus configuration
 ///
 static LocusDescription loadLocusDescription(
-    Json& locusJson, const ReferenceContigInfo& contigInfo, const HeuristicParameters& heuristicParams,
-    bool copyCatalogFields)
+    Json& locusJson, const ReferenceContigInfo& contigInfo, const ProgramParameters& params)
 {
     assertFieldExists(locusJson, "LocusId");
     std::string locusId = locusJson["LocusId"].get<string>();
@@ -375,10 +405,25 @@ static LocusDescription loadLocusDescription(
     {
         offtargetRegions.reserve(locusJson["OfftargetRegions"].size());
         assertRecordIsArray(locusJson["OfftargetRegions"]);
+        // A region on a contig the reads file lacks (e.g. a decoy contig) can hold no reads, so it is dropped rather
+        // than skipping the whole locus the way a missing ReferenceRegion contig does
+        std::vector<std::string> droppedRegions;
         for (const auto& locusEncoding : locusJson["OfftargetRegions"])
         {
-            GenomicRegion region = decode(contigInfo, locusEncoding.get<string>());
-            offtargetRegions.push_back(region);
+            try
+            {
+                offtargetRegions.push_back(decode(contigInfo, locusEncoding.get<string>()));
+            }
+            catch (const MissingContigError&)
+            {
+                droppedRegions.push_back(locusEncoding.get<string>());
+            }
+        }
+        if (!droppedRegions.empty())
+        {
+            spdlog::warn(
+                "Locus {}: ignoring {} of {} OfftargetRegions on contigs missing from the reads file: {}", locusId,
+                droppedRegions.size(), locusJson["OfftargetRegions"].size(), boost::algorithm::join(droppedRegions, ", "));
         }
     }
 
@@ -406,19 +451,25 @@ static LocusDescription loadLocusDescription(
 
     std::vector<std::string> knownMotifs = decodeKnownMotifs(locusJson, locusId);
 
+    // The catalog field is validated even when --disable-offtarget-discovery overrides it
+    const bool discoverOfftargetRegions = decodeDiscoverOfftargetRegions(locusJson, locusId, variantTypesFromUser)
+        ? !params.disableOfftargetDiscovery()
+        : params.discoverOfftargetRegions() && canDiscoverOfftargetRegions(locusJson, variantTypesFromUser);
+
     // Define known fields that ExpansionHunter processes
     static const std::set<std::string> knownFields = {
         "LocusId", "ReferenceRegion", "LocusStructure", "VariantType",
         "TargetRegion", "VariantId", "OfftargetRegions", "ErrorRate",
         "LikelihoodRatioThreshold", "MinimalLocusCoverage",
-        "RFC1MotifAnalysis", "PlotReadVisualization", "KnownMotifs", "IsInsidePseudoautosomalRegion"
+        "RFC1MotifAnalysis", "PlotReadVisualization", "KnownMotifs", "IsInsidePseudoautosomalRegion",
+        "DiscoverOfftargetRegions"
     };
 
     // Capture any extra fields not in the known set. Only needed when --copy-catalog-fields is set;
     // otherwise these are never written to the output, so walking every field of every parsed locus
     // (the whole catalog, before region filtering) just to discard the result is wasted work.
     Json extraFields;
-    if (copyCatalogFields) {
+    if (params.copyCatalogFields()) {
         for (auto it = locusJson.begin(); it != locusJson.end(); ++it) {
             if (knownFields.find(it.key()) == knownFields.end()) {
                 extraFields[it.key()] = it.value();
@@ -426,7 +477,7 @@ static LocusDescription loadLocusDescription(
         }
     }
 
-    const int64_t kExtensionLength = heuristicParams.regionExtensionLength();
+    const int64_t kExtensionLength = params.heuristics().regionExtensionLength();
     const auto firstReferenceRegion = referenceRegions.front();
     const auto lastReferenceRegion = referenceRegions.back();
 
@@ -461,7 +512,8 @@ static LocusDescription loadLocusDescription(
         minimalLocusCoverage,
         plotConditions,
         extraFields,
-        knownMotifs
+        knownMotifs,
+        discoverOfftargetRegions
     );
 }
 
@@ -763,7 +815,7 @@ LocusDescriptionCatalog loadLocusDescriptions(const ProgramParameters& params, c
             std::optional<LocusDescription> maybeLocusDescription;
             try
             {
-                maybeLocusDescription.emplace(loadLocusDescription(locusJson, contigInfo, params.heuristics(), params.copyCatalogFields()));
+                maybeLocusDescription.emplace(loadLocusDescription(locusJson, contigInfo, params));
             }
             catch (const MissingContigError& e)
             {

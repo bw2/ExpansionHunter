@@ -45,6 +45,14 @@ optional arguments.
    coverage falls below this value. Set to 10 by default.
 * `--region-extension-length <int>` Specifies how far from on/off-target regions
    to search for informative reads. Set to 1000 by default.
+* `--discover-offtarget-regions` Turns on off-target region discovery, which adds `GenotypeWithOfftargetReads` (and,
+   where it differs from `Genotype`, read visualizations of it) to the output, at every locus with a single `Repeat` variant and no `OfftargetRegions`, as if its catalog record had
+   `"DiscoverOfftargetRegions": true`. `--disable-offtarget-discovery` turns it off at every locus, overriding the
+   catalog. The two options are mutually exclusive. Discovery is not supported in `streaming` mode, and in
+   `optimized-streaming` mode it runs only at loci genotyped by the full genotyper (every locus under
+   `--genotyping-approach only-full`) whose reads were not reservoir-sampled (`--max-depth`). See
+   [Variant catalog files](04_VariantCatalogFiles.md) and
+   [Off-target region discovery](05_OutputJsonFiles.md#off-target-region-discovery).
 * `--max-depth <int>` In `optimized-streaming` mode,
    this caps the average read depth processed at each locus using reservoir sampling.
    The cap is turned into a per-locus limit of `max-depth × (W + L) / L` reads (kept as half as many read

@@ -242,7 +242,8 @@ public:
         bool initResume = false, size_t initAbortAfterLoci = 0,
         MotifCompositionMode initMotifCompositionMode = MotifCompositionMode::kOff,
         bool initEnableFlankingVariants = false,
-        bool initEnableCompressedReadViz = true)
+        bool initEnableCompressedReadViz = true, bool initDiscoverOfftargetRegions = false,
+        bool initDisableOfftargetDiscovery = false)
         : threadCount(initThreadCount)
         , enableBamletOutput(initEnableBamletOutput)
         , enableAlleleQualityMetrics_(initEnableAlleleQualityMetrics)
@@ -258,6 +259,8 @@ public:
         , motifCompositionMode_(initMotifCompositionMode)
         , enableFlankingVariants_(initEnableFlankingVariants)
         , enableCompressedReadViz_(initEnableCompressedReadViz)
+        , discoverOfftargetRegions_(initDiscoverOfftargetRegions)
+        , disableOfftargetDiscovery_(initDisableOfftargetDiscovery)
         , inputPaths_(std::move(inputPaths))
         , sortCatalogBy_(sortCatalogBy)
         , outputPaths_(std::move(outputPaths))
@@ -321,6 +324,11 @@ public:
     bool enableFlankingVariants() const { return enableFlankingVariants_; }
     // --disable-compressed-readviz-output: omit the compact CompressedReadViz read-pileup string from JSON output.
     bool enableCompressedReadViz() const { return enableCompressedReadViz_; }
+    // --discover-offtarget-regions: turn on DiscoverOfftargetRegions at every catalog locus that can have it.
+    // --disable-offtarget-discovery: turn it off at every locus, overriding the catalog. They are mutually exclusive,
+    // and are applied when the catalog is loaded (see io/CatalogLoading.hh).
+    bool discoverOfftargetRegions() const { return discoverOfftargetRegions_; }
+    bool disableOfftargetDiscovery() const { return disableOfftargetDiscovery_; }
 
     // The genotype-quality model used to annotate output (embedded by default, or loaded
     // from --genotype-quality-model). Null when no model is available, in which case no
@@ -351,6 +359,8 @@ private:
     MotifCompositionMode motifCompositionMode_;
     bool enableFlankingVariants_;
     bool enableCompressedReadViz_;
+    bool discoverOfftargetRegions_;
+    bool disableOfftargetDiscovery_;
     InputPaths inputPaths_;
     SortCatalogBy sortCatalogBy_;
     OutputPaths outputPaths_;

@@ -39,7 +39,8 @@ struct RepeatNodeAlignment
 
 /// Ungapped alignment of an in-repeat read (or its reverse complement, whichever fits better) to copies of a repeat
 /// node, starting at the motif rotation with the fewest mismatches; ties go to the forward strand and the earliest
-/// rotation. Bases are compared case-insensitively.
+/// rotation. Bases are compared case-insensitively, and a degenerate base of the motif (eg. the R of RFC1's AARRG)
+/// matches each base it stands for, as in graph alignment.
 RepeatNodeAlignment
 alignToRepeatNode(const graphtools::Graph& graph, graphtools::NodeId repeatNode, const std::string& read);
 

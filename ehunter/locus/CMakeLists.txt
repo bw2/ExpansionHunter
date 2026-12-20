@@ -10,6 +10,7 @@ target_sources(ExpansionHunterLib # Requires CMake 3.13 or later
         LocusSpecification.hh LocusSpecification.cpp
         LongestPureSegments.hh LongestPureSegments.cpp
         MotifComposition.hh MotifComposition.cpp
+        OfftargetRegionDiscovery.hh OfftargetRegionDiscovery.cpp
         RepeatAnalyzer.hh RepeatAnalyzer.cpp
         RFC1MotifAnalysis.hh RFC1MotifAnalysis.cpp
         RFC1MotifAnalysisUtil.hh RFC1MotifAnalysisUtil.cpp
@@ -25,4 +26,6 @@ target_sources(UnitTests # Requires CMake 3.13 or later
         IrrPairFinderTest.cpp
         LocusAlignerTest.cpp
         LocusAnalyzerTest.cpp
+        OfftargetRegionDiscoveryTest.cpp
+        RepeatAnalyzerTest.cpp
         )

@@ -69,4 +69,11 @@ bool decodeUseRFC1MotifAnalysis(const nlohmann::json& locusJson);
 bool decodeIsInsidePseudoautosomalRegion(
     const nlohmann::json& locusJson, const std::string& locusId, ChromType contigChromType);
 
+// The optional "DiscoverOfftargetRegions" field of a catalog locus record (false if absent). Throws if the value is not
+// a boolean, or is true for a locus that does not have exactly one variant of type Repeat or that lists
+// OfftargetRegions. loadLocusDescriptions applies --discover-offtarget-regions (which turns discovery on at every locus
+// that could have the field) and --disable-offtarget-discovery (which turns it off everywhere) on top of this value.
+bool decodeDiscoverOfftargetRegions(
+    const nlohmann::json& locusJson, const std::string& locusId, const std::vector<VariantTypeFromUser>& variantTypes);
+
 }

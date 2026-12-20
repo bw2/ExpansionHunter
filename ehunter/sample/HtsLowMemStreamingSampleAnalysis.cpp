@@ -184,15 +184,35 @@ void annotateRepeatFindings(
 }
 
 
+// Opens the index-seeking readers the first time a locus needs them, since most catalogs have no such locus: one that
+// uses OfftargetRegions (see genotypeLocusWithOfftargetRegions), or one with off-target region discovery. Like seeking
+// mode's, the mate extractor is separate from the streaming one and caches mates only under --cache-mates.
+void openIndexSeekers(const ProgramParameters& params, std::unique_ptr<htshelpers::HtsFileSeeker>& htsFileSeeker,
+    std::unique_ptr<htshelpers::MateExtractor>& mateExtractor)
+{
+    if (!htsFileSeeker) {
+        const InputPaths& inputPaths = params.inputPaths();
+        htsFileSeeker = std::make_unique<htshelpers::HtsFileSeeker>(
+            inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference());
+        mateExtractor = std::make_unique<htshelpers::MateExtractor>(
+            inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference(), params.cacheMates());
+    }
+}
+
+
 // Genotype a single locus and return the result instead of writing it inline, so the call can run on a
 // worker thread while the json/vcf writes happen later on the single-threaded writer (preserving output
 // order). Exceptions are captured into the result (kError) rather than thrown, matching the per-locus
-// error isolation of the serial path.
+// error isolation of the serial path, except a ReadFailureError while reading the regions found by off-target region
+// discovery, which stops the run as in genotypeLocusWithOfftargetRegions. The index-seeking readers that discovery
+// reads those regions with are given (opened by openIndexSeekers) only for a locus with off-target region discovery
+// whose reads were not reservoir-sampled, and are null otherwise.
 LocusOutput genotypeLocusFull(const ProgramParameters& params, Reference& reference, unsigned locusIndex,
                   const LocusDescription& locusDescription,
                   const std::vector<shared_ptr<FullReadPair>>& readPairs, bool reservoirSampled,
                   int typicalReadLength, graphtools::AlignerSelector& alignerSelector,
-                  BamletWriterPtr bamletWriter) {
+                  BamletWriterPtr bamletWriter, htshelpers::HtsFileSeeker* indexSeeker,
+                  htshelpers::MateExtractor* indexMateExtractor) {
 
     LocusOutput out;
     out.locusIndex = locusIndex;
@@ -209,6 +229,8 @@ LocusOutput genotypeLocusFull(const ProgramParameters& params, Reference& refere
         // convert the lite-weight LocusDescription object into the heavier LocusSpecification
         LocusSpecification locusSpec = decodeLocusSpecification(locusDescription, reference, params.heuristics(), true);
         applyPlotPolicyFromCommandLine(params, locusSpec);
+        // No readers means discovery does not run here (see above), so the analyzer does not collect for it
+        if (!indexSeeker) { locusSpec.setDiscoverOfftargetRegions(false); }
 
         // analyze the read data
         //
@@ -280,6 +302,18 @@ LocusOutput genotypeLocusFull(const ProgramParameters& params, Reference& refere
             }
         }
 
+        // Off-target region discovery, from the streamed reads and the far-away mates prepareCache cached for them. The
+        // caller gives the index-seeking readers only for the loci where it runs.
+        if (indexSeeker) {
+            std::vector<const FullReadPair*> locusReadPairs;
+            for (const auto& readPair : readPairs) {
+                locusReadPairs.push_back(readPair.get());
+            }
+            out.analyzer->setDiscoveredOfftargetReadPairs(findReadPairsInDiscoveredOfftargetRegions(
+                *out.analyzer, locusReadPairs, params.heuristics().regionExtensionLength(), typicalReadLength,
+                reference.contigInfo(), *indexSeeker, *indexMateExtractor));
+        }
+
         // genotype the locus
         out.findings = out.analyzer->analyze(sampleSex, boost::none, params.outputPaths().outputPrefix());
 
@@ -300,6 +334,9 @@ LocusOutput genotypeLocusFull(const ProgramParameters& params, Reference& refere
         if (out.kind == LocusOutput::Kind::kGenotyped) {
             addMotifComposition(params, reference, out.analyzer->locusSpec(), out.findings, readPairs, typicalReadLength);
         }
+    } catch (const htshelpers::ReadFailureError&) {
+        // A read failure in off-target region discovery stops the run, as in genotypeLocusWithOfftargetRegions
+        throw;
     } catch (const std::exception& e) {
         out.kind = LocusOutput::Kind::kError;
         out.message = e.what();
@@ -600,8 +637,6 @@ void doTheAnalysis(
     // would garble the terminal.
     std::unique_ptr<boost::timer::progress_display> progressBar;
 
-    const InputPaths& inputPaths = params.inputPaths();
-
     // jsonWriter and vcfWriter are injected by the caller. Each sweep finalizes its own writer via the
     // jsonWriter.close()/vcfWriter.close() calls at the end of this function.
 
@@ -642,11 +677,10 @@ void doTheAnalysis(
     // buffers warm instead of reallocating ~hundreds of KB per locus.
     graphtools::AlignerSelector alignerSelector(params.heuristics().alignerType());
 
-    // Index-seeking readers for loci that use OfftargetRegions (see genotypeLocusWithOfftargetRegions). They are
-    // opened only when the first such locus is reached, since most catalogs have none. Like seeking mode's, the
-    // mate extractor is separate from `mateExtractor` and caches mates only under --cache-mates.
-    std::unique_ptr<htshelpers::HtsFileSeeker> offtargetLocusSeeker;
-    std::unique_ptr<htshelpers::MateExtractor> offtargetLocusMateExtractor;
+    // Index-seeking readers for loci that use OfftargetRegions and for off-target region discovery, opened by
+    // openIndexSeekers when the first such locus is reached
+    std::unique_ptr<htshelpers::HtsFileSeeker> indexSeeker;
+    std::unique_ptr<htshelpers::MateExtractor> indexMateExtractor;
 
     // Genotyping runs serially within this call (one contig / whole-file sweep per call); cross-contig
     // parallelism is handled by the caller. genotypeLocusFull copies each Read before processMates instead
@@ -703,15 +737,10 @@ void doTheAnalysis(
             // them, not from its streamed reads (see genotypeLocusWithOfftargetRegions). This applies under every
             // --genotyping-approach, including only-quick, and even when no reads were streamed for the locus.
             if (locusUsesOfftargetRegions(locusDescriptionCatalog[locusIndex])) {
-                if (!offtargetLocusSeeker) {
-                    offtargetLocusSeeker = std::make_unique<htshelpers::HtsFileSeeker>(
-                        inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference());
-                    offtargetLocusMateExtractor = std::make_unique<htshelpers::MateExtractor>(
-                        inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference(), params.cacheMates());
-                }
+                openIndexSeekers(params, indexSeeker, indexMateExtractor);
                 LocusOutput out = genotypeLocusWithOfftargetRegions(params, reference, locusIndex,
-                    locusDescriptionCatalog[locusIndex], typicalReadLength, *offtargetLocusSeeker,
-                    *offtargetLocusMateExtractor, alignerSelector, bamletWriter);
+                    locusDescriptionCatalog[locusIndex], typicalReadLength, *indexSeeker, *indexMateExtractor,
+                    alignerSelector, bamletWriter);
                 writeOutput(out);
                 locusCachesMap.erase(locusIndex);
                 continue;
@@ -755,9 +784,20 @@ void doTheAnalysis(
                         locusDescriptionCatalog[locusIndex].locusId(), "genotyping_approach_only_quick");
                     checkpointLocus(locusDescriptionCatalog[locusIndex].locusId());
                 } else {
+                    // Off-target region discovery is skipped when the reads were reservoir-sampled, since the seeds
+                    // and the flank coverage would then come from a sample of them. Its readers are opened here,
+                    // outside genotypeLocusFull's per-locus error handling, so that a reads file or index that can't be
+                    // opened stops the run, as it does for loci that use OfftargetRegions.
+                    const bool discoverOfftargetRegions = locusDescriptionCatalog[locusIndex].discoverOfftargetRegions()
+                        && !locusCache->reservoirSampled();
+                    if (discoverOfftargetRegions) {
+                        openIndexSeekers(params, indexSeeker, indexMateExtractor);
+                    }
                     LocusOutput out = genotypeLocusFull(params, reference, locusIndex,
                         locusDescriptionCatalog[locusIndex], locusCache->readPairs, locusCache->reservoirSampled(),
-                        typicalReadLength, alignerSelector, bamletWriter);
+                        typicalReadLength, alignerSelector, bamletWriter,
+                        discoverOfftargetRegions ? indexSeeker.get() : nullptr,
+                        discoverOfftargetRegions ? indexMateExtractor.get() : nullptr);
                     writeOutput(out);
                 }
             }

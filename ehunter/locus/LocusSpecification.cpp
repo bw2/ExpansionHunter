@@ -139,7 +139,8 @@ LocusDescription::LocusDescription(
     std::optional<double> minLocusCoverage,
     std::vector<PlotReadVisualization> plotConditions,
     std::optional<nlohmann::json> extraFields,
-    std::vector<std::string> knownMotifs)
+    std::vector<std::string> knownMotifs,
+    bool discoverOfftargetRegions)
     : locusId_(std::move(locusId))
     , locusStructure_(std::move(locusStructure))
     , locusAndFlanksStart_(locusAndFlanksStart)
@@ -149,7 +150,7 @@ LocusDescription::LocusDescription(
     , locusContigIndex_(locusContigIndex)
     , chromType_(static_cast<uint8_t>(chromType))
     , singleVariantType_(0)
-    , flags_(useRFC1MotifAnalysis ? kUseRFC1MotifAnalysis : 0)
+    , flags_((useRFC1MotifAnalysis ? kUseRFC1MotifAnalysis : 0) | (discoverOfftargetRegions ? kDiscoverOfftargetRegions : 0))
 {
     auto ensureExtended = [&]() -> ExtendedFields& {
         if (!extended_)

@@ -330,6 +330,19 @@ int main(int argc, char** argv)
         else
         {
             spdlog::info("Running sample analysis in streaming mode");
+            // Discovery reads the discovered regions through the index, which streaming mode does not use, so it is
+            // turned off at every locus
+            if (std::any_of(regionCatalog.begin(), regionCatalog.end(), [](const LocusSpecification& locusSpec) {
+                    return locusSpec.discoverOfftargetRegions();
+                }))
+            {
+                spdlog::warn("Off-target region discovery is not supported in streaming mode, so no locus gets "
+                             "GenotypeWithOfftargetReads. Use seeking or optimized-streaming mode for it");
+                for (auto& locusSpec : regionCatalog)
+                {
+                    locusSpec.setDiscoverOfftargetRegions(false);
+                }
+            }
             sampleFindings = htsStreamingSampleAnalysis(params, heuristicParams, regionCatalog, bamletWriter);
         }
         bamletWriter->finish();  // join the writer thread and surface any deferred bamlet write error

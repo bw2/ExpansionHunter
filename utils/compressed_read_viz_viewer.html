@@ -465,8 +465,11 @@
           const data = JSON.parse(text);
           const locusResults = data.LocusResults || {};
           loadedLoci = [];
+          // A locus can contribute two entries to loadedLoci (see below), so loci are counted separately
+          let numLociWithViz = 0;
           for (const [locusId, rec] of Object.entries(locusResults)) {
             if (!rec || typeof rec.CompressedReadViz !== 'string') continue;
+            numLociWithViz++;
             const variants = rec.Variants || {};
             const gts = Object.values(variants)
               .filter((v) => v && v.Genotype != null)
@@ -477,12 +480,25 @@
               coverage: rec.Coverage,
               viz: rec.CompressedReadViz,
             });
+            // Its version for the genotype with off-target reads, named like ExpansionHunter's image of it
+            if (typeof rec.CompressedReadVizWithOfftargetReads === 'string') {
+              loadedLoci.push({
+                locusId: locusId + '.with_offtarget_reads',
+                genotype: Object.values(variants)
+                  .filter((v) => v && v.GenotypeWithOfftargetReads != null)
+                  .map((v) => String(v.GenotypeWithOfftargetReads))
+                  .join(', '),
+                coverage: rec.Coverage,
+                viz: rec.CompressedReadVizWithOfftargetReads,
+              });
+            }
           }
           if (loadedLoci.length === 0) {
             throw new Error('No loci with CompressedReadViz found in ' + file.name);
           }
           sidebar.classList.remove('hidden');
-          fileSummary.textContent = file.name + ' (' + loadedLoci.length + ' loci with ReadViz)';
+          fileSummary.textContent = file.name + ' (' + numLociWithViz + ' loci with ReadViz'
+            + (loadedLoci.length > numLociWithViz ? ', ' + loadedLoci.length + ' read visualizations' : '') + ')';
           activeLocus = loadedLoci[0];
           vizInput.value = activeLocus.viz;
           renderLocusList();

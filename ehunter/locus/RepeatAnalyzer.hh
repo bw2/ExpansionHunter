@@ -58,6 +58,13 @@ public:
 
     const std::string& repeatUnit() const { return repeatUnit_; }
     void addInrepeatReadPair() { countOfInrepeatReadPairs_++; }
+    // The number of in-repeat read pairs found in the locus's discovered off-target regions (see
+    // locus/OfftargetRegionDiscovery.hh). Once it is set, analyze() also computes the genotype with these pairs and the
+    // unaligned ones below (GenotypeWithOfftargetReads), leaving everything else it computes unchanged.
+    void setCountOfDiscoveredOfftargetReadPairs(int count) { countOfDiscoveredOfftargetReadPairs_ = count; }
+    // An in-repeat read pair placed at the locus whose reads didn't align to it, at a locus with off-target region
+    // discovery. It counts only toward the genotype with off-target reads.
+    void addUnalignedInrepeatReadPair() { countOfUnalignedInrepeatReadPairs_++; }
 
     void processMates(
         const Read& read, const graphtools::GraphAlignment& readAlignment, const Read& mate,
@@ -72,6 +79,8 @@ private:
     GraphVariantAlignmentStatsCalculator alignmentStatsCalculator_;
 
     int countOfInrepeatReadPairs_;
+    boost::optional<int> countOfDiscoveredOfftargetReadPairs_;
+    int countOfUnalignedInrepeatReadPairs_ = 0;
     strgt::AlignMatrix alignMatrix_;
 };
 

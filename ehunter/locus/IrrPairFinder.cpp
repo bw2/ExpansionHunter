@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "graphalign/GraphAlignmentOperations.hh"
+#include "graphutils/BaseMatching.hh"
 #include "graphutils/SequenceOperations.hh"
 
 using std::string;
@@ -58,7 +59,8 @@ RepeatNodeAlignment alignToRepeatNode(const graphtools::Graph& graph, graphtools
             int mismatches = 0;
             for (int pos = 0; pos != readLen; ++pos)
             {
-                mismatches += strands[strand][pos] != motif[(offset + pos) % motifLen];
+                mismatches += !graphtools::checkIfReferenceBaseMatchesQueryBase(
+                    motif[(offset + pos) % motifLen], strands[strand][pos]);
             }
             if (mismatches < bestMismatches)
             {
@@ -75,7 +77,8 @@ RepeatNodeAlignment alignToRepeatNode(const graphtools::Graph& graph, graphtools
     int runStart = 0;
     for (int pos = 1; pos <= readLen; ++pos)
     {
-        const auto isMatch = [&](int p) { return seq[p] == motif[(bestOffset + p) % motifLen]; };
+        const auto isMatch = [&](int p)
+        { return graphtools::checkIfReferenceBaseMatchesQueryBase(motif[(bestOffset + p) % motifLen], seq[p]); };
         if (pos == readLen || isMatch(pos) != isMatch(runStart))
         {
             operations.emplace_back(

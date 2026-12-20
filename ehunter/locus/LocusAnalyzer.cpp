@@ -22,6 +22,7 @@
 #include "locus/LocusAnalyzer.hh"
 
 #include <algorithm>
+#include <iterator>
 
 #include "graphutils/SequenceOperations.hh"
 
@@ -90,6 +91,24 @@ static RepeatFindings* findOnlyRepeatFindings(const LocusSpecification& locusSpe
         : dynamic_cast<RepeatFindings*>(findingsIt->second.get());
 }
 
+// An in-repeat read pair with no position at the locus, as an off-target in-repeat read pair for REViewer: both mates
+// are laid on the repeat node alone, and REViewer places them inside the repeat. Read 1 goes in the read slot, as in
+// LocusAligner::align.
+static AlignedFragment
+layInrepeatPairOnRepeatNode(const graphtools::Graph& graph, NodeId repeatNode, const Read& read, const Read& mate)
+{
+    const bool isMateRead1 = mate.isFirstMate() && !read.isFirstMate();
+    const Read& read1 = isMateRead1 ? mate : read;
+    const Read& read2 = isMateRead1 ? read : mate;
+    RepeatNodeAlignment align1 = alignToRepeatNode(graph, repeatNode, read1.sequence());
+    RepeatNodeAlignment align2 = alignToRepeatNode(graph, repeatNode, read2.sequence());
+    return { read1.fragmentId(),
+             align1.isReverseComplemented ? graphtools::reverseComplement(read1.sequence()) : read1.sequence(),
+             std::move(align1.align), read1.isReversed() == align1.isReverseComplemented,
+             align2.isReverseComplemented ? graphtools::reverseComplement(read2.sequence()) : read2.sequence(),
+             std::move(align2.align), read2.isReversed() == align2.isReverseComplemented, true };
+}
+
 LocusAnalyzer::LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParameters& params, BamletWriterPtr writer,
                              bool enableAlleleQualityMetrics, bool enableConsensusSequences,
                              bool enableFlankingVariants, bool enableCompressedReadViz)
@@ -132,6 +151,11 @@ LocusAnalyzer::LocusAnalyzer(LocusSpecification locusSpec, const HeuristicParame
                     throw std::logic_error(message);
                 }
                 addIrrPairFinder(motif);
+            }
+            // Catalog loading lets only a locus with a single repeat have discovery
+            if (locusSpec_.discoverOfftargetRegions())
+            {
+                offtargetDiscoveryIrrPairFinder_ = IrrPairFinder(motif);
             }
 
             addRepeatAnalyzer(variantSpec.id(), repeatNodeId);
@@ -187,6 +211,25 @@ void LocusAnalyzer::processOntargetMates(Read& read, Read* mate, graphtools::Ali
         return;
     }
 
+    // An in-repeat read pair placed at the locus fails to align to it, since its reads have no flanking sequence. The
+    // regular genotype of a Repeat drops it, but like a RareRepeat's, the genotype with off-target reads counts it.
+    if (offtargetDiscoveryIrrPairFinder_ && neitherMateAligned && mate
+        && offtargetDiscoveryIrrPairFinder_->check(read.sequence(), mate->sequence()))
+    {
+        for (auto& variantAnalyzer : variantAnalyzers_)
+        {
+            if (auto repeatAnalyzer = dynamic_cast<RepeatAnalyzer*>(variantAnalyzer.get()))
+            {
+                repeatAnalyzer->addUnalignedInrepeatReadPair();
+            }
+        }
+        if (alignmentBuffer_)
+        {
+            offtargetReadPairs_.emplace_back(read, *mate);
+        }
+        return;
+    }
+
     if (bothMatesAligned)
     {
         statsCalc_.inspect(*alignedPair.first, *alignedPair.second);
@@ -234,21 +277,11 @@ void LocusAnalyzer::processOfftargetMates(const Read& read, const Read& mate)
             throw std::logic_error(message);
         }
 
-        // Buffer the pair so REViewer can show it. It has no position at the locus, so both mates are laid on the
-        // rare repeat's node alone, and REViewer places them inside the repeat. Read 1 goes in the read slot, as in
-        // LocusAligner::align.
+        // Buffer the pair so REViewer can show it
         if (alignmentBuffer_ && locusSpec_.usesOfftargetRegions())
         {
-            const bool isMateRead1 = mate.isFirstMate() && !read.isFirstMate();
-            const Read& read1 = isMateRead1 ? mate : read;
-            const Read& read2 = isMateRead1 ? read : mate;
-            RepeatNodeAlignment align1 = alignToRepeatNode(locusSpec_.regionGraph(), repeatNode, read1.sequence());
-            RepeatNodeAlignment align2 = alignToRepeatNode(locusSpec_.regionGraph(), repeatNode, read2.sequence());
-            alignmentBuffer_->tryInsertFragment({ read1.fragmentId(),
-                align1.isReverseComplemented ? graphtools::reverseComplement(read1.sequence()) : read1.sequence(),
-                std::move(align1.align), read1.isReversed() == align1.isReverseComplemented,
-                align2.isReverseComplemented ? graphtools::reverseComplement(read2.sequence()) : read2.sequence(),
-                std::move(align2.align), read2.isReversed() == align2.isReverseComplemented, true });
+            alignmentBuffer_->tryInsertFragment(
+                layInrepeatPairOnRepeatNode(locusSpec_.regionGraph(), repeatNode, read, mate));
         }
     }
 }
@@ -636,10 +669,97 @@ LocusFindings LocusAnalyzer::analyze(
         }
     }
 
+    try
+    {
+        addReadVisualizationsWithOfftargetReads(locusFindings, outputPrefix);
+    }
+    catch (const std::exception& e)
+    {
+        spdlog::error("Failed to visualize the reads of locus {} with off-target reads: {}", locusSpec_.locusId(),
+            e.what());
+    }
+
     return locusFindings;
 }
 
+void LocusAnalyzer::addReadVisualizationsWithOfftargetReads(
+    LocusFindings& locusFindings, const string& outputPrefix) const
+{
+    const RepeatFindings* repeatFindings = findOnlyRepeatFindings(locusSpec_, locusFindings);
+    if (!alignmentBuffer_ || !repeatFindings || !repeatFindings->optionalGenotype()
+        || !repeatFindings->genotypeWithOfftargetReads())
+    {
+        return;
+    }
+    const RepeatGenotype& genotype = *repeatFindings->optionalGenotype();
+    const RepeatGenotype& genotypeWithOfftargetReads = *repeatFindings->genotypeWithOfftargetReads();
+    if (genotypeWithOfftargetReads.shortAlleleSizeInUnits() == genotype.shortAlleleSizeInUnits()
+        && genotypeWithOfftargetReads.longAlleleSizeInUnits() == genotype.longAlleleSizeInUnits())
+    {
+        return;
+    }
+
+    // REViewer reads only the genotype from the findings, and draws the off-target read pairs only if they were counted
+    const VariantSpecification& repeatVariantSpec = *findOnlyRepeatVariantSpec(locusSpec_);
+    LocusFindings findingsWithOfftargetReads(locusFindings.stats);
+    auto repeatFindingsWithOfftargetReads = std::make_unique<RepeatFindings>(CountTable(), CountTable(), CountTable(),
+        repeatFindings->alleleCount(), genotypeWithOfftargetReads, repeatFindings->genotypeFilter());
+    repeatFindingsWithOfftargetReads->setOfftargetIrrPairsWereCounted(true);
+    findingsWithOfftargetReads.findingsForEachVariant.emplace(
+        repeatVariantSpec.id(), std::move(repeatFindingsWithOfftargetReads));
+
+    const bool plotImage = reviewer::shouldPlotReadVisualization(locusSpec_, locusFindings)
+        || reviewer::shouldPlotReadVisualization(locusSpec_, findingsWithOfftargetReads);
+    if (!enableCompressedReadViz_ && !plotImage)
+    {
+        return;
+    }
+
+    AlignmentBuffer alignmentBufferWithOfftargetReads = *alignmentBuffer_;
+    for (const auto& [read, mate] : offtargetReadPairs_)
+    {
+        alignmentBufferWithOfftargetReads.tryInsertFragment(
+            layInrepeatPairOnRepeatNode(locusSpec_.regionGraph(), repeatVariantSpec.nodes().front(), read, mate));
+    }
+    const auto reviewerContext = reviewer::runReviewerWorkflow(locusSpec_, alignmentBufferWithOfftargetReads,
+        findingsWithOfftargetReads, locusFindings.stats.meanFragLength(), false);
+    if (!reviewerContext)
+    {
+        return;
+    }
+
+    if (enableCompressedReadViz_)
+    {
+        locusFindings.compressedReadVizWithOfftargetReads = reviewer::encodeCompressedReadViz(reviewerContext->paths,
+            reviewerContext->fragById, reviewerContext->fragAssignment, reviewerContext->fragPathAlignsById);
+    }
+    if (plotImage)
+    {
+        const std::string svgPath = outputPrefix + "." + locusSpec_.locusId() + ".with_offtarget_reads.svg";
+        reviewer::generateSvg(reviewer::generateBlueprint(reviewerContext->paths, reviewerContext->fragById,
+                                  reviewerContext->fragAssignment, reviewerContext->fragPathAlignsById),
+            svgPath);
+        spdlog::info("REViewer: Generated SVG with off-target reads for locus {} at {}", locusSpec_.locusId(), svgPath);
+    }
+}
+
 void LocusAnalyzer::addIrrPairFinder(std::string motif) { irrPairFinder_ = IrrPairFinder(std::move(motif)); }
+
+void LocusAnalyzer::setDiscoveredOfftargetReadPairs(std::vector<std::pair<Read, Read>> readPairs)
+{
+    for (auto& variantAnalyzer : variantAnalyzers_)
+    {
+        if (auto repeatAnalyzer = dynamic_cast<RepeatAnalyzer*>(variantAnalyzer.get()))
+        {
+            repeatAnalyzer->setCountOfDiscoveredOfftargetReadPairs(static_cast<int>(readPairs.size()));
+        }
+    }
+    if (alignmentBuffer_)
+    {
+        offtargetReadPairs_.insert(offtargetReadPairs_.end(), std::make_move_iterator(readPairs.begin()),
+            std::make_move_iterator(readPairs.end()));
+    }
+}
 
 void LocusAnalyzer::addRepeatAnalyzer(std::string variantId, graphtools::NodeId nodeId)
 {

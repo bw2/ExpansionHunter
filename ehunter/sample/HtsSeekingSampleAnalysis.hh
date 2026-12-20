@@ -24,6 +24,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "io/BamletWriter.hh"
@@ -39,12 +40,28 @@
 namespace ehunter
 {
 
-// `contigInfo` (the reads file's contigs) and `typicalReadLength` are used only by --output-motif-composition: each
-// thread opens its own reference reader with `contigInfo`, and `typicalReadLength` decides which motif sizes qualify.
+// `contigInfo` (the reads file's contigs) and `typicalReadLength` are used by --output-motif-composition and by
+// off-target region discovery: each thread opens its own reference reader with `contigInfo`, which discovery also names
+// its regions with in the log, and `typicalReadLength` decides which motif sizes qualify and which discovered regions
+// are skipped as too deep.
 SampleFindings htsSeekingSampleAnalysis(
     const ProgramParameters& programParams, const HeuristicParameters& heuristicParams,
     const RegionCatalog& regionCatalog, BamletWriterPtr alignmentWriter, const ReferenceContigInfo& contigInfo,
     int typicalReadLength);
+
+// Off-target region discovery (see locus/OfftargetRegionDiscovery.hh) for a locus whose analyzer has an
+// offtargetDiscoveryIrrPairFinder(). `locusReadPairs` are the read pairs the locus is genotyped from, with the far-away
+// mates of its reads, and give the seeds and the coverage of the `flankLength` bases on each side of the repeat. Reads
+// the discovered regions through the index, recovers the far-away mates of their in-repeat reads, and returns the
+// read pairs found there whose reads are both in-repeat reads (first mate first), leaving out the fragments in
+// `locusReadPairs`. A pair is kept as it would be at a locus that listed the regions as OfftargetRegions: only if both
+// of its reads lie inside the regions, or, if they are far apart, one of them does.
+// Logs one info line when there were regions to read, and one debug line per region. `contigInfo` names the regions
+// in the log.
+std::vector<std::pair<Read, Read>> findReadPairsInDiscoveredOfftargetRegions(
+    const locus::LocusAnalyzer& locusAnalyzer, const std::vector<const FullReadPair*>& locusReadPairs,
+    int64_t flankLength, int readLength, const ReferenceContigInfo& contigInfo, htshelpers::HtsFileSeeker& htsFileSeeker,
+    htshelpers::MateExtractor& mateExtractor);
 
 // Genotypes one locus from the reads seeking mode collects for it: every primary paired read in the locus's target
 // and off-target read-extraction regions, then the mates of far-apart pairs. Seeking mode genotypes every locus with
@@ -52,7 +69,8 @@ SampleFindings htsSeekingSampleAnalysis(
 // locus's analyzer (AnalyzerFinder routes reads by index into this vector). Under --output-motif-composition the
 // returned findings also carry the locus's MotifComposition, computed from the reads as they were before graph
 // alignment (which reverse-complements reads in place), with `reference` and `typicalReadLength` as
-// addMotifComposition uses them.
+// addMotifComposition uses them. At a locus with off-target region discovery, `reference` and `typicalReadLength` are
+// also passed to findReadPairsInDiscoveredOfftargetRegions.
 LocusFindings genotypeLocusWithSeekingModeReads(
     const ProgramParameters& programParams, std::vector<std::unique_ptr<locus::LocusAnalyzer>>& locusAnalyzers,
     htshelpers::HtsFileSeeker& htsFileSeeker, htshelpers::MateExtractor& mateExtractor,

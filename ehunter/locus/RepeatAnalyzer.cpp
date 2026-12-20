@@ -59,10 +59,20 @@ void RepeatAnalyzer::processMates(
 
 unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
 {
+    // The read pairs the genotype with off-target reads adds, when off-target region discovery ran
+    const boost::optional<int> countOfOfftargetReadPairs = countOfDiscoveredOfftargetReadPairs_
+        ? boost::optional<int>(*countOfDiscoveredOfftargetReadPairs_ + countOfUnalignedInrepeatReadPairs_)
+        : boost::none;
+
     if (isLowDepth(stats))
     {
-        return std::make_unique<RepeatFindings>(
+        auto repeatFindings = std::make_unique<RepeatFindings>(
             CountTable(), CountTable(), CountTable(), stats.alleleCount(), boost::none, GenotypeFilter::kLowDepth);
+        if (countOfOfftargetReadPairs)
+        {
+            repeatFindings->setCountOfDiscoveredOfftargetReadPairs(*countOfOfftargetReadPairs);
+        }
+        return repeatFindings;
     }
 
     auto genotypeFilter = GenotypeFilter();
@@ -75,10 +85,10 @@ unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
         genotypeFilter = genotypeFilter | GenotypeFilter::kLowDepth;
     }
 
+    const int maxMotifsInRead = std::ceil(stats.meanReadLength() / static_cast<double>(repeatUnit_.length()));
     bool offtargetIrrPairsWereCounted = false;
     if (countOfInrepeatReadPairs_)
     {
-        const int maxMotifsInRead = std::ceil(stats.meanReadLength() / static_cast<double>(repeatUnit_.length()));
         offtargetIrrPairsWereCounted
             = strgt::addIrrPairsIfPossibleExpansion(maxMotifsInRead, alignMatrix_, countOfInrepeatReadPairs_);
     }
@@ -86,6 +96,20 @@ unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
     auto countsOfSpanningReads = countAligns(StrAlign::Type::kSpanning, alignMatrix_);
     auto countsOfFlankingReads = countAligns(StrAlign::Type::kFlanking, alignMatrix_);
     auto countsOfInrepeatReads = countAligns(StrAlign::Type::kInRepeat, alignMatrix_);
+
+    // The genotype with off-target reads is computed from a copy of the matrix, taken before strgt::genotype filters
+    // the matrix in place. It is the regular genotype unless the pairs are added, which addIrrPairsIfPossibleExpansion
+    // does only when the locus has a long in-repeat read.
+    boost::optional<strgt::AlignMatrix> alignMatrixWithOfftargetReadPairs;
+    if (countOfOfftargetReadPairs && *countOfOfftargetReadPairs > 0)
+    {
+        alignMatrixWithOfftargetReadPairs = alignMatrix_;
+        if (!strgt::addIrrPairsIfPossibleExpansion(
+                maxMotifsInRead, *alignMatrixWithOfftargetReadPairs, *countOfOfftargetReadPairs))
+        {
+            alignMatrixWithOfftargetReadPairs = boost::none;
+        }
+    }
 
     auto genotype = strgt::genotype(
         stats.alleleCount(), repeatUnit_.length(), stats.meanReadLength(), stats.meanFragLength(), alignMatrix_,
@@ -95,6 +119,20 @@ unique_ptr<VariantFindings> RepeatAnalyzer::analyze(const LocusStats& stats)
         countsOfSpanningReads, countsOfFlankingReads, countsOfInrepeatReads, stats.alleleCount(), genotype,
         genotypeFilter);
     repeatFindings->setOfftargetIrrPairsWereCounted(offtargetIrrPairsWereCounted);
+    if (countOfOfftargetReadPairs)
+    {
+        // The genotype with off-target reads never caps the repeat at one read length in the per-allele read-yield
+        // weight, even in optimized-streaming mode: the cap assumes the in-repeat read pairs from deep inside a long
+        // allele are not counted, and this genotype counts them. Loci that use OfftargetRegions turn the cap off in
+        // optimized-streaming mode for the same reason.
+        repeatFindings->setCountOfDiscoveredOfftargetReadPairs(*countOfOfftargetReadPairs);
+        repeatFindings->setGenotypeWithOfftargetReads(
+            alignMatrixWithOfftargetReadPairs
+                ? strgt::genotype(
+                    stats.alleleCount(), repeatUnit_.length(), stats.meanReadLength(), stats.meanFragLength(),
+                    *alignMatrixWithOfftargetReadPairs, false)
+                : genotype);
+    }
     return repeatFindings;
 }
 

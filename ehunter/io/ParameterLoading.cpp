@@ -75,6 +75,8 @@ struct UserParameters
     bool compressOutputFiles = false;
     bool plotAll = false;
     bool disableAllPlots = false;
+    bool discoverOfftargetRegions = false;
+    bool disableOfftargetDiscovery = false;
     string logLevel = "info";
     int threadCount = 1;
     bool enableBamletOutput = false;
@@ -119,6 +121,8 @@ boost::optional<UserParameters> tryParsingUserParameters(int argc, char** argv)
         ("compress-output-files,z", po::bool_switch(&params.compressOutputFiles), "compress the vcf and json output files, adding .gz to their filenames")
         ("plot-all", po::bool_switch(&params.plotAll), "Generate REViewer images for all loci")
         ("disable-all-plots", po::bool_switch(&params.disableAllPlots), "Disable read visualization output (overrides any PlotReadVisualization conditions specified in the catalog)")
+        ("discover-offtarget-regions", po::bool_switch(&params.discoverOfftargetRegions), "Find off-target regions for each sample and output GenotypeWithOfftargetReads at loci that have a single Repeat variant and no OfftargetRegions, as if their catalog record had \"DiscoverOfftargetRegions\": true. Not supported in streaming mode. In optimized-streaming mode, discovery runs only at loci genotyped by the full genotyper (see --genotyping-approach) whose reads were not reservoir-sampled (see --max-depth)")
+        ("disable-offtarget-discovery", po::bool_switch(&params.disableOfftargetDiscovery), "Turn off off-target region discovery at every locus (overrides any \"DiscoverOfftargetRegions\": true in the catalog)")
         ("copy-catalog-fields", po::bool_switch(&params.copyCatalogFields), "Copy any extra fields from the input catalog (e.g., Gene, Diseases) to the output JSON")
         ("skip-hom-ref", po::bool_switch(&params.skipHomRef), "Exclude loci with homozygous reference genotypes from the VCF and JSON outputs")
         ("skip-missing-genotypes", po::bool_switch(&params.skipMissingGenotypes), "Exclude loci with missing genotypes (eg. due to low coverage) from the VCF and JSON outputs")
@@ -134,7 +138,7 @@ boost::optional<UserParameters> tryParsingUserParameters(int argc, char** argv)
         ("min-locus-coverage", po::value<double>(&params.minLocusCoverage)->default_value(10.0), "Minimum read coverage depth for diploid loci (set to half for loci on haploid chromosomes)")
         ("aligner", po::value<string>(&params.alignerType)->default_value("dag-aligner"), "Graph aligner to use (dag-aligner or path-aligner)")
         ("analysis-mode", po::value<string>(&params.analysisMode)->default_value("seeking"), "Analysis workflow to use ('seeking', 'streaming', or 'optimized-streaming')")
-        ("cache-mates", po::bool_switch(&params.cacheMates), "In seeking mode, cache reads across loci to speed up execution. Also applies to RareRepeat loci that list OfftargetRegions in optimized-streaming mode, since they are genotyped as in seeking mode")
+        ("cache-mates", po::bool_switch(&params.cacheMates), "In seeking mode, cache reads across loci to speed up execution. Also applies to RareRepeat loci that list OfftargetRegions in optimized-streaming mode, since they are genotyped as in seeking mode, and to off-target region discovery")
         ("threads", po::value(&params.threadCount)->default_value(1), "Number of threads to use")
         ("log-level", po::value<string>(&params.logLevel)->default_value("info"), "'trace', 'debug', 'info', 'warn', or 'error'")
         ("dont-output-quality-metrics", po::bool_switch(&params.disableQualityMetrics), "Disable per-allele quality metrics in JSON output")
@@ -276,6 +280,10 @@ void assertValidity(const UserParameters& userParameters)
     if (userParameters.plotAll && userParameters.disableAllPlots)
     {
         throw std::invalid_argument("--plot-all and --disable-all-plots are mutually exclusive");
+    }
+    if (userParameters.discoverOfftargetRegions && userParameters.disableOfftargetDiscovery)
+    {
+        throw std::invalid_argument("--discover-offtarget-regions and --disable-offtarget-discovery are mutually exclusive");
     }
 
     // Validate analysis Mode:
@@ -682,7 +690,7 @@ boost::optional<ProgramParameters> tryLoadingProgramParameters(int argc, char** 
         !userParams.disableConsensusSequences,
         userParams.maxDepth, userParams.outputGenotypeTiming, userParams.resume, userParams.abortAfterLoci,
         decodeMotifCompositionMode(userParams.motifCompositionMode), userParams.outputFlankingVariants,
-        !userParams.disableCompressedReadViz);
+        !userParams.disableCompressedReadViz, userParams.discoverOfftargetRegions, userParams.disableOfftargetDiscovery);
     programParameters.setGenotypeQualityModel(std::move(genotypeQualityModel));
     return programParameters;
 }

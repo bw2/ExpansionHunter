@@ -138,6 +138,14 @@ public:
     // REViewer draws such a locus's haplotype paths at the genotyped repeat size and shows those read pairs.
     bool usesOfftargetRegions() const;
 
+    // Whether off-target regions are found for each sample and a second genotype is computed with the in-repeat read
+    // pairs found there (see LocusDescription::discoverOfftargetRegions)
+    bool discoverOfftargetRegions() const { return discoverOfftargetRegions_; }
+    void setDiscoverOfftargetRegions(bool discoverOfftargetRegions)
+    {
+        discoverOfftargetRegions_ = discoverOfftargetRegions;
+    }
+
     bool useRFC1MotifAnalysis() const { return useRFC1MotifAnalysis_; }
 
     const std::vector<PlotReadVisualization>& plotConditions() const { return plotConditions_; }
@@ -167,6 +175,7 @@ private:
     char referenceBaseBeforeRightFlank_ = 'N';
     GenotyperParameters parameters_;
     bool useRFC1MotifAnalysis_;
+    bool discoverOfftargetRegions_ = false;
     std::vector<PlotReadVisualization> plotConditions_;
     PlotPolicy plotPolicy_ = PlotPolicy::kConditional;
     std::optional<nlohmann::json> extraFields_;
@@ -200,7 +209,8 @@ public:
         std::optional<double> minLocusCoverage = std::nullopt,
         std::vector<PlotReadVisualization> plotConditions = {},
         std::optional<nlohmann::json> extraFields = std::nullopt,
-        std::vector<std::string> knownMotifs = {}
+        std::vector<std::string> knownMotifs = {},
+        bool discoverOfftargetRegions = false
     );
 
     LocusDescription(const LocusDescription& other);
@@ -219,6 +229,9 @@ public:
     int64_t locusWithoutFlanksStart() const { return locusWithoutFlanksStart_; }
     int64_t locusWithoutFlanksEnd() const { return locusWithoutFlanksEnd_; }
     bool useRFC1MotifAnalysis() const { return (flags_ & kUseRFC1MotifAnalysis) != 0; }
+    // The catalog's "DiscoverOfftargetRegions" field, after --discover-offtarget-regions and
+    // --disable-offtarget-discovery are applied (see io/CatalogLoading.hh)
+    bool discoverOfftargetRegions() const { return (flags_ & kDiscoverOfftargetRegions) != 0; }
 
     size_t numReferenceRegions() const;
     GenomicRegion referenceRegion(size_t index) const;
@@ -257,6 +270,7 @@ private:
         kHasSingleDefaultVariantId = 1 << 1,
         kHasSingleDefaultRefRegion = 1 << 2,
         kHasSingleVariantType = 1 << 3,
+        kDiscoverOfftargetRegions = 1 << 4,
     };
 
     std::string locusId_;

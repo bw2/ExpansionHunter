@@ -1,0 +1,9 @@
+[
+    {
+        "LocusId": "RFC1",
+        "LocusStructure": "(AARRG)*",
+        "ReferenceRegion": "chr4_39344000:4424-4479",
+        "VariantType": "Repeat",
+        "DiscoverOfftargetRegions": true
+    }
+]

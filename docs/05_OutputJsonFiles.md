@@ -22,6 +22,9 @@ The locus results contain these fields:
    visualization with per-read strand information (see
    [Compressed read visualization](#compressed-read-visualization)). Emitted by default
    for full-genotyped repeat loci unless `--disable-compressed-readviz-output` is passed.
+ * `CompressedReadVizWithOfftargetReads` (optional) The same for `GenotypeWithOfftargetReads`, with the
+   off-target read pairs it adds. Only at loci with off-target region discovery where it differs from
+   `Genotype` (see [Off-target region discovery](#off-target-region-discovery)).
  * `Coverage` Estimated read coverage over the two reference flanks of the locus, from reads whose alignment starts in a flank. The flanks sit outside the locus's reference regions, so the estimate does not depend on the allele size. Every locus reports the same quantity, but the values are not computed identically: loci genotyped by the `optimized-streaming` fast path estimate it from the reads' original alignments rather than from realignment to the locus graph, so they count reads the graph aligner would have rejected. Loci that the fast path declines are genotyped in full even in that mode, and report the graph-based estimate.
  * `FragmentLength` The fragment size estimated from read pairs fully contained in either the left or right flank of the repeat region
  * `LocusId` Locus identifier
@@ -48,6 +51,10 @@ Repeat records contain the following fields.
 * `VariantSubtype` Either "Repeat" or "RareRepeat"
 * `Genotype` Repeat genotype given by the size of each repeat allele
 * `GenotypeConfidenceInterval` Size confidence interval for each repeat allele
+* `GenotypeWithOfftargetReads`, `GenotypeConfidenceIntervalWithOfftargetReads` and `CountOfOfftargetReadPairs`
+  (optional) The genotype with the in-repeat read pairs found in this sample's discovered off-target regions
+  (and those at the locus that don't align to it), its confidence interval, and the number of those pairs. Only written where off-target region discovery ran
+  (see [Off-target region discovery](#off-target-region-discovery)).
 * `QuickGenotype` (optional) Boolean flag. When using
   `--analysis-mode optimized-streaming`, this flag marks genotypes produced by the
   fast heuristic path rather than the full genotyper. The field is absent for
@@ -609,7 +616,8 @@ Limitations:
 By default, every locus in `LocusResults` that goes through the full genotyper and REViewer
 workflow (repeat-only loci with a called genotype and at least one read overlapping the repeat
 region) includes a `CompressedReadViz` string. Pass `--disable-compressed-readviz-output` to
-omit it. In `--analysis-mode optimized-streaming`, fast-path (`QuickGenotype: true`) loci and
+omit it (and `CompressedReadVizWithOfftargetReads`, its version for the genotype with off-target
+reads, see [Off-target region discovery](#off-target-region-discovery)). In `--analysis-mode optimized-streaming`, fast-path (`QuickGenotype: true`) loci and
 loci containing `SmallVariant` specs do not emit `CompressedReadViz`.
 
 `CompressedReadViz` encodes the post-REViewer clipped alignment state (±50 bp flanks, haplotype
@@ -655,6 +663,44 @@ only show up in the images: `AlleleQualityMetrics`, `ConsensusSequences`, `Flank
 RFC1 motif analysis ignore them. For a long expansion, most of the middle of its consensus sequence
 is `N`. The genotype-quality model doesn't make predictions (`pOk` and so on) for the `RareRepeat`
 at these loci; another repeat at the same locus still gets them.
+
+## Off-target region discovery
+
+At a locus with `"DiscoverOfftargetRegions": true` in the catalog, or at every locus with a single `Repeat` variant
+and no `OfftargetRegions` under `--discover-offtarget-regions`, ExpansionHunter finds, in each sample, the regions where
+in-repeat reads from a long expansion at the locus aligned elsewhere in the genome (see
+[Variant catalog files](04_VariantCatalogFiles.md)). It then adds three fields to the repeat's record:
+
+* `CountOfOfftargetReadPairs` The number of read pairs found in those regions whose reads are both in-repeat
+  reads, plus the in-repeat read pairs placed at the locus itself whose reads don't align to it, since they have no
+  flanking sequence (`Genotype` ignores these; a `RareRepeat` counts them). They are counted whether or not they
+  were added to the genotype.
+* `GenotypeWithOfftargetReads` The genotype with these read pairs added, the way a `RareRepeat` with
+  `OfftargetRegions` adds them: only if the locus has an in-repeat read nearly as long as a read (90%), a sign of
+  an expansion. Otherwise, or when no pairs were found, it equals `Genotype`. In `optimized-streaming` mode it is
+  computed as in `seeking` mode, like the genotype of a `RareRepeat` with `OfftargetRegions`: it doesn't use that
+  mode's limit of one read length on how many read pairs an allele is expected to supply, which assumes the in-repeat
+  read pairs from deep inside a long allele aren't counted.
+* `GenotypeConfidenceIntervalWithOfftargetReads` Its confidence interval.
+
+Where `GenotypeWithOfftargetReads` differs from `Genotype`, the read visualizations also come in a second version,
+which draws the haplotypes at the sizes of `GenotypeWithOfftargetReads` and shows the read pairs it adds, in light
+teal, as at [loci that use off-target regions](#loci-that-use-off-target-regions):
+`CompressedReadVizWithOfftargetReads` (unless `--disable-compressed-readviz-output` is passed), and the image
+`<output-prefix>.<LocusId>.with_offtarget_reads.svg` when the locus's `PlotReadVisualization` conditions hold for
+either genotype (or under `--plot-all`).
+
+Nothing else in the output changes: `Genotype`, the read counts, the VCF, the regular images and
+`CompressedReadViz`, the allele quality metrics and the genotype-quality model's predictions all ignore these read
+pairs. The fields are left out where discovery
+didn't run: in `streaming` mode, and in `optimized-streaming` mode at loci genotyped by the fast path
+(`QuickGenotype`), whose reads were reservoir-sampled (`ReservoirSampling`), or that have no reads at all (where
+`seeking` mode writes `CountOfOfftargetReadPairs: 0`). `GenotypeWithOfftargetReads` is also left out where there is
+no `Genotype` (eg. at low coverage).
+
+Each locus where regions were found gets one `info` log line with the numbers of seeds, regions and read pairs.
+With `--log-level debug`, each region also gets a line with its coordinates, its number of seeds, and whether it
+was read (with its numbers of reads and read pairs), skipped as too deep, or left out by the cap of 25 regions.
 
 ## Catalog field passthrough
 

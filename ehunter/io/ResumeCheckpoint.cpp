@@ -221,6 +221,8 @@ std::string buildRunSignature(const ProgramParameters& params)
     signature["CopyCatalogFields"] = params.copyCatalogFields();
     signature["PlotAll"] = params.plotAll();
     signature["DisableAllPlots"] = params.disableAllPlots();
+    signature["DiscoverOfftargetRegions"] = params.discoverOfftargetRegions();
+    signature["DisableOfftargetDiscovery"] = params.disableOfftargetDiscovery();
     signature["RegionExtensionLength"] = params.heuristics().regionExtensionLength();
     signature["MinLocusCoverage"] = params.heuristics().minLocusCoverage();
     signature["QualityCutoffForGoodBaseCall"] = params.heuristics().qualityCutoffForGoodBaseCall();

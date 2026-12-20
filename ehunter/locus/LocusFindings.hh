@@ -68,6 +68,9 @@ struct LocusFindings
     // Compact lossless post-REViewer read visualization payload (URL-safe Base64), emitted by default on
     // full-genotyped repeat loci unless --disable-compressed-readviz-output is set.
     std::optional<std::string> compressedReadViz;
+    // The same for the genotype with off-target reads, at a locus with off-target region discovery where it differs
+    // from the regular genotype (see LocusAnalyzer::addReadVisualizationsWithOfftargetReads)
+    std::optional<std::string> compressedReadVizWithOfftargetReads;
 };
 
 using SampleFindings = std::vector<LocusFindings>;

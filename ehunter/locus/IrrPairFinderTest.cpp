@@ -56,6 +56,15 @@ TEST(AligningToRepeatNode, ReadWithMismatchAndLowercaseBases_MismatchReported)
     EXPECT_EQ(decodeGraphAlignment(0, "1[3M]1[1M1X1M]1[3M]", &graph), result.align);
 }
 
+TEST(AligningToRepeatNode, MotifWithDegenerateBases_BasesTheyStandForMatch)
+{
+    // R stands for A or G, so AAGGG and AAAAG both match AARRG, and the C is the only mismatch
+    const graphtools::Graph graph = makeRegionGraph(decodeFeaturesFromRegex("ATTCGA(AARRG)*ATGTCG"));
+    const RepeatNodeAlignment result = alignToRepeatNode(graph, 1, "AAGGGAAAAGAACGG");
+    EXPECT_FALSE(result.isReverseComplemented);
+    EXPECT_EQ(decodeGraphAlignment(0, "1[5M]1[5M]1[2M1X2M]", &graph), result.align);
+}
+
 TEST(CreatingIrrPairFinder, TypicalArguments_Created)
 {
     IrrPairFinder finder("CGG");

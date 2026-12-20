@@ -107,6 +107,18 @@ public:
 
     bool offtargetIrrPairsWereCounted() const { return offtargetIrrPairsWereCounted_; }
 
+    // Off-target region discovery (see locus/OfftargetRegionDiscovery.hh), set only at loci where it ran: the number of
+    // in-repeat read pairs found in the discovered regions, plus those placed at the locus whose reads didn't align to
+    // it, and the genotype with those pairs added, which is unset when the regular genotype is (eg. at low depth). Emitted as CountOfOfftargetReadPairs, and as
+    // GenotypeWithOfftargetReads with its confidence interval.
+    void setCountOfDiscoveredOfftargetReadPairs(int count) { countOfDiscoveredOfftargetReadPairs_ = count; }
+    const boost::optional<int>& countOfDiscoveredOfftargetReadPairs() const
+    {
+        return countOfDiscoveredOfftargetReadPairs_;
+    }
+    void setGenotypeWithOfftargetReads(RepeatGenotype genotype) { genotypeWithOfftargetReads_ = std::move(genotype); }
+    const boost::optional<RepeatGenotype>& genotypeWithOfftargetReads() const { return genotypeWithOfftargetReads_; }
+
     void setConsensusSequences(const std::vector<std::string>& sequences) { consensusSequences_ = sequences; }
 
     const std::vector<std::string>& consensusSequences() const { return consensusSequences_; }
@@ -183,6 +195,7 @@ public:
     // - motifComposition_: derived motif counts
     // - partsOfAllelesMissingFromConsensus_, longestPureSegments_: derived from the consensus and motif counts
     // - flankingVariants_: derived flank variant counts
+    // - countOfDiscoveredOfftargetReadPairs_, genotypeWithOfftargetReads_: a second genotype, beside the findings
     // These excluded fields are either metadata, derived from external context, or
     // post-hoc annotations that don't represent the fundamental repeat findings.
     bool operator==(const RepeatFindings& other) const
@@ -203,6 +216,8 @@ private:
     boost::optional<RFC1Status> rfc1Status_;
     boost::optional<RepeatAlleleQualityMetrics> alleleQualityMetrics_;
     bool offtargetIrrPairsWereCounted_ = false;
+    boost::optional<int> countOfDiscoveredOfftargetReadPairs_;
+    boost::optional<RepeatGenotype> genotypeWithOfftargetReads_;
     std::vector<std::string> consensusSequences_;   // One consensus sequence per allele
     std::vector<std::string> consensusReadSupport_; // Per-position read support as digit string, one per allele
     std::vector<PartsOfAlleleMissingFromConsensus> partsOfAllelesMissingFromConsensus_; // one per consensus sequence

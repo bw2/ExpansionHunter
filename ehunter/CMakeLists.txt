@@ -335,6 +335,7 @@ add_executable(UnitTests
         tests/AlleleCheckerTest.cpp
         tests/BamletWriterTest.cpp
         tests/CatalogLoadingContigEdgeTest.cpp
+        tests/CatalogLoadingDiscoverOfftargetRegionsTest.cpp
         tests/CatalogLoadingKnownMotifsTest.cpp
         tests/CatalogLoadingPlotTest.cpp
         tests/CatalogLoadingPseudoautosomalRegionTest.cpp

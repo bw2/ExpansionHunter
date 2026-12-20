@@ -156,6 +156,10 @@ Json buildLocusRecord(
     {
         locusRecord["CompressedReadViz"] = *locusFindings.compressedReadViz;
     }
+    if (locusFindings.compressedReadVizWithOfftargetReads)
+    {
+        locusRecord["CompressedReadVizWithOfftargetReads"] = *locusFindings.compressedReadVizWithOfftargetReads;
+    }
     return locusRecord;
 }
 
@@ -341,6 +345,18 @@ void VariantJsonWriter::visit(const RepeatFindings* repeatFindingsPtr)
     {
         record_["Genotype"] = encodeGenotype(*repeatFindings.optionalGenotype());
         record_["GenotypeConfidenceInterval"] = streamToString(*repeatFindings.optionalGenotype());
+    }
+
+    // Only emitted where off-target region discovery ran (see locus/OfftargetRegionDiscovery.hh)
+    if (repeatFindings.genotypeWithOfftargetReads())
+    {
+        record_["GenotypeWithOfftargetReads"] = encodeGenotype(*repeatFindings.genotypeWithOfftargetReads());
+        record_["GenotypeConfidenceIntervalWithOfftargetReads"]
+            = streamToString(*repeatFindings.genotypeWithOfftargetReads());
+    }
+    if (repeatFindings.countOfDiscoveredOfftargetReadPairs())
+    {
+        record_["CountOfOfftargetReadPairs"] = *repeatFindings.countOfDiscoveredOfftargetReadPairs();
     }
 
     // Only emitted for fast-path (optimized-streaming) genotypes, so full-genotyper output is unchanged.

@@ -150,7 +150,8 @@ python3 evaluate_longest_pure_segments_vs_truth.py --truth HG002.tandem_repeat_g
   `renderSvg`). Supports classic REViewer colors, strand arrows, IGV-style strand coloring, softclip dimming,
   and an optional 2-panel split for collapsed homozygous loci.
 - **`compressed_read_viz_viewer.html`**: Standalone browser viewer (open directly or serve alongside
-  `compressed_read_viz.js`). Supports loading/dragging ExpansionHunter `.json` or `.json.gz` files, pasting
+  `compressed_read_viz.js`). Supports loading/dragging ExpansionHunter `.json` or `.json.gz` files (where a
+  locus's `CompressedReadVizWithOfftargetReads` is listed as `<LocusId>.with_offtarget_reads`), pasting
   a single `CompressedReadViz` string, sharing via URL hash (`#<string>`), zooming, toggling strand views,
   and downloading SVGs.
 - **`compressed_read_viz_tests.js`**: Unit and end-to-end SVG parity tests (`node utils/compressed_read_viz_tests.js`).
