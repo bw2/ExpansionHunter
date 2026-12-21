@@ -200,11 +200,11 @@ These four fields are added to each allele object:
 | Field | Meaning |
 |-------|---------|
 | `PredictedLengthCorrectionFactor` | Estimated `called_size / true_size` where `pOk < 0.5`; 1 elsewhere. |
-| `pOk` | Probability the call is close to the true size (for a diploid homozygous call's single entry, the shorter truth allele; see below). |
+| `pOk` | Probability the call is close to the true size (for a diploid homozygous call's single entry, both truth alleles; see below). |
 | `pTooShort` | Probability the call under-estimates the true size. |
 | `pTooLong` | Probability the call over-estimates the true size. |
 
-`pOk + pTooShort + pTooLong` sum to 1 (up to rounding). On a diploid homozygous call, ExpansionHunter emits a single `AlleleQualityMetrics` entry, whereas heterozygous calls have two entries with per-allele predictions. The embedded model was trained to compare that single entry with the shorter of the two truth alleles only, so it does not flag a missed longer allele: a `10/10` call on a `10/50` sample was a correct (OK) training example, with no length correction. A high `pOk` on a homozygous call therefore does not mean that neither truth allele was missed.
+`pOk + pTooShort + pTooLong` sum to 1 (up to rounding). On a diploid homozygous call, ExpansionHunter emits a single `AlleleQualityMetrics` entry, whereas heterozygous calls have two entries with per-allele predictions. The embedded model was trained to compare that single entry with whichever truth allele the call misses (the one further from the call when both are missed), so it can flag a heterozygous expansion that ExpansionHunter called as homozygous: a `10/10` call on a `10/50` sample was a too-short training example. A low `pOk` with a high `pTooShort` on a homozygous call can therefore mean that one allele is much longer than called, and its `PredictedLengthCorrectionFactor` estimates that missed allele, not the other one: applying it to the single entry moves both alleles of the reported genotype.
 
 These four fields are not generated for `RareRepeat` variants at loci that specify `OfftargetRegions` in the catalog,
 the only variants whose genotypes count in-repeat read pairs from those regions. The model was trained without such
