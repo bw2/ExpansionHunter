@@ -28,7 +28,10 @@
 namespace ehunter
 {
 
-const std::string kProgramVersion = "ExpansionHunter-bw2 v" GIT_COMMIT_DATE;
+// Release version, reported in the output JSON ("ProgramVersion") and in the startup line with the build's commit.
+const std::string kVersionNumber = "6.0.0";
+const std::string kProgramVersion
+    = "ExpansionHunter-bw2 v" + kVersionNumber + " (" GIT_COMMIT_DATE ", " GIT_COMMIT_SHA ")";
 
 // Source repository and short git commit SHA, reported in the output JSON ("Source"/"Version").
 const std::string kSourceUrl = "github.com/bw2/ExpansionHunter";

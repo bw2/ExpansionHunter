@@ -7,6 +7,7 @@
     "AnalysisMode": "seeking",
     "CommandLine": "../build/install/bin/ExpansionHunter --reads input/variants.bam --reference input/reference.fa --catalog input/variants.json --output-prefix output/repeats",
     "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "ProgramVersion": "6.0.0",
     "Source": "github.com/bw2/ExpansionHunter",
     "Threads": 1,
     "Version": "76111a1"
@@ -49,9 +50,9 @@
     }
   },
   "RunStats": {
-    "Completed": "2026-12-21T18:04:42",
-    "PeakRssMemoryMb": 59.1,
-    "Runtime": "0s",
-    "Started": "2026-12-21T18:04:42"
+    "Completed": "2026-12-21T21:45:40",
+    "PeakRssMemoryMb": 59.8,
+    "Runtime": "1s",
+    "Started": "2026-12-21T21:45:39"
   }
 }

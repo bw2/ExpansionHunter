@@ -60,6 +60,7 @@ Json buildRunInfoRecord(
 {
     Json runInfoRecord;
     runInfoRecord["Source"] = kSourceUrl;
+    runInfoRecord["ProgramVersion"] = kVersionNumber;
     runInfoRecord["Version"] = kCommitSha;
     runInfoRecord["AnalysisMode"] = analysisModeToString(analysisMode);
     if (analysisMode == AnalysisMode::kOptimizedStreaming)

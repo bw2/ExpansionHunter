@@ -9,6 +9,8 @@ weisburd/expansion-hunter@sha256:a73f9476f993ac140df82ce7300b91c88b397cc702a0c80
 
 ### ExpansionHunter fork - under active development
 
+Current version: ExpansionHunter-bw2 v6.0.0
+
 This modified version of ExpansionHunter introduces the following new features:
 - **New analysis mode**:
   - `--analysis-mode optimized-streaming` is like the original `streaming` mode, but uses much less memory (< 10GB on 30x coverage BAMs) and significantly speeds up analysis of large catalogs (> ~10k loci) by introducing 2 key modifications:
