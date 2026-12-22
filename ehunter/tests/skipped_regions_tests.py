@@ -1,8 +1,8 @@
 """End-to-end test that skipping the reads between loci doesn't change the results in optimized-streaming mode.
 
 After its first pass over the whole file, this mode only streams the reads around the loci, and skips a gap between two
-loci if it is longer than the average span of 10,000 reads. The test simulates a 300kb contig with 30,000 reads, so gaps
-over 100kb are skipped, and compares the results for two loci 240kb apart with and without other loci between them that
+loci if it is longer than the average span of 10,000 reads, which is 50kb in ``ehunter/tests/data/skipped_regions_fixtures``
+(see make_fixture.py). The test compares the results for two loci 80kb apart with and without other loci between them that
 leave no gap long enough to skip.
 
 Run from the repo root with:  python3 ehunter/tests/skipped_regions_tests.py -v
@@ -10,22 +10,17 @@ Run from the repo root with:  python3 ehunter/tests/skipped_regions_tests.py -v
 
 import json
 import os
-import random
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-import pysam
-
 from resume_tests import find_binary
 
 
-CONTIG_SIZE = 300_000
-READ_PAIR_COUNT = 15_000
-READ_LENGTH = 150
-LOCUS_STARTS = [30_000, 110_000, 190_000, 270_000]
-REPEAT = "CAG" * 15
+FIXTURE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "skipped_regions_fixtures")
+LOCUS_STARTS = [10_000, 36_000, 63_000, 90_000]
+REPEAT_COUNT = 15
 
 
 class SkippedRegionsTest(unittest.TestCase):
@@ -33,40 +28,10 @@ class SkippedRegionsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = find_binary()
-        cls.work_dir = tempfile.mkdtemp(prefix="eh_skipped_regions_test_")
-        cls.addClassCleanup(shutil.rmtree, cls.work_dir, ignore_errors=True)
 
-        rng = random.Random(1)
-        sequence = "".join(rng.choices("ACGT", k=CONTIG_SIZE))
-        for start in LOCUS_STARTS:
-            sequence = sequence[:start] + REPEAT + sequence[start + len(REPEAT):]
-        cls.reference = os.path.join(cls.work_dir, "reference.fa")
-        with open(cls.reference, "w") as f:
-            f.write(f">chr1\n{sequence}\n")
-        pysam.faidx(cls.reference)
-
-        reads = []
-        for i in range(READ_PAIR_COUNT):
-            start = rng.randrange(CONTIG_SIZE - 600)
-            mate_start = start + rng.randrange(150, 450)
-            for read_start, other_start, flag in (start, mate_start, 99), (mate_start, start, 147):
-                read = pysam.AlignedSegment()
-                read.query_name = f"pair{i}"
-                read.flag = flag
-                read.reference_id = read.next_reference_id = 0
-                read.reference_start = read_start
-                read.next_reference_start = other_start
-                read.mapping_quality = 60
-                read.cigarstring = f"{READ_LENGTH}M"
-                read.query_sequence = sequence[read_start:read_start + READ_LENGTH]
-                read.query_qualities = pysam.qualitystring_to_array("I" * READ_LENGTH)
-                reads.append(read)
-        cls.reads = os.path.join(cls.work_dir, "reads.cram")
-        header = {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": [{"SN": "chr1", "LN": CONTIG_SIZE}]}
-        with pysam.AlignmentFile(cls.reads, "wc", header=header, reference_filename=cls.reference) as f:
-            for read in sorted(reads, key=lambda r: r.reference_start):
-                f.write(read)
-        pysam.index(cls.reads)
+    def setUp(self):
+        self.work_dir = tempfile.mkdtemp(prefix="eh_skipped_regions_test_")
+        self.addCleanup(shutil.rmtree, self.work_dir, ignore_errors=True)
 
     def run_eh(self, name, locus_starts, extra_args):
         """Genotypes the loci at the given positions and returns the LocusResults of the JSON output."""
@@ -75,13 +40,13 @@ class SkippedRegionsTest(unittest.TestCase):
             json.dump([{
                 "LocusId": f"locus{start}",
                 "LocusStructure": "(CAG)*",
-                "ReferenceRegion": f"chr1:{start}-{start + len(REPEAT)}",
+                "ReferenceRegion": f"chr1:{start}-{start + 3 * REPEAT_COUNT}",
                 "VariantType": "Repeat",
             } for start in locus_starts], f)
         result = subprocess.run([
             self.binary,
-            "--reads", self.reads,
-            "--reference", self.reference,
+            "--reads", os.path.join(FIXTURE_DIR, "reads.cram"),
+            "--reference", os.path.join(FIXTURE_DIR, "reference.fa"),
             "--variant-catalog", prefix + ".catalog.json",
             "--output-prefix", prefix,
             "--analysis-mode", "optimized-streaming",
@@ -100,9 +65,9 @@ class SkippedRegionsTest(unittest.TestCase):
                     self.assertEqual(len(without_skipping), len(LOCUS_STARTS))
                     self.assertEqual(with_skipping, {k: without_skipping[k] for k in with_skipping})
                     for locus_results in with_skipping.values():
-                        self.assertGreater(locus_results["Coverage"], 12)
+                        self.assertGreater(locus_results["Coverage"], 20)
                         for variant in locus_results["Variants"].values():
-                            self.assertEqual(variant["Genotype"], "15/15")
+                            self.assertEqual(variant["Genotype"], f"{REPEAT_COUNT}/{REPEAT_COUNT}")
 
 
 if __name__ == "__main__":

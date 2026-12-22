@@ -38,7 +38,7 @@ jobs:
       working-directory: ${{github.workspace}}/ehunter/tests
       env:
         EH_BINARY: ${{github.workspace}}/build/install/bin/ExpansionHunter
-      run: python3 -m unittest cram31_tests resume_tests offtarget_regions_tests offtarget_discovery_tests motif_composition_modes_tests missing_mates_tests
+      run: python3 -m unittest cram31_tests resume_tests offtarget_regions_tests offtarget_discovery_tests motif_composition_modes_tests missing_mates_tests skipped_regions_tests
 
   utils-tests:
     runs-on: ubuntu-24.04
