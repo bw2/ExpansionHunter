@@ -46,7 +46,7 @@ TEST_P(SettingRegions, StreamsEachReadThatOverlapsAnyRegionOnceInFileOrder)
 {
     const std::string readsPath = kFixtureDir + GetParam();
     const std::string referencePath = kFixtureDir + "reference.fa";
-    // Some reads overlap both of the first two regions. chr4 and chr5 share a CRAM slice.
+    // Some reads overlap both of the first two regions. All contigs share one CRAM slice.
     const std::vector<GenomicRegion> regions = { GenomicRegion(1, 1180, 1190), GenomicRegion(1, 1195, 1196),
                                                  GenomicRegion(3, 1400, 1401), GenomicRegion(4, 1000, 1001),
                                                  GenomicRegion(4, 1800, 1801) };
@@ -93,4 +93,4 @@ TEST_P(SettingRegions, StreamsEachReadThatOverlapsAnyRegionOnceInFileOrder)
     EXPECT_FALSE(regionStreamer.tryReadingNextPrimaryAlignment());
 }
 
-INSTANTIATE_TEST_SUITE_P(BamAndCram, SettingRegions, ::testing::Values("reads.bam", "reads.cram"));
+INSTANTIATE_TEST_SUITE_P(BamAndCram, SettingRegions, ::testing::Values("reads.bam", "reads_cram31.cram"));
