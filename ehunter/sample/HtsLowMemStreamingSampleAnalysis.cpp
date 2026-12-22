@@ -34,6 +34,7 @@ LocusCache: a hashmap of LocusCache objects, each of which contains a vector of 
 #include <limits>
 #include <list>
 #include <memory>
+#include <numeric>
 #include <queue>
 #include <set>
 #include <stdexcept>
@@ -424,9 +425,9 @@ LocusOutput genotypeLocusWithOfftargetRegions(const ProgramParameters& params, R
 // per-contig path; see htsLowMemStreamingSampleAnalysis below).
 // ---------------------------------------------------------------------------------------------------------
 
-// Read-streamer region for one contig's loci: [minStart - halo, maxEnd + halo] clamped to [0, contigSize].
+// Read-streamer region for one locus: [minStart - halo, maxEnd + halo] clamped to [0, contigSize].
 // halo MUST equal farAwayMateDistanceThreshold (== the locus-activation reach); a narrower halo would
-// silently drop reads that activate loci at the contig's locus edges.
+// silently drop nearby mates that lie outside the locus and its flanks.
 GenomicRegion clampedContigRegion(int32_t contigIndex, int64_t minStart, int64_t maxEnd, int64_t contigSize, int halo)
 {
     const int64_t begin = std::max<int64_t>(0, minStart - halo);
@@ -435,7 +436,7 @@ GenomicRegion clampedContigRegion(int32_t contigIndex, int64_t minStart, int64_t
 }
 
 // One per loci-bearing contig: the [catalogBegin, catalogEnd) range of the position-sorted catalog holding
-// that contig's loci, plus the read-streamer region covering them (with the activation halo). Requires the
+// that contig's loci, plus the read-streamer regions covering them (with the activation halo). Requires the
 // catalog to be position-sorted (--sort-catalog-by position), so each contig's loci form one contiguous run
 // and the slices come out in ascending contig-index (== merge) order.
 struct ContigGenotypingSlice
@@ -443,31 +444,49 @@ struct ContigGenotypingSlice
     int32_t contigIndex;
     std::size_t catalogBegin;
     std::size_t catalogEnd;
-    GenomicRegion region;
+    std::vector<GenomicRegion> regions;
 };
 
 std::vector<ContigGenotypingSlice> perContigGenotypingSlices(
-    const LocusDescriptionCatalog& catalog, const ReferenceContigInfo& contigInfo, int halo)
+    const LocusDescriptionCatalog& catalog, const ReferenceContigInfo& contigInfo, int halo, int maxGap)
 {
     std::vector<ContigGenotypingSlice> slices;
     std::size_t k = 0;
     while (k < catalog.size())
     {
         const int32_t contigIndex = catalog[k].locusContigIndex();
-        int64_t minStart = catalog[k].locusAndFlanksStart();
-        int64_t maxEnd = catalog[k].locusAndFlanksEnd();
+        std::vector<GenomicRegion> regions;
         std::size_t m = k;
         while (m < catalog.size() && catalog[m].locusContigIndex() == contigIndex)
         {
-            minStart = std::min(minStart, catalog[m].locusAndFlanksStart());
-            maxEnd = std::max(maxEnd, catalog[m].locusAndFlanksEnd());
+            regions.push_back(clampedContigRegion(contigIndex, catalog[m].locusAndFlanksStart(),
+                catalog[m].locusAndFlanksEnd(), contigInfo.getContigSize(contigIndex), halo));
             ++m;
         }
-        slices.push_back({ contigIndex, k, m,
-            clampedContigRegion(contigIndex, minStart, maxEnd, contigInfo.getContigSize(contigIndex), halo) });
+        slices.push_back({ contigIndex, k, m, merge(std::move(regions), maxGap) });
         k = m;
     }
     return slices;
+}
+
+// The largest gap between two regions that is streamed through rather than skipped using the index: the average span of a
+// CRAM slice, given the number of aligned reads in the file. htslib decodes a CRAM one whole slice (10,000 reads by
+// default) at a time, and decodes a slice again for each region that reads from it, so with a much smaller gap, a large
+// catalog could take more decoding than the whole file. For a remote file, a skip also has to save more time than it
+// takes to send a new request.
+int maxGapBetweenRegions(const InputPaths& inputPaths, const ReferenceContigInfo& contigInfo, size_t readCount)
+{
+    const int64_t kReadsPerCramSlice = 10000;
+    const int64_t kMinRemoteGap = 1000000;
+    int64_t genomeSize = 0;
+    for (int32_t contigIndex = 0; contigIndex < contigInfo.numContigs(); ++contigIndex)
+    {
+        genomeSize += contigInfo.getContigSize(contigIndex);
+    }
+    const int64_t sliceSpan = genomeSize * kReadsPerCramSlice / std::max<int64_t>(1, readCount);
+    return std::min<int64_t>(
+        std::numeric_limits<int>::max(),
+        ehunter::isURL(inputPaths.htsFile()) ? std::max(sliceSpan, kMinRemoteGap) : sliceSpan);
 }
 
 // Genome-wide typical read length: the max sequence length over the first kProbeReadCount primary aligned
@@ -497,16 +516,21 @@ int probeTypicalReadLength(const InputPaths& inputPaths)
 // prepass workers, each claiming contigs from a shared queue, can build disjoint private shards concurrently.
 // Region-mode streamers use a single decompression thread, to avoid T-way bgzf oversubscription across
 // concurrent workers. The caller logs the cache size (per-call counts would interleave across workers).
-void prepareCache(
+// Returns the number of reads streamed.
+size_t prepareCache(
     Reference& reference, const GenomeQueryCollection& genomeQuery, htshelpers::MateCache& mateCache,
     const int farAwayMateDistanceThreshold, const int typicalReadLength, htshelpers::HtsFileStreamer& readStreamer)
 {
+    size_t readCount = 0;
+
     // keep track of the previous chromosome id to make sure that the read input file has the same chromosome ordering
     // as the reference fasta
     int previousReadContigId = -1;
 
     while (readStreamer.tryReadingNextPrimaryAlignment() && readStreamer.isStreamingAlignedReads())
     {
+        ++readCount;
+
         //skip unpaired reads
         if (!readStreamer.currentIsPaired()) {
             continue;
@@ -564,6 +588,8 @@ void prepareCache(
             throw std::logic_error("Mate cache already contains mate with id " + fullRead.r.readId().fragmentId());
         }
     }
+
+    return readCount;
 }
 
 
@@ -608,7 +634,7 @@ void logGenotypingSummary(const ProgramParameters& params, const GenotypingCount
 }
 
 // Accumulates this call's per-locus genotyping tallies into `counts` (summed across calls by the caller).
-// The "Processed N loci ..." summary is logged here only in whole-file mode (showProgress, i.e. --threads 1);
+// The "Processed N loci ..." summary is logged here only in whole-catalog mode (showProgress, i.e. --threads 1);
 // at --threads >1 the per-contig calls stay silent and the orchestrator logs one aggregate summary.
 void doTheAnalysis(
     const ProgramParameters& params, Reference& reference, const LocusDescriptionCatalog& locusDescriptionCatalog,
@@ -631,7 +657,7 @@ void doTheAnalysis(
     int skippedCount = 0;
     int zeroCoverageCount = 0;
 
-    // Constructed below only when showProgress (the --threads 1 whole-file sweep). Otherwise several per-contig
+    // Constructed below only when showProgress (the --threads 1 whole-catalog sweep). Otherwise several per-contig
     // genotyping workers run this function concurrently, each with a region-mode readStreamer restricted to one
     // contig's slice, and a progress_display writes its layout to std::cout on construction, so one per worker
     // would garble the terminal.
@@ -682,7 +708,7 @@ void doTheAnalysis(
     std::unique_ptr<htshelpers::HtsFileSeeker> indexSeeker;
     std::unique_ptr<htshelpers::MateExtractor> indexMateExtractor;
 
-    // Genotyping runs serially within this call (one contig / whole-file sweep per call); cross-contig
+    // Genotyping runs serially within this call (one contig / whole-catalog sweep per call); cross-contig
     // parallelism is handled by the caller. genotypeLocusFull copies each Read before processMates instead
     // of passing the shared FullReadPair members by reference. Since align() mutates a Read in place
     // (reverseComplement) and one read pair can belong to multiple loci, this fixes a prior cross-locus
@@ -1134,7 +1160,7 @@ void doTheAnalysis(
     callCounts.skipped = skippedCount;
     callCounts.zeroCoverage = zeroCoverageCount;
     // The genotyping summary is logged once by the orchestrator (htsLowMemStreamingSampleAnalysis) after this
-    // returns -- in whole-file mode from the counts filled here, in --threads >1 mode from the summed per-worker
+    // returns -- in whole-catalog mode from the counts filled here, in --threads >1 mode from the summed per-worker
     // tallies -- so it always prints exactly once at the end, independent of showProgress (the per-contig progress
     // gate). This call only accumulates its tallies into the caller's counts.
     counts.fast += callCounts.fast;
@@ -1228,9 +1254,9 @@ void htsLowMemStreamingSampleAnalysis(
     // NOTE: Whatever the catalog size, this mode does a two-pass traversal of the bam/cram file.
     // On the first pass, it reads every contig from start to finish, looking for read pairs where mates are
     // aligned far away from each other. It caches the mates near catalog loci in memory within the mateExtractor.
-    // On the second pass, it performs the core ExpansionHunter analysis, seeking in the file only for a distant mate
-    // that is not in the cache (e.g. one missing from the file). Only a resumed run with nothing left to genotype
-    // skips the first pass.
+    // On the second pass, it performs the core ExpansionHunter analysis, reading only the regions around the loci (see
+    // perContigGenotypingSlices), and seeking elsewhere in the file only for a distant mate that is not in the cache
+    // (e.g. one missing from the file). Only a resumed run with nothing left to genotype skips the first pass.
     // There is a trade-off where increasing the farAwayMateDistanceThreshold will reduce memory requirements of the
     // "prepare cache" step. The downside is that it may increase memory requirements during the main
     // traversal because it will lead to a larger active region which extends from the start of the flank of the
@@ -1243,9 +1269,10 @@ void htsLowMemStreamingSampleAnalysis(
     // Phase 0: seed a single genome-wide typicalReadLength and build the far-away-mate admission predicate
     // from the FULL catalog (so the prepass predicate is a superset of every per-contig genotyping predicate).
     const int typicalReadLength = probeTypicalReadLength(inputPaths);
+    const ReferenceContigInfo& contigInfo = reference.contigInfo();
 
-    // --threads 1: serial whole-file far-away-mate prepass, then the original whole-file single-pass analysis
-    // writing straight to the final JSON/VCF — no temp files, no merge, no region restriction, no cache freeze.
+    // --threads 1: serial whole-file far-away-mate prepass, then a single analysis pass over the regions around
+    // the loci, writing straight to the final JSON/VCF — no temp files, no merge, no cache freeze.
     // This IS the golden serial baseline whose records every higher thread count must reproduce byte-for-byte.
     // --resume checkpoints through the per-contig temp files, so --threads 1 --resume takes the per-contig
     // path below instead, with a single worker.
@@ -1256,12 +1283,13 @@ void htsLowMemStreamingSampleAnalysis(
         // Whole-file streamers use all decompression threads, and the prepass validates the read file's contig
         // order against the reference FASTA globally.
         const unsigned htsDecompressionThreads = std::min(threadCount, 12);
+        size_t prepassReadCount = 0;
         spdlog::info("Caching read pairs with distant mates");
         {
             htshelpers::HtsFileStreamer prepassStreamer(
                 inputPaths.htsFile(), inputPaths.reference(), htsDecompressionThreads);
-            prepareCache(reference, *genomeQuery, mateExtractor.localCache(), farAwayMateDistanceThreshold,
-                typicalReadLength, prepassStreamer);
+            prepassReadCount = prepareCache(reference, *genomeQuery, mateExtractor.localCache(),
+                farAwayMateDistanceThreshold, typicalReadLength, prepassStreamer);
         }
         spdlog::info(
             "Added {} reads to the mate cache", add_commas_at_thousands(mateExtractor.localCache().size()));
@@ -1270,7 +1298,15 @@ void htsLowMemStreamingSampleAnalysis(
         IterativeVcfWriter vcfWriter(
             programParams.sample().id(), reference, vcfHeaderContigs, programParams.outputPaths().vcf());
         GenotypingCounts counts;  // filled by doTheAnalysis; the summary is logged here, always, after it returns
-        htshelpers::HtsFileStreamer readStreamer(inputPaths.htsFile(), inputPaths.reference(), htsDecompressionThreads);
+        std::vector<GenomicRegion> regions;
+        for (const ContigGenotypingSlice& slice : perContigGenotypingSlices(locusDescriptionCatalog, contigInfo,
+                 farAwayMateDistanceThreshold, maxGapBetweenRegions(inputPaths, contigInfo, prepassReadCount)))
+        {
+            regions.insert(regions.end(), slice.regions.begin(), slice.regions.end());
+        }
+        htshelpers::HtsFileStreamer readStreamer(
+            inputPaths.htsFile(), inputPaths.reference(), inputPaths.htsIndexFile(), htsDecompressionThreads);
+        readStreamer.setRegions(std::move(regions));
         doTheAnalysis(programParams, reference, locusDescriptionCatalog, 0, locusDescriptionCatalog.size(),
                       *genomeQuery, mateExtractor, bamletWriter, farAwayMateDistanceThreshold, typicalReadLength,
                       jsonWriter, vcfWriter, counts, nullptr, readStreamer, /*showProgress=*/true);
@@ -1278,7 +1314,6 @@ void htsLowMemStreamingSampleAnalysis(
         return;
     }
 
-    const ReferenceContigInfo& contigInfo = reference.contigInfo();
     const int numContigs = std::max(1, contigInfo.numContigs());
 
     // PARALLEL PREPASS (--threads > 1, or --resume): T workers claim whole contigs one at a time from a shared
@@ -1298,6 +1333,7 @@ void htsLowMemStreamingSampleAnalysis(
         (void)htshelpers::HtsFileSeeker(inputPaths.htsFile(), inputPaths.htsIndexFile(), inputPaths.reference());
     }
     std::vector<htshelpers::MateCache> prepassShards(prepassWorkerCount);
+    std::vector<size_t> prepassReadCounts(prepassWorkerCount);
     if (prepassWorkerCount > 0)
     {
         spdlog::info("Caching read pairs with distant mates");
@@ -1322,9 +1358,9 @@ void htsLowMemStreamingSampleAnalysis(
             while (claimNext(idx))
             {
                 const int32_t c = prepassContigOrder[idx];
-                workerStreamer.setRegion(GenomicRegion(c, 0, contigInfo.getContigSize(c)));
-                prepareCache(reference, *genomeQuery, prepassShards[w], farAwayMateDistanceThreshold,
-                    typicalReadLength, workerStreamer);
+                workerStreamer.setRegions({ GenomicRegion(c, 0, contigInfo.getContigSize(c)) });
+                prepassReadCounts[w] += prepareCache(reference, *genomeQuery, prepassShards[w],
+                    farAwayMateDistanceThreshold, typicalReadLength, workerStreamer);
             }
         });
     }
@@ -1349,9 +1385,11 @@ void htsLowMemStreamingSampleAnalysis(
     // in ascending-contig-index order. The records are byte-identical to the threadCount==1 direct-write path
     // (with -z only after decompression: the merge writes BGZF blocks where --threads 1 writes one gzip stream): each
     // contig's loci go into one temp file in catalog order, the same order the
-    // single whole-file sweep uses, and the temps are concatenated in contig (== coordinate) order.
+    // single whole-catalog sweep uses, and the temps are concatenated in contig (== coordinate) order.
     const std::vector<ContigGenotypingSlice> slices =
-        perContigGenotypingSlices(locusDescriptionCatalog, contigInfo, farAwayMateDistanceThreshold);
+        perContigGenotypingSlices(locusDescriptionCatalog, contigInfo, farAwayMateDistanceThreshold,
+            maxGapBetweenRegions(inputPaths, contigInfo,
+                std::accumulate(prepassReadCounts.begin(), prepassReadCounts.end(), size_t(0))));
 
     // Contigs to merge: those with loci left to genotype, plus those whose temp files a --resume kept from
     // the interrupted run (a contig whose loci are all finished has no slice, but its records still belong
@@ -1459,7 +1497,7 @@ void htsLowMemStreamingSampleAnalysis(
             IterativeVcfWriter vcfWriter(programParams.sample().id(), workerReference, vcfHeaderContigs,
                 contigTempVcfPath(outputPrefix, slice.contigIndex),
                 appendToResumedContig ? VcfOutputMode::kAppendAfterHeader : VcfOutputMode::kTruncate);
-            workerStreamer.setRegion(slice.region);
+            workerStreamer.setRegions(slice.regions);
             doTheAnalysis(programParams, workerReference, locusDescriptionCatalog,
                 slice.catalogBegin, slice.catalogEnd, subsetGenomeQuery,
                 workerMateExtractor, bamletWriter, farAwayMateDistanceThreshold, typicalReadLength,

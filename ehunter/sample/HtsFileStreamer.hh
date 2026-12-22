@@ -22,6 +22,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 extern "C"
 {
@@ -59,8 +60,8 @@ public:
         guard.dismiss();
     }
 
-    /// Region-restricted construction path: streams only the reads overlapping the region given to setRegion,
-    /// using the hts index iterator. Until setRegion is called the streamer reports finished and produces no reads.
+    /// Region-restricted construction path: streams only the reads overlapping the regions given to setRegions,
+    /// using the hts index iterator. Until setRegions is called the streamer reports finished and produces no reads.
     ///
     /// \param[in] decompressionThreads See the whole-file constructor.
     ///
@@ -82,8 +83,9 @@ public:
     }
     ~HtsFileStreamer();
 
-    // Points a region-mode streamer (keeping htsFile, header, and index open) at a new region.
-    void setRegion(const GenomicRegion& region);
+    // Points a region-mode streamer (keeping htsFile, header, and index open) at new regions, which must be sorted by
+    // position and not overlap. A read that overlaps several of them is streamed once.
+    void setRegions(std::vector<GenomicRegion> regions);
 
     bool tryReadingNextPrimaryAlignment();
 
@@ -112,6 +114,10 @@ private:
     void openHtsFile(unsigned decompressionThreads);
     void loadHeader();
     void prepareForStreamingAlignments();
+    // Starts streaming the next of regions_, or returns false if there are none left
+    bool startNextRegion();
+    // Whether the current read also overlaps the region before the current one, and so was already streamed from it
+    bool currentReadWasStreamedFromPreviousRegion() const;
 
     // Destroy every owned htslib handle (file, header, alignment, thread pool, region index/iterator) and null
     // it out. Idempotent: safe to call more than once and with some handles still null. Used by the destructor
@@ -144,6 +150,8 @@ private:
 
     // Region-restricted streaming state. In whole-file mode regionMode_ is false and both handles stay null.
     bool regionMode_ = false;
+    std::vector<GenomicRegion> regions_;
+    size_t nextRegionIndex_ = 0;
     hts_idx_t* htsIndexPtr_ = nullptr;
     hts_itr_t* currentItr_ = nullptr;
 };

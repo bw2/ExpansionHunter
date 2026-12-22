@@ -76,16 +76,11 @@ void HtsFileStreamer::loadHeader()
 
 void HtsFileStreamer::prepareForStreamingAlignments() { htsAlignmentPtr_ = bam_init1(); }
 
-void HtsFileStreamer::setRegion(const GenomicRegion& region)
+void HtsFileStreamer::setRegions(std::vector<GenomicRegion> regions)
 {
     if (!regionMode_)
     {
-        throw std::logic_error("setRegion called on a whole-file HtsFileStreamer");
-    }
-    if (currentItr_)
-    {
-        hts_itr_destroy(currentItr_);
-        currentItr_ = nullptr;
+        throw std::logic_error("setRegions called on a whole-file HtsFileStreamer");
     }
     status_ = Status::kFinishedStreaming;
     if (!htsIndexPtr_)
@@ -96,12 +91,39 @@ void HtsFileStreamer::setRegion(const GenomicRegion& region)
             throw std::runtime_error("Failed to read index of " + htsFilePath_);
         }
     }
+    regions_ = std::move(regions);
+    nextRegionIndex_ = 0;
+    if (startNextRegion())
+    {
+        status_ = Status::kStreamingReads;
+    }
+}
+
+bool HtsFileStreamer::startNextRegion()
+{
+    hts_itr_destroy(currentItr_);
+    currentItr_ = nullptr;
+    if (nextRegionIndex_ == regions_.size())
+    {
+        return false;
+    }
+    const GenomicRegion& region = regions_[nextRegionIndex_++];
     currentItr_ = sam_itr_queryi(htsIndexPtr_, region.contigIndex(), region.start(), region.end());
     if (!currentItr_)
     {
         throw std::runtime_error("Unable to jump to a region in " + htsFilePath_);
     }
-    status_ = Status::kStreamingReads;
+    return true;
+}
+
+bool HtsFileStreamer::currentReadWasStreamedFromPreviousRegion() const
+{
+    if (nextRegionIndex_ < 2)
+    {
+        return false;
+    }
+    const GenomicRegion& previousRegion = regions_[nextRegionIndex_ - 2];
+    return previousRegion.contigIndex() == currentReadContigId() && currentReadPosition() < previousRegion.end();
 }
 
 bool HtsFileStreamer::tryReadingNextPrimaryAlignment()
@@ -113,22 +135,22 @@ bool HtsFileStreamer::tryReadingNextPrimaryAlignment()
 
     if (regionMode_)
     {
-        int32_t returnCode = 0;
-
-        while ((returnCode = sam_itr_next(htsFilePtr_, currentItr_, htsAlignmentPtr_)) >= 0)
+        do
         {
-            if (isPrimaryAlignment(htsAlignmentPtr_))
-                return true;
-        }
+            int32_t returnCode = 0;
 
-        if (isReadFailure(htsFilePtr_, returnCode))
-        {
-            throw ReadFailureError("Failed to extract a record from " + htsFilePath_);
-        }
+            while ((returnCode = sam_itr_next(htsFilePtr_, currentItr_, htsAlignmentPtr_)) >= 0)
+            {
+                if (isPrimaryAlignment(htsAlignmentPtr_) && !currentReadWasStreamedFromPreviousRegion())
+                    return true;
+            }
 
-        // Region exhausted: release its iterator.
-        hts_itr_destroy(currentItr_);
-        currentItr_ = nullptr;
+            if (isReadFailure(htsFilePtr_, returnCode))
+            {
+                throw ReadFailureError("Failed to extract a record from " + htsFilePath_);
+            }
+        } while (startNextRegion());
+
         status_ = Status::kFinishedStreaming;
         return false;
     }

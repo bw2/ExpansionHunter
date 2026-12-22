@@ -358,6 +358,7 @@ add_executable(UnitTests
         tests/GraphBlueprintTest.cpp
         tests/GreedyAlignmentIntersectorTest.cpp
         tests/HighQualityBaseRunFinderTest.cpp
+        tests/HtsFileStreamerTest.cpp
         tests/HtsHelpersTest.cpp
         tests/HtsLowMemStreamingHelpersTest.cpp
         tests/HtsStreamingReadPairQueueTest.cpp
