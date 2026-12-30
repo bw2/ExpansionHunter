@@ -1,0 +1,53 @@
+--- a/ehunter/core/ReadPairs.hh
++++ b/ehunter/core/ReadPairs.hh
+@@ -23,9 +23,9 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <map>
+ #include <memory>
+ #include <string>
+-#include <unordered_map>
+ #include <vector>
+ 
+ #include "core/Read.hh"
+@@ -39,8 +39,10 @@
+ class FullReadPairs
+ {
+ public:
+-    typedef std::unordered_map<std::string, FullReadPair>::const_iterator const_iterator;
+-    typedef std::unordered_map<std::string, FullReadPair>::iterator iterator;
++    // oracle P1: a std::map (not std::unordered_map), so that every loop over the read pairs visits them in
++    // fragment-id order on every platform
++    typedef std::map<std::string, FullReadPair>::const_iterator const_iterator;
++    typedef std::map<std::string, FullReadPair>::iterator iterator;
+     const_iterator begin() const { return fragmentIdToReadPair_.begin(); }
+     const_iterator end() const { return fragmentIdToReadPair_.end(); }
+     iterator begin() { return fragmentIdToReadPair_.begin(); }
+@@ -62,7 +64,7 @@
+     }
+ 
+ private:
+-    std::unordered_map<std::string, FullReadPair> fragmentIdToReadPair_;
++    std::map<std::string, FullReadPair> fragmentIdToReadPair_;
+     int32_t numReads_ = 0;
+ };
+ 
+--- a/ehunter/sample/HtsLowMemStreamingSampleAnalysis.cpp
++++ b/ehunter/sample/HtsLowMemStreamingSampleAnalysis.cpp
+@@ -756,6 +756,15 @@
+             }
+             const shared_ptr<LocusCache> locusCache = locusCachesMap[locusIndex];
+ 
++            // oracle P1: hand the read pairs to processLocusFast and genotypeLocusFull in fragment-id order rather
++            // than in stream/reservoir order. The locus has all its reads, so its cache is no longer added to. The
++            // sort is stable, so the rare pairs offered twice past the reservoir cap keep their (deterministic)
++            // stream order.
++            std::stable_sort(locusCache->readPairs.begin(), locusCache->readPairs.end(),
++                [](const shared_ptr<FullReadPair>& a, const shared_ptr<FullReadPair>& b) {
++                    return a->firstMate->r.fragmentId() < b->firstMate->r.fragmentId();
++                });
++
+             if (locusCache->reservoirSampled()) {
+                 spdlog::info("Locus {} exceeded --max-depth {} and was reservoir-sampled down to {} read pairs "
+                              "({:.1f}% of the {} total available)",

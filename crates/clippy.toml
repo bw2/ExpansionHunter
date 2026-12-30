@@ -1,0 +1,7 @@
+# Hash-container iteration must not feed output, ordering or floating-point sums.
+# Lookup-only maps use ehunter::util::LookupMap; the k-mer index of graphtools (graphalign/kmer_index.rs) is the one
+# other allowed raw hash map.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap/IndexMap/sorted Vec, or LookupMap for lookups" },
+    { path = "std::collections::HashSet", reason = "iteration order is random; use BTreeSet or a sorted Vec" },
+]

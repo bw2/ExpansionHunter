@@ -1,0 +1,29 @@
+{
+  "SampleParameters": {
+    "SampleId": "variants",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "optimized-streaming",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads example/input/variants.bam --reference example/input/reference.fa --catalog example/input/variants.json --output-prefix tests/golden/example/streaming_only_quick/out --analysis-mode optimized-streaming --genotyping-approach only-quick",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "GenotypingApproach": "only-quick",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "SNV_AND_STR": {
+      "LocusId": "SNV_AND_STR",
+      "Reason": "genotyping_approach_only_quick",
+      "Status": "skipped"
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:20",
+    "PeakRssMemoryMb": 54.7,
+    "Runtime": "0s",
+    "Started": "2026-12-22T15:45:20"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "SampleParameters": {
+    "SampleId": "reads",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "optimized-streaming",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads tests/e2e/data/offtarget_discovery_fixtures/reads.bam --reference tests/e2e/data/offtarget_discovery_fixtures/reference.fa --catalog tests/e2e/data/offtarget_discovery_fixtures/variant_catalog.json --output-prefix tests/golden/offtarget_discovery/streaming_only_quick/out --analysis-mode optimized-streaming --genotyping-approach only-quick",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "GenotypingApproach": "only-quick",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "RFC1": {
+      "LocusId": "RFC1",
+      "Reason": "genotyping_approach_only_quick",
+      "Status": "skipped"
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:41",
+    "PeakRssMemoryMb": 53.5,
+    "Runtime": "0s",
+    "Started": "2026-12-22T15:45:41"
+  }
+}

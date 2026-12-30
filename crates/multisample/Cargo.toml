@@ -1,0 +1,17 @@
+[package]
+name = "multisample"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Tools that combine the ExpansionHunter output JSONs of many samples"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+# The same static libcurl and OpenSSL that hts-sys builds for the ehunter crate
+curl = { version = "0.4", features = ["static-curl", "static-ssl"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-ng"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+thiserror = "2"

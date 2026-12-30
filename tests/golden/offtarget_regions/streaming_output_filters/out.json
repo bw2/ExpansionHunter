@@ -1,0 +1,89 @@
+{
+  "SampleParameters": {
+    "SampleId": "reads",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "optimized-streaming",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads tests/e2e/data/offtarget_regions_fixtures/reads.bam --reference tests/e2e/data/offtarget_regions_fixtures/reference.fa --catalog tests/e2e/data/offtarget_regions_fixtures/variant_catalog.json --output-prefix tests/golden/offtarget_regions/streaming_output_filters/out --analysis-mode optimized-streaming --skip-hom-ref --skip-missing-genotypes",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "GenotypingApproach": "auto",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "C9LIKE": {
+      "AlleleCount": 2,
+      "CompressedReadViz": "FAMAMuzUaOwiITJtwK6D_AABBloFADIEtDBHrE0yX4cO5bQAAgMAAQEFAgFcAAAAAAAAAAAAAAAAAAAAAAAAAEBEREREREREREREREREREREREREREREREREZgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQIBAQEBAwEBAQEDAQEBAQMBAQEBAwEBAQEDAQEBAQwMVQACBAYICg4QEhQWGBweICIkJiosLjAyNDg6PD5AQkZISkxOUFRWWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwABAWUCAdsBAwMDAQEBAQEBAQERiIiBiIGIGIiIgYiIGIiIgYiBiIiBGBiIGIiIGIiIiBiIGIiIGIgYiBiIGAGQmQmZCZmZkJkJmZmZkJkJmQmZmQmZkJCZkJmZkJmZmZCZkJmZkJmQmZCZAAEBRUVFRUVFVQUAAAAAAAAAAAAAAAAAAAAAAAIKAgoCCgwCAAYABAgAAAQCAAYABAgAAAAEAgAABgAABAIABgAEAgYABAIABgAABAIGBAgEAgAGBAIABgAABAIABgAAAAAECAAABAIAAAAGBAIAAAoCBgAEAgAACgwIDAQABgACCgAAAgQABgACCgAAAAIEAAAGAAACBAAGAAIEBgACBAAGAAACBAYCCgIEAAYCBAAGAAACBAAGAAAAAAIKAAACBAAAAAYCBAAACAQGAAIEAAAIDAoCCgIKAgoCCgIKAgoCCgIKDAyWAb8BuwGnAaMBjwGLAXdzX1tHQy8rFxMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBJIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "Coverage": 34.78,
+      "FragmentLength": 400,
+      "LocusId": "C9LIKE",
+      "ReadLength": 150,
+      "Variants": {
+        "C9LIKE": {
+          "AlleleQualityMetrics": {
+            "Alleles": [
+              {
+                "AlleleNumber": 1,
+                "AlleleSize": 5,
+                "ConfidenceIntervalDividedByAlleleSize": 0.0,
+                "Depth": 91.2,
+                "HighQualityUnambiguousReads": 90,
+                "LeftFlankNormalizedDepth": 0.947,
+                "MeanDeletedBasesWithinRepeats": 0.0,
+                "MeanInsertedBasesWithinRepeats": 0.0,
+                "QD": 1.0,
+                "ReadRepeatPurity": 1.0,
+                "RightFlankNormalizedDepth": 0.964,
+                "StrandBiasBinomialPhred": 273.937
+              },
+              {
+                "AlleleNumber": 2,
+                "AlleleSize": 101,
+                "ConfidenceIntervalDividedByAlleleSize": 0.843,
+                "Depth": 14.845,
+                "HighQualityUnambiguousReads": 80,
+                "LeftFlankNormalizedDepth": 1.59,
+                "MeanDeletedBasesWithinRepeats": 0.0,
+                "MeanInsertedBasesWithinRepeats": 0.0,
+                "QD": 1.0,
+                "ReadRepeatPurity": 1.0,
+                "RightFlankNormalizedDepth": 1.394,
+                "StrandBiasBinomialPhred": 117.402
+              }
+            ],
+            "VariantId": "C9LIKE"
+          },
+          "ConsensusSequences": [
+            "GGCCCCGGCCCCGGCCCCGGCCCCGGCCCC",
+            "GGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCCGGCCCC"
+          ],
+          "ConsensusSequencesReadSupport": [
+            "999999999999999999999999999999",
+            "999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+          ],
+          "CountsOfFlankingReads": "(1, 3), (2, 1), (3, 3), (4, 1), (5, 3), (6, 1), (7, 3), (8, 1), (9, 3), (10, 1), (11, 3), (12, 1), (13, 3), (14, 1), (15, 3), (16, 1), (17, 3), (18, 1), (19, 3), (20, 1), (21, 3), (22, 1), (23, 1), (24, 1), (25, 1)",
+          "CountsOfHighQualityUnambiguousReads": "(5, 90), (101, 80)",
+          "CountsOfInrepeatReads": "(25, 19), (26, 155)",
+          "CountsOfSpanningReads": "(5, 90)",
+          "Genotype": "5/101",
+          "GenotypeConfidenceInterval": "5-5/101-187",
+          "ReferenceRegion": "chr1:1500-1530",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "GGCCCC",
+          "VariantId": "C9LIKE",
+          "VariantSubtype": "RareRepeat",
+          "VariantType": "Repeat"
+        }
+      }
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:36",
+    "PeakRssMemoryMb": 61.0,
+    "Runtime": "0s",
+    "Started": "2026-12-22T15:45:36"
+  }
+}

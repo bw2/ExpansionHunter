@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/graphtools", "crates/ehunter", "crates/gqmodel", "crates/multisample"]
+
+[workspace.package]
+version = "7.0.0"
+edition = "2021"
+rust-version = "1.87"
+license = "Apache-2.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+# Nothing in the binary recovers from a panic (one in a worker thread ends the run either way), so panics abort
+# instead of unwinding, which takes about 4% less CPU. Tests always unwind.
+panic = "abort"
+
+# Same optimizations as release, with integer overflow checks on, for the replay and differential suites. Their
+# harnesses report panics, such as failed debug assertions, by catching them.
+[profile.release-checked]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+panic = "unwind"
+
+# The released hts-sys (2.2.1) bundles htslib 1.19.1, whose faidx reads a FASTA one byte at a time (about 13x slower
+# than later htslib when loading a whole contig). This pins the hts-sys main branch that bundles htslib 1.23; switch back
+# to a crates.io release once one bundles htslib 1.21 or later.
+[patch.crates-io]
+hts-sys = { git = "https://github.com/rust-bio/hts-sys", rev = "e096295ef9ef85656265199839b26e4de4c1e435" }

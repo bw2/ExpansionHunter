@@ -1,0 +1,24 @@
+--- a/ehunter/locus/MotifComposition.cpp
++++ b/ehunter/locus/MotifComposition.cpp
+@@ -1254,9 +1254,20 @@
+ 
+         // Expected number of read pairs showing this motif candidate through a single high-quality sequencing error of
+         // an accepted motif one base away from it.
+-        double expectedErrors = 0;
++        // oracle P5: add up the accepted motifs' contributions in motif order, not in unordered_map order, so that the
++        // floating-point sum is the same on every platform
++        vector<const std::unordered_map<string, MotifStats>::value_type*> acceptedMotifsAndStatsInOrder;
+         for (const auto& acceptedMotifAndStats : statsForAcceptedMotifs)
+         {
++            acceptedMotifsAndStatsInOrder.push_back(&acceptedMotifAndStats);
++        }
++        std::sort(
++            acceptedMotifsAndStatsInOrder.begin(), acceptedMotifsAndStatsInOrder.end(),
++            [](const auto* left, const auto* right) { return left->first < right->first; });
++        double expectedErrors = 0;
++        for (const auto* acceptedMotifAndStatsPtr : acceptedMotifsAndStatsInOrder)
++        {
++            const auto& acceptedMotifAndStats = *acceptedMotifAndStatsPtr;
+             const string& acceptedMotif = acceptedMotifAndStats.first;
+             if (countDifferences(*motifCandidate, acceptedMotif) != 1)
+             {

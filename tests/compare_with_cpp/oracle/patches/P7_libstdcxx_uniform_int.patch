@@ -1,0 +1,80 @@
+--- a/ehunter/reviewer/FragLenFilter.cpp
++++ b/ehunter/reviewer/FragLenFilter.cpp
+@@ -28,6 +28,8 @@
+ #include <memory>
+ #include <stdexcept>
+ 
++#include "reviewer/PortableUniformInt.hh"
++
+ namespace ehunter
+ {
+ namespace reviewer
+@@ -99,7 +101,8 @@
+ 
+         // Choose uniformly among all the best placements, and keep one placement on each path: the chosen one, or else
+         // the path's first best placement
+-        int chosenPlacement = std::uniform_int_distribution<int>(0, numBestPlacements - 1)(rng);
++        // oracle P7: libstdc++'s uniform_int_distribution algorithm on every platform
++        int chosenPlacement = portableUniformInt(rng, 0, numBestPlacements - 1);
+         const auto readAlignPtr = std::make_shared<GraphAlign>(readAlign);
+         const auto mateAlignPtr = std::make_shared<GraphAlign>(mateAlign);
+         auto& placements = fragPathAlignsById[fragId];
+--- a/ehunter/reviewer/Origin.cpp
++++ b/ehunter/reviewer/Origin.cpp
+@@ -22,6 +22,8 @@
+ 
+ #include "reviewer/Origin.hh"
+ 
++#include "reviewer/PortableUniformInt.hh"
++
+ namespace ehunter
+ {
+ namespace reviewer
+@@ -46,8 +48,8 @@
+     {
+         const auto& fragId = fragIds[fragIndex];
+         int numOrigins = static_cast<int>(fragPathAlignsById.at(fragId).size());
+-        std::uniform_int_distribution<int> dist(0, numOrigins - 1);
+-        alignIndexByFrag[fragIndex] = dist(rng);
++        // oracle P7: libstdc++'s uniform_int_distribution algorithm on every platform
++        alignIndexByFrag[fragIndex] = portableUniformInt(rng, 0, numOrigins - 1);
+     }
+ 
+     return { fragIds, alignIndexByFrag };
+--- a/ehunter/reviewer/PortableUniformInt.hh
++++ b/ehunter/reviewer/PortableUniformInt.hh
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <cstdint>
++#include <random>
++
++namespace ehunter
++{
++namespace reviewer
++{
++
++// oracle P7: returns an integer drawn uniformly from the closed range [a, b] (a <= b) exactly the way
++// std::uniform_int_distribution<int>(a, b)(rng) does in libstdc++ (GCC >= 11, bits/uniform_int_dist.h) for a 32-bit
++// engine: Lemire's multiply-and-reject method (_S_nd). std::uniform_int_distribution's algorithm is not specified by
++// the standard, and libc++ (macOS) uses a different one, so this makes macOS builds draw the same numbers as Linux
++// builds. Like libstdc++, and unlike libc++, it takes a number from the engine even when a == b.
++inline int portableUniformInt(std::mt19937& rng, int a, int b)
++{
++    const uint32_t range = static_cast<uint32_t>(b) - static_cast<uint32_t>(a) + 1;
++    uint64_t product = static_cast<uint64_t>(rng()) * range;
++    uint32_t low = static_cast<uint32_t>(product);
++    if (low < range)
++    {
++        const uint32_t threshold = (0u - range) % range;
++        while (low < threshold)
++        {
++            product = static_cast<uint64_t>(rng()) * range;
++            low = static_cast<uint32_t>(product);
++        }
++    }
++    return a + static_cast<int>(product >> 32);
++}
++
++}  // namespace reviewer
++}  // namespace ehunter

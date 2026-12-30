@@ -1,7 +1,7 @@
 """Starts a local web server with an interactive dashboard for choosing which samples and loci to exclude from later
-analyses, from a QC stats file written by generate_multisample_qc_stats.py.
+analyses, from a QC stats file written by generate_multisample_qc_stats.
 
-The dashboard plots each sample metric and each repeat metric (see generate_multisample_qc_stats.py for how the QC stats
+The dashboard plots each sample metric and each repeat metric (see generate_multisample_qc_stats for how the QC stats
 file's columns are computed, and the dashboard's Methods section for the metrics below), with:
     - a half violin and a box of the metric's distribution, and a point per sample or repeat
     - suggested thresholds (faint dotted lines): Tukey's fences, Q1 - k * IQR and Q3 + k * IQR with
@@ -36,12 +36,18 @@ Metrics the dashboard computes from the QC stats file:
 
 The repeat metrics include every sample in the QC stats file, since recomputing them without some samples would take
 each sample's call at every repeat. To recompute them without the excluded samples, rerun
-generate_multisample_qc_stats.py with --samples-to-exclude <the exported samples TSV>.
+generate_multisample_qc_stats with --samples-to-exclude <the exported samples TSV>.
 
-Loci with more than one repeat (compound locus definitions, such as HTT's CAG and CCG repeats) are left out of the
-dashboard, including its counts of the loci where a sample has the largest expansion or contraction.
-generate_multisample_tsv.py --loci-to-exclude leaves out whole loci, so excluding one repeat of such a locus would also
-leave out its other repeats.
+Samples whose JSONs lack reference calls (from ExpansionHunter's --skip-hom-ref, if generate_multisample_qc_stats was
+run without --catalog) have no LociWithLargestExpansion, LociWithLargestContraction or ExpansionToContractionRatio. A
+repeat where such a sample has a call has no ObservedVsExpectedHeterozygosity, and isn't counted in the other samples'
+LociWithLargestExpansion and LociWithLargestContraction, since its allele size frequencies aren't known.
+
+Loci with more than one row in the QC stats file are left out of the dashboard, including its counts of the loci where
+a sample has the largest expansion or contraction. They have several repeats (compound locus definitions, such as HTT's
+CAG and CCG repeats), or several definitions of a repeat, if the samples were run with different catalogs.
+generate_multisample_tsv --loci-to-exclude leaves out whole loci, so excluding one row of such a locus would also leave
+out its other rows.
 
 The server listens on 127.0.0.1 only, and answers only requests that carry the random token in the URL it prints, so
 other web pages open in the browser can't read or change the dashboard. Its files, named after --output-prefix (by
@@ -49,10 +55,10 @@ default the QC stats file's path without .qc_stats.tsv.gz, or for a gs:// path i
 directory), are:
 
     <prefix>.samples_to_exclude.tsv       written by the "Export excluded samples" button: SampleId,
-                                          ReasonsForExclusion. generate_multisample_tsv.py and
-                                          generate_multisample_qc_stats.py read it with --samples-to-exclude.
+                                          ReasonsForExclusion. generate_multisample_tsv and
+                                          generate_multisample_qc_stats read it with --samples-to-exclude.
     <prefix>.loci_to_exclude.tsv          written by the "Export excluded loci" button: LocusId,
-                                          ReasonsForExclusion. generate_multisample_tsv.py reads it with
+                                          ReasonsForExclusion. generate_multisample_tsv reads it with
                                           --loci-to-exclude.
     <prefix>.qc_dashboard_state.json      the thresholds, the statuses set by hand, the edited reasons, the sex check
                                           switch and the selected points, saved after every change and loaded when the
@@ -70,21 +76,72 @@ import hmac
 import html
 import http.server
 import importlib.util
+import io
 import json
 import math
 import os
 import secrets
+import sys
 import threading
 import urllib.parse
 
 import numpy as np
 
-from expansion_hunter_json_streaming_utils import (
-    check_output_prefix, format_count_with_noun, is_gcs_path, open_text, set_up_command_line_run)
-from generate_multisample_qc_stats import (
-    MAX_ALLELE_LENGTH_AS_FRACTION_OF_READ_LENGTH, MAX_STUTTER_REPEAT_UNITS, MIN_SPANNING_READS_FOR_ALLELE_BALANCE,
-    QC_STATS_SUFFIX, SAMPLE_COLUMNS, get_most_common_value, iterate_locus_rows, iterate_sample_lines,
-    read_qc_stats_header)
+# Bytes fetched per request when reading a gs:// file
+GCS_READ_CHUNK_BYTES = 2 * 1024 * 1024
+
+# The layout of a QC stats file, which `generate_multisample_qc_stats --help` describes
+QC_STATS_SUFFIX = ".qc_stats.tsv.gz"
+FILE_TYPE_LINE = "##ExpansionHunterMultisampleQcStats\tversion=1"
+SAMPLE_IDS_LINE_START = "##SampleIds"
+LOCUS_COLUMNS = [
+    "LocusId",
+    "VariantId",
+    "ReferenceRegion",
+    "Motif",
+    "SampleCount",
+    "GenotypedSampleCount",
+    "CallRateSampleCount",
+    "CallRateGenotypedSampleCount",
+    "AlleleSizeHistogram",
+    "LargestAlleleSize",
+    "NumSamplesWithLargestAllele",
+    "OnlySampleWithLargestAllele",
+    "SmallestAlleleSize",
+    "NumSamplesWithSmallestAllele",
+    "OnlySampleWithSmallestAllele",
+    "DiploidGenotypedSampleCount",
+    "HeterozygousSampleCount",
+]
+SAMPLE_COLUMNS = [
+    "SampleId",
+    "Sex",
+    "Path",
+    "RepeatRecords",
+    "GenotypedRepeats",
+    "CallRate",
+    "MostCommonReadLength",
+    "MedianLocusCoverage",
+    "MedianFragmentLength",
+    "ChrXCoverageRatio",
+    "ChrYCoverageRatio",
+    "MeanDifferenceFromReference",
+    "AutosomalDiploidGenotypes",
+    "HeterozygosityRate",
+    "FractionOfReadsDisagreeingWithHomozygousCalls",
+    "MeanLongerAlleleReadFractionAtHeterozygousCalls",
+]
+LOCI_HEADER_LINE = "\t".join(["#Loci"] + LOCUS_COLUMNS)
+SAMPLES_HEADER_LINE = "\t".join(["#Samples"] + SAMPLE_COLUMNS)
+LOCUS_ROW_START = "L\t"
+SAMPLE_ROW_START = "S\t"
+# How generate_multisample_qc_stats computes the read-count metrics, for the metrics' help texts: reads within
+# MAX_STUTTER_REPEAT_UNITS of an allele's size count as its stutter, only calls whose alleles are at most
+# MAX_ALLELE_LENGTH_AS_FRACTION_OF_READ_LENGTH of the read length are used, and a heterozygous call counts toward the
+# allele balance if it has at least MIN_SPANNING_READS_FOR_ALLELE_BALANCE spanning reads at its two allele sizes.
+MAX_STUTTER_REPEAT_UNITS = 1
+MAX_ALLELE_LENGTH_AS_FRACTION_OF_READ_LENGTH = 0.5
+MIN_SPANNING_READS_FOR_ALLELE_BALANCE = 10
 
 # How each plotted metric is described and plotted: its title, the title of its value axis, the scale it is plotted
 # and its suggested cutoffs computed on (see transform_to_scale), which side of its distribution gets a suggested
@@ -258,14 +315,108 @@ EXPORT_COLUMNS_BY_KIND = {
 # Largest request body the server reads: an export of every repeat of a large catalog with long reasons fits
 MAX_REQUEST_BYTES = 512 * 1024 * 1024
 
+# A locus row of a QC stats file: a repeat's totals over the samples. allele_size_histogram maps allele size (in repeat
+# units) to its number of called alleles. largest_allele and smallest_allele are (allele size, number of samples with an
+# allele of that size, and the ID of that sample if there is only one, otherwise ""), or None if no sample has a call.
+LocusTotals = collections.namedtuple("LocusTotals", [
+    "locus_id", "variant_id", "reference_region", "motif", "genotyped_sample_count", "call_rate_sample_count",
+    "call_rate_genotyped_sample_count", "allele_size_histogram", "largest_allele", "smallest_allele",
+    "diploid_genotyped_sample_count", "heterozygous_sample_count"])
 QcStats = collections.namedtuple("QcStats", [
-    "sample_rows", "repeats", "repeat_counts_of_left_out_compound_loci",
+    "sample_rows", "repeats", "row_counts_of_left_out_loci",
     "min_genotyped_samples_to_count_expansions_and_contractions"])
 # A repeat's IDs and metrics, and the samples credited with its largest expansion and contraction (see
 # get_samples_with_largest_expansion_and_contraction)
 RepeatMetrics = collections.namedtuple("RepeatMetrics", [
     "locus_id", "variant_id", "reference_region", "motif", "genotyped_sample_count", "call_rate",
     "observed_vs_expected_heterozygosity", "sample_with_largest_expansion", "sample_with_largest_contraction"])
+
+
+def is_gcs_path(path):
+    return path.startswith("gs://")
+
+
+def get_gcs_client():
+    try:
+        from google.cloud import storage
+    except ImportError as e:
+        raise ImportError("Reading gs:// paths needs the google-cloud-storage package (pip3 install "
+                          "google-cloud-storage)") from e
+    # Reading files needs no project; without project=None the client fails when no default project is configured.
+    return storage.Client(project=None)
+
+
+def open_text(path):
+    """Opens a local or gs:// file for reading text, decompressing it if it ends with .gz or .bgz."""
+    is_compressed = path.endswith((".gz", ".bgz"))
+    if is_gcs_path(path):
+        bucket_name, _, blob_name = path[len("gs://"):].partition("/")
+        blob = get_gcs_client().bucket(bucket_name).get_blob(blob_name)
+        if blob is None:
+            raise FileNotFoundError(path)
+        f = blob.open("rb", chunk_size=GCS_READ_CHUNK_BYTES)
+        f = gzip.open(f, "rb") if is_compressed else f
+    else:
+        f = gzip.open(path, "rb") if is_compressed else open(path, "rb")
+    return io.TextIOWrapper(f, encoding="utf-8")
+
+
+def format_count_with_noun(count, noun):
+    """Returns the count and the noun, plural unless the count is 1: "1 input", "0 inputs", "1,024 inputs"."""
+    return f"{count:,d} {noun}{'' if count == 1 else 's'}"
+
+
+def read_qc_stats_header(f, path):
+    """Reads the lines that start a QC stats file, through the locus header, from the open file.
+
+    Returns:
+        list: the file's SampleIds.
+
+    Raises:
+        ValueError: if the file doesn't have the layout that this script reads.
+    """
+    file_type_line = f.readline().rstrip("\n")
+    if file_type_line != FILE_TYPE_LINE:
+        raise ValueError(f"{path} isn't a QC stats file that this script can read: its first line is "
+                         f"{file_type_line[:100]!r} rather than {FILE_TYPE_LINE!r}")
+    sample_ids = f.readline().rstrip("\n").split("\t")
+    if sample_ids[0] != SAMPLE_IDS_LINE_START:
+        raise ValueError(f"{path}'s second line doesn't start with {SAMPLE_IDS_LINE_START}")
+    if f.readline().rstrip("\n") != LOCI_HEADER_LINE:
+        raise ValueError(f"{path}'s locus columns differ from the ones this script reads")
+    return sample_ids[1:]
+
+
+def parse_locus_line(line):
+    """Returns the LocusTotals of a locus row."""
+    row = dict(zip(LOCUS_COLUMNS, line[len(LOCUS_ROW_START):].rstrip("\n").split("\t")))
+    allele_counts = [entry.split("x:") for entry in row["AlleleSizeHistogram"].split(",") if entry]
+    largest_allele, smallest_allele = [
+        (int(row[f"{kind}AlleleSize"]), int(row[f"NumSamplesWith{kind}Allele"]), row[f"OnlySampleWith{kind}Allele"])
+        if row[f"{kind}AlleleSize"] else None for kind in ("Largest", "Smallest")]
+    return LocusTotals(
+        row["LocusId"], row["VariantId"], row["ReferenceRegion"], row["Motif"], int(row["GenotypedSampleCount"]),
+        int(row["CallRateSampleCount"]), int(row["CallRateGenotypedSampleCount"]),
+        {int(allele_size): int(count) for allele_size, count in allele_counts}, largest_allele, smallest_allele,
+        int(row["DiploidGenotypedSampleCount"]), int(row["HeterozygousSampleCount"]))
+
+
+def iterate_locus_rows(f, path):
+    """Yields the LocusTotals of each locus row of a QC stats file open after its header, and stops after the sample
+    header, so that the file is left at the first sample row.
+
+    Raises:
+        ValueError: if a line among the locus rows is neither a locus row nor the sample header, or the file ends before
+            the sample header (as an incomplete file does).
+    """
+    for line in f:
+        if line.startswith(LOCUS_ROW_START):
+            yield parse_locus_line(line)
+        elif line.rstrip("\n") == SAMPLES_HEADER_LINE:
+            return
+        else:
+            raise ValueError(f"{path} has an unexpected line among its locus rows: {line[:100]!r}")
+    raise ValueError(f"{path} ends before its sample rows, so it is incomplete")
 
 
 def parse_optional_number(value, number_type):
@@ -282,6 +433,22 @@ def parse_sample_line(line):
     return row
 
 
+def read_sample_rows(f, path, sample_ids):
+    """Returns the sample rows ({column: value}) of a QC stats file open at its first sample row.
+
+    Raises:
+        ValueError: if a line isn't a sample row, or the rows aren't those of the file's sample IDs in sorted order.
+    """
+    rows = []
+    for line in f:
+        if not line.startswith(SAMPLE_ROW_START):
+            raise ValueError(f"{path} has an unexpected line among its sample rows: {line[:100]!r}")
+        rows.append(parse_sample_line(line))
+    if [row["SampleId"] for row in rows] != sorted(sample_ids):
+        raise ValueError(f"{path}'s sample rows don't match the SampleIds in its header, so it may be incomplete")
+    return rows
+
+
 def compute_expected_heterozygosity(allele_size_histogram):
     """Returns 1 - the sum of the squared allele size frequencies, or None if there are no alleles."""
     total = sum(allele_size_histogram.values())
@@ -290,13 +457,20 @@ def compute_expected_heterozygosity(allele_size_histogram):
     return 1 - sum((count / total) ** 2 for count in allele_size_histogram.values())
 
 
+def lacks_reference_calls(locus_totals):
+    """Returns whether a repeat's totals include calls of samples whose JSONs lack reference calls: their alleles are in
+    the histogram, but they aren't in diploid_genotyped_sample_count."""
+    num_two_allele_calls = sum(locus_totals.allele_size_histogram.values()) - locus_totals.genotyped_sample_count
+    return num_two_allele_calls > locus_totals.diploid_genotyped_sample_count
+
+
 def compute_observed_vs_expected_heterozygosity(locus_totals, min_two_allele_calls):
     """Returns a repeat's ObservedVsExpectedHeterozygosity, or None if it has fewer than min_two_allele_calls (at
-    least 1) two-allele calls, or its expected heterozygosity is below
-    MIN_EXPECTED_HETEROZYGOSITY_TO_COMPARE_WITH_OBSERVED. The two-allele calls are counted, rather than all calls, since
-    the observed heterozygosity is a fraction of them: at a chrX repeat in a mostly male cohort, most calls have one
-    allele."""
-    if locus_totals.diploid_genotyped_sample_count < min_two_allele_calls:
+    least 1) two-allele calls, its expected heterozygosity is below
+    MIN_EXPECTED_HETEROZYGOSITY_TO_COMPARE_WITH_OBSERVED, or it lacks reference calls. The two-allele calls are counted,
+    rather than all calls, since the observed heterozygosity is a fraction of them: at a chrX repeat in a mostly male
+    cohort, most calls have one allele."""
+    if locus_totals.diploid_genotyped_sample_count < min_two_allele_calls or lacks_reference_calls(locus_totals):
         return None
     expected_heterozygosity = compute_expected_heterozygosity(locus_totals.allele_size_histogram)
     if (expected_heterozygosity is None
@@ -305,11 +479,21 @@ def compute_observed_vs_expected_heterozygosity(locus_totals, min_two_allele_cal
     return locus_totals.heterozygous_sample_count / locus_totals.diploid_genotyped_sample_count / expected_heterozygosity
 
 
+def get_most_common_value(histogram):
+    """Returns the most common value of a histogram ({value: count}), such as an allele size or a read length (the
+    smallest one if several are tied), or None if it is empty."""
+    if not histogram:
+        return None
+    return min(histogram, key=lambda value: (-histogram[value], value))
+
+
 def get_samples_with_largest_expansion_and_contraction(locus_totals, min_genotyped_samples):
     """Returns (the sample credited with a repeat's largest expansion, the one credited with its largest contraction),
     each None if no sample is: the only sample with the largest (smallest) allele, if that allele is larger (smaller)
-    than the most common one and the repeat was called in at least min_genotyped_samples samples."""
-    if locus_totals.largest_allele is None or locus_totals.genotyped_sample_count < min_genotyped_samples:
+    than the most common one, the repeat was called in at least min_genotyped_samples samples, and it doesn't lack
+    reference calls."""
+    if (locus_totals.largest_allele is None or locus_totals.genotyped_sample_count < min_genotyped_samples
+            or lacks_reference_calls(locus_totals)):
         return None, None
     most_common_allele_size = get_most_common_value(locus_totals.allele_size_histogram)
     largest_allele_size, num_samples_with_largest_allele, sample_with_largest_allele = locus_totals.largest_allele
@@ -346,8 +530,9 @@ def get_sex_check_problem(sex, inferred_sex_karyotype):
 
 
 def read_qc_stats(path, min_two_allele_calls_for_observed_vs_expected_heterozygosity):
-    """Reads a QC stats file and computes the metrics the dashboard plots, leaving out the loci with more than one
-    repeat (compound locus definitions), since generate_multisample_tsv.py --loci-to-exclude leaves out whole loci.
+    """Reads a QC stats file and computes the metrics the dashboard plots, leaving out the loci with more than one row
+    (several repeats, or several definitions of one), since generate_multisample_tsv --loci-to-exclude leaves out whole
+    loci.
 
     Args:
         path (str): the QC stats file.
@@ -357,8 +542,8 @@ def read_qc_stats(path, min_two_allele_calls_for_observed_vs_expected_heterozygo
     Returns:
         QcStats: the sample rows ({column: value}, with LociWithLargestExpansion, LociWithLargestContraction,
             ExpansionToContractionRatio, InferredSexKaryotype and SexCheckProblem added), the RepeatMetrics of the
-            repeats of loci with one repeat, in file order, and {LocusId: number of repeats} for the loci left out,
-            sorted by LocusId.
+            repeats of loci with one row, in file order, and {LocusId: number of rows} for the loci left out, sorted
+            by LocusId.
     """
     repeats = []
     with open_text(path) as f:
@@ -366,9 +551,9 @@ def read_qc_stats(path, min_two_allele_calls_for_observed_vs_expected_heterozygo
         min_genotyped_samples_to_count_expansions_and_contractions = max(
             MIN_GENOTYPED_SAMPLES_TO_COUNT_EXPANSIONS_AND_CONTRACTIONS,
             math.ceil(MIN_FRACTION_OF_SAMPLES_GENOTYPED_TO_COUNT_EXPANSIONS_AND_CONTRACTIONS * len(sample_ids)))
-        for key, locus_totals in iterate_locus_rows(f, path):
+        for locus_totals in iterate_locus_rows(f, path):
             repeats.append(RepeatMetrics(
-                key[3], key[4], locus_totals.reference_region, locus_totals.motif,
+                locus_totals.locus_id, locus_totals.variant_id, locus_totals.reference_region, locus_totals.motif,
                 locus_totals.genotyped_sample_count,
                 locus_totals.call_rate_genotyped_sample_count / locus_totals.call_rate_sample_count
                 if locus_totals.call_rate_sample_count else None,
@@ -376,11 +561,11 @@ def read_qc_stats(path, min_two_allele_calls_for_observed_vs_expected_heterozygo
                     locus_totals, min_two_allele_calls_for_observed_vs_expected_heterozygosity),
                 *get_samples_with_largest_expansion_and_contraction(
                     locus_totals, min_genotyped_samples_to_count_expansions_and_contractions)))
-        sample_rows = [parse_sample_line(line) for _, line in iterate_sample_lines(f, path, sample_ids)]
-    # the repeats of a locus aren't always next to each other in the file, which is in genomic order, since another
-    # locus can lie between them
-    repeat_count_by_locus_id = collections.Counter(repeat.locus_id for repeat in repeats)
-    repeats = [repeat for repeat in repeats if repeat_count_by_locus_id[repeat.locus_id] == 1]
+        sample_rows = read_sample_rows(f, path, sample_ids)
+    # the rows of a locus aren't always next to each other in the file, which is in genomic order, since another locus
+    # can lie between them
+    row_count_by_locus_id = collections.Counter(repeat.locus_id for repeat in repeats)
+    repeats = [repeat for repeat in repeats if row_count_by_locus_id[repeat.locus_id] == 1]
     expansion_count_by_sample_id = collections.Counter(
         repeat.sample_with_largest_expansion for repeat in repeats if repeat.sample_with_largest_expansion)
     contraction_count_by_sample_id = collections.Counter(
@@ -388,15 +573,17 @@ def read_qc_stats(path, min_two_allele_calls_for_observed_vs_expected_heterozygo
     for row in sample_rows:
         expansion_count = expansion_count_by_sample_id[row["SampleId"]]
         contraction_count = contraction_count_by_sample_id[row["SampleId"]]
-        row["LociWithLargestExpansion"] = expansion_count
-        row["LociWithLargestContraction"] = contraction_count
-        row["ExpansionToContractionRatio"] = (expansion_count + 1) / (contraction_count + 1)
+        # only the JSONs without reference calls have two-allele calls but no HeterozygosityRate
+        is_unknown = row["HeterozygosityRate"] is None and row["AutosomalDiploidGenotypes"] > 0
+        row["LociWithLargestExpansion"] = None if is_unknown else expansion_count
+        row["LociWithLargestContraction"] = None if is_unknown else contraction_count
+        row["ExpansionToContractionRatio"] = None if is_unknown else (expansion_count + 1) / (contraction_count + 1)
         row["InferredSexKaryotype"] = infer_sex_karyotype(row["ChrXCoverageRatio"], row["ChrYCoverageRatio"])
         row["SexCheckProblem"] = get_sex_check_problem(row["Sex"], row["InferredSexKaryotype"])
     return QcStats(
         sample_rows=sample_rows, repeats=repeats,
-        repeat_counts_of_left_out_compound_loci={
-            locus_id: count for locus_id, count in sorted(repeat_count_by_locus_id.items()) if count > 1},
+        row_counts_of_left_out_loci={
+            locus_id: count for locus_id, count in sorted(row_count_by_locus_id.items()) if count > 1},
         min_genotyped_samples_to_count_expansions_and_contractions=(
             min_genotyped_samples_to_count_expansions_and_contractions))
 
@@ -441,13 +628,13 @@ def transform_back_from_scale(value, scale):
 
 
 def get_ends_of_scale(scale):
-    """Returns the lowest and highest values transform_to_scale gives on a scale, where it keeps values from going
-    further (minus or plus infinity where it doesn't)."""
+    """Returns the lowest and highest values that transform_to_scale can give on a scale (minus or plus infinity where
+    there is no limit)."""
     if scale == "logit":
         lowest, highest = transform_to_scale([0, 1], "logit")
         return float(lowest), float(highest)
-    if scale == "log":
-        return float(transform_to_scale([0], "log")[0]), math.inf
+    if scale in ("log", "log1p"):
+        return float(transform_to_scale([0], scale)[0]), math.inf
     return -math.inf, math.inf
 
 
@@ -467,8 +654,8 @@ def compute_suggested_cutoffs(transformed_values, metric, iqr_multiplier):
             return None, None
         lower_fence = first_quartile - iqr_multiplier * interquartile_range
         upper_fence = third_quartile + iqr_multiplier * interquartile_range
-        # transform_to_scale puts fractions of 0 and 1, and ratios at or below MIN_RATIO_ON_LOG_SCALE, at the ends of
-        # their scale. A fence at or beyond an end excludes nothing on the scale, but transformed back to the metric's
+        # transform_to_scale puts fractions of 0 and 1, ratios at or below MIN_RATIO_ON_LOG_SCALE, and counts and
+        # coverage of 0 at the ends of their scale. A fence at or beyond an end excludes nothing on the scale, but transformed back to the metric's
         # units (and compared with the values themselves) it would exclude the values there, so it isn't suggested.
         lowest_on_scale, highest_on_scale = get_ends_of_scale(metric.scale)
         lower_cutoff = (None if lower_fence <= lowest_on_scale
@@ -665,7 +852,7 @@ def build_page_data(qc_stats, data_path, output_paths, iqr_multiplier,
             "regions": [repeat.reference_region for repeat in repeats],
             "motifs": [repeat.motif for repeat in repeats],
             "genotypedSampleCounts": [repeat.genotyped_sample_count for repeat in repeats],
-            "leftOutCompoundLocusIds": list(qc_stats.repeat_counts_of_left_out_compound_loci),
+            "leftOutLocusIds": list(qc_stats.row_counts_of_left_out_loci),
         },
         "sampleSections": [{"id": anchor, "title": title, "metrics": metrics, "extraCard": extra_card}
                            for anchor, title, metrics, extra_card in SAMPLE_SECTIONS],
@@ -835,8 +1022,8 @@ class Dashboard:
             else:
                 if item_id not in self.repeat_keys:
                     raise ValueError(f"Unknown repeat: {item_id}")
-                # the LocusId alone, since generate_multisample_tsv.py --loci-to-exclude reads only that, and the
-                # dashboard leaves out loci with more than one repeat
+                # the LocusId alone, since generate_multisample_tsv --loci-to-exclude reads only that, and the
+                # dashboard leaves out loci with more than one row
                 values = [item_id.split("\t")[0]]
             lines.append("\t".join(values + [remove_tabs_and_newlines(reason)]))
         path = self.output_paths[kind]
@@ -971,12 +1158,12 @@ def create_dashboard(data_path, output_prefix, iqr_multiplier,
     # the path the page and the saved state show: absolute, unless it is a gs:// path
     data_path = data_path if is_gcs_path(data_path) else os.path.abspath(data_path)
     qc_stats = read_qc_stats(data_path, min_two_allele_calls_for_observed_vs_expected_heterozygosity)
-    left_out_repeat_counts = qc_stats.repeat_counts_of_left_out_compound_loci
-    if left_out_repeat_counts:
-        print(f"Left out the {format_count_with_noun(sum(left_out_repeat_counts.values()), 'repeat')} of the "
-              f"{len(left_out_repeat_counts):,d} {'locus' if len(left_out_repeat_counts) == 1 else 'loci'} with more "
-              f"than one repeat: {', '.join(list(left_out_repeat_counts)[:10])}"
-              f"{', ...' if len(left_out_repeat_counts) > 10 else ''}")
+    left_out_row_counts = qc_stats.row_counts_of_left_out_loci
+    if left_out_row_counts:
+        print(f"Left out the {format_count_with_noun(sum(left_out_row_counts.values()), 'row')} of the "
+              f"{len(left_out_row_counts):,d} {'locus' if len(left_out_row_counts) == 1 else 'loci'} with several "
+              f"repeats, or several definitions of one: {', '.join(list(left_out_row_counts)[:10])}"
+              f"{', ...' if len(left_out_row_counts) > 10 else ''}")
     output_paths = get_output_paths(output_prefix)
     sample_ids = {row["SampleId"] for row in qc_stats.sample_rows}
     repeat_keys = {get_repeat_key(repeat.locus_id, repeat.variant_id) for repeat in qc_stats.repeats}
@@ -1003,7 +1190,7 @@ def parse_args(argv=None):
     parser.add_argument("--min-two-allele-calls-for-observed-vs-expected-heterozygosity", type=int, default=10,
                         help="Plot the ObservedVsExpectedHeterozygosity of the repeats with at least this many "
                              "two-allele calls (default: %(default)s)")
-    parser.add_argument("data_path", help=f"A QC stats file written by generate_multisample_qc_stats.py "
+    parser.add_argument("data_path", help=f"A QC stats file written by generate_multisample_qc_stats "
                                           f"({QC_STATS_SUFFIX}), local or gs://")
     args = parser.parse_args(argv)
     if not args.data_path.endswith(QC_STATS_SUFFIX):
@@ -1020,13 +1207,18 @@ def parse_args(argv=None):
     if args.output_prefix is None:
         args.output_prefix = os.path.basename(args.data_path) if is_gcs_path(args.data_path) else args.data_path
         args.output_prefix = args.output_prefix[:-len(QC_STATS_SUFFIX)]
-    check_output_prefix(parser, args.output_prefix)
+    if is_gcs_path(args.output_prefix):
+        parser.error("--output-prefix must be a local path; copy the output files to Google Cloud Storage afterwards")
+    output_folder = os.path.abspath(os.path.dirname(args.output_prefix))
+    if not os.path.isdir(output_folder):
+        parser.error(f"The output folder {output_folder} doesn't exist")
     return args
 
 
 def main(argv=None):
     # so that the URL reaches a log file as soon as it is printed
-    set_up_command_line_run()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     args = parse_args(argv)
     print(f"Reading {args.data_path}")
     dashboard = create_dashboard(args.data_path, args.output_prefix, args.iqr_multiplier,

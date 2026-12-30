@@ -165,9 +165,6 @@
       let result = 0;
       let shift = 0;
       while (true) {
-        if (shift >= 35) {
-          throw new Error('CompressedReadViz: varint overflow');
-        }
         const byte = this.readU8();
         if (shift === 28 && (byte & 0xf0) !== 0) {
           throw new Error('CompressedReadViz: varint exceeds uint32 range');
@@ -329,14 +326,6 @@
       }
 
       const numReads = reader.readVarint();
-      if (numReads === 0) {
-        const bases = reader.readBaseStream(consensusMismatches.length);
-        for (let i = 0; i < consensusMismatches.length; i++) {
-          consensusMismatches[i].base = bases[i];
-        }
-        panels[p] = { runs, hapSeq, hapLen, consensusMismatches, reads: [] };
-        continue;
-      }
       if (numReads > reader.remaining) {
         throw new Error('CompressedReadViz: read count exceeds payload size');
       }
@@ -1002,5 +991,6 @@
     decodeCompressedReadViz,
     hydrateToLanePlots,
     renderSvg,
+    escapeXml,
   };
 });

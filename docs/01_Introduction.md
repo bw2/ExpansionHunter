@@ -1,21 +1,19 @@
-# A guide to Expansion Hunter software
+# ExpansionHunter Guide
 
-Expansion Hunter is a tool for targeted genotyping of short tandem repeats and
-flanking variants. It operates by performing a targeted search through a
-BAM/CRAM file for reads that span, flank, and are fully contained in each
-repeat. Newer versions of the program provide limited support for insertions,
-deletions, and substitutions.
+ExpansionHunter genotypes tandem repeats in short-read sequencing data. 
 
-In order to use Expansion Hunter you need to (1) download the latest release or
-build the program from source, (2) obtain a set of files specifying repeat
-regions of interest, and (3) have a BAM or a CRAM file with alignments of reads
-from a PCR-free WGS sample.
+To run it, you need:
+1. ExpansionHunter itself, either as a Docker image or built from source (see [Installation](02_Installation.md))
+2. a BAM or CRAM file with aligned reads, ideally from a PCR-free WGS sample
+3. a FASTA file with the reference genome that the reads were aligned to
+4. a [catalog](04_VariantCatalogFiles.md) that lists the repeats to genotype. This repo has catalogs of known disease-associated loci for [hg38](../catalogs/known_disease_loci.hg38.json), [hg19](../catalogs/known_disease_loci.hg19.json) and [CHM13](../catalogs/known_disease_loci.chm13.json). For genome-wide analysis, see the [TRExplorer catalog](https://github.com/broadinstitute/trexplorer-catalog).
 
-The following sections will help you to get started.
+The following sections can help you to get started:
 
 * [Installation](02_Installation.md)
 * [Usage](03_Usage.md)
-* [Input variant catalogs](04_VariantCatalogFiles.md)
+* [Input catalogs](04_VariantCatalogFiles.md)
 * [Output JSON files](05_OutputJsonFiles.md)
 * [Output VCF files](06_OutputVcfFiles.md)
 * [Allele quality metrics](07_AlleleQualityMetrics.md)
+* [Merging and QC utils](08_MergingAndQcUtils.md)

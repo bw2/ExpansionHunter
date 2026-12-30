@@ -1,0 +1,14 @@
+[package]
+name = "gqmodel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Genotype-quality model loader and evaluator (port of ExpansionHunter genotype_quality/GenotypeQualityModel)"
+
+[dependencies]
+# Same flate2 backend as crates/ehunter, so the workspace builds one zlib
+flate2 = { version = "1", default-features = false, features = ["zlib-ng"] }
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip parses tree thresholds with correct rounding
+serde_json = { version = "1", features = ["float_roundtrip"] }

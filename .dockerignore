@@ -1,14 +1,9 @@
-*.cram
-*.crai
-**/build
-.idea
-tools
-docker
-.claude
-.code_review
-**/.memory
-.stfolder
-.worktrees
-**/__pycache__
-ehunter/.cache
-test_local_cases_with_known_pathogenic_expansions
+# docker/Dockerfile reads only these files (it bind-mounts them into its build stage, except for the catalogs, which it
+# copies into the image). Everything else stays out of the build context, which would otherwise include many GB of build
+# trees (build/, .lanes/).
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!catalogs

@@ -1,69 +1,169 @@
 name: Docker Build
 
-# Builds docker/Dockerfile on every push/PR to master. On push (not PRs), also pushes the image to
-# Docker Hub as weisburd/expansion-hunter:latest (the same image + tag as `make -C docker all`) and
-# commits the resulting digest to docker/sha256.txt and to the docker image line at the top of README.md.
+# Builds docker/Dockerfile and checks the image: the installed programs, the libcurl versions, a gs:// read over
+# TLS and the example's calls. On a push to master (or a manual run on master), it also pushes the image to Docker Hub as
+# weisburd/expansion-hunter:latest (the same image and tag as `make -C docker all`) and commits the resulting digest
+# to docker/sha256.txt and to the docker image line at the top of README.md. Until the DOCKERHUB_USERNAME and
+# DOCKERHUB_TOKEN secrets exist, the image is built and checked but not pushed.
 on:
   push:
     branches: [master]
-    paths: [ehunter/**, CMakeLists.txt, docker/**, .github/workflows/docker.yml]
+    paths: [crates/**, catalogs/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .dockerignore, docker/**, .github/workflows/docker.yml]
   pull_request:
     branches: [master]
-    paths: [ehunter/**, CMakeLists.txt, docker/**, .github/workflows/docker.yml]
+    paths: [crates/**, catalogs/**, Cargo.toml, Cargo.lock, rust-toolchain.toml, .dockerignore, docker/**, .github/workflows/docker.yml]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
-# Only pull request runs are cancelled by a newer run for the same PR. A push to master always runs to completion,
-# since it is what publishes the Docker Hub image and records its digest; later pushes queue behind it.
+# Only pull request runs are cancelled by a newer run for the same PR. A running push to master is never cancelled, since
+# it is what publishes the Docker Hub image and records its digest. GitHub keeps at most one pending run per group, so
+# of the pushes that arrive during a build only the newest waits for it; the older pending runs are cancelled.
 concurrency:
   group: docker-build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: weisburd/expansion-hunter:latest
+      # Secrets can't be used in a step's `if`, so whether to push is decided here
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
 
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@v3
+    - uses: actions/checkout@v7
 
     - name: Build image
-      env:
-        DOCKER_BUILDKIT: "1"
-      run: make -C docker build
-
-    - name: Verify the embedded version is not "unknown"
       run: |
-        # The image's ENTRYPOINT is /bin/bash, so it must be overridden here -- otherwise
-        # "ExpansionHunter --version" is passed to bash as a script argument instead of exec'd.
-        set +e
-        VERSION_OUTPUT=$(docker run --rm --entrypoint ExpansionHunter weisburd/expansion-hunter:latest --version 2>&1)
-        STATUS=$?
-        set -e
-        echo "$VERSION_OUTPUT"
-        if [ "$STATUS" -ne 0 ] || echo "$VERSION_OUTPUT" | grep -qi "unknown"; then
-          echo "::error::ExpansionHunter --version failed (exit $STATUS) or reports an unknown build date -- the git bind-mount in docker/Dockerfile isn't picking up the real commit."
+        make -C docker build
+        docker image ls "$IMAGE"
+
+    # The checks below name the program to run with --entrypoint, which works with or without an ENTRYPOINT in the image
+    - name: Check the installed tools
+      timeout-minutes: 5
+      run: |
+        docker run --rm --entrypoint ExpansionHunter "$IMAGE" --version 2>&1 | tee version.txt
+        grep -qF "Starting ExpansionHunter v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2) ($(git log -1 --format=%cs), $(git rev-parse --short HEAD))" version.txt
+        docker run --rm --entrypoint ExpansionHunter "$IMAGE" --help > help.txt 2>&1
+        # The image has no ENTRYPOINT, so a plain command runs as given (Modal needs this)
+        test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$IMAGE")" = null
+        docker run --rm "$IMAGE" ExpansionHunter --version > plain_command.txt 2>&1
+        grep -q "Starting ExpansionHunter v" plain_command.txt
+        grep -q -- "--reads" help.txt
+        docker run --rm "$IMAGE" generate_multisample_tsv --version
+        docker run --rm "$IMAGE" generate_multisample_qc_stats --version
+        docker run --rm "$IMAGE" check_for_pathogenic_RFC1_expansions --version
+        docker run --rm -i --entrypoint bash "$IMAGE" -s <<'EOF'
+        set -euo pipefail
+        # Every shared library they link must be in the image
+        ldd /usr/bin/ExpansionHunter /usr/local/bin/samtools /usr/local/bin/bgzip /usr/local/bin/tabix | tee /tmp/ldd.txt
+        if grep -q "not found" /tmp/ldd.txt; then echo "::error::A shared library is missing from the image"; exit 1; fi
+        samtools --version | tee /tmp/samtools.txt
+        grep -q "Using htslib 1.23" /tmp/samtools.txt
+        grep -q "libcurl=yes S3=yes GCS=yes libdeflate=yes" /tmp/samtools.txt
+        EOF
+
+    - name: Check the libcurl versions
+      timeout-minutes: 5
+      run: |
+        # ExpansionHunter links the libcurl that curl-sys builds statically (so ldd lists no libcurl for it). htslib sends
+        # "htslib/<version> libcurl/<version>" as its User-Agent, so the version is read from a request that
+        # ExpansionHunter makes to a local HTTP server.
+        docker run --rm -i -v "$GITHUB_WORKSPACE/example:/example:ro" --entrypoint python3 "$IMAGE" - <<'PY'
+        import http.server, re, subprocess, threading
+        user_agents = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                user_agents.append(self.headers["User-Agent"])
+                self.send_error(404)
+            do_HEAD = do_GET
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        subprocess.run(["ExpansionHunter", "--reads", f"http://127.0.0.1:{server.server_port}/reads.bam",
+                        "--reference", "/example/input/reference.fa", "--catalog", "/example/input/variants.json",
+                        "--output-prefix", "/tmp/out"], timeout=120)
+        print("ExpansionHunter's User-Agent:", user_agents[0])
+        version = tuple(map(int, re.search(r"libcurl/(\d+)\.(\d+)", user_agents[0]).groups()))
+        assert version >= (8, 14), f"ExpansionHunter links libcurl {version}, older than 8.14"
+        PY
+        # samtools and htslib link the system libcurl, from bookworm-backports
+        docker run --rm -i --entrypoint bash "$IMAGE" -s <<'EOF'
+        set -euo pipefail
+        curl --version
+        ldd /usr/local/bin/samtools | grep libcurl
+        version=$(dpkg-query -W -f '${Version}' libcurl4)
+        echo "System libcurl4: $version"
+        dpkg --compare-versions "$version" ge 8.14 || { echo "::error::The system libcurl is older than 8.14"; exit 1; }
+        EOF
+
+    - name: Check a gs:// read over TLS
+      timeout-minutes: 5
+      run: |
+        # Opens a public GCS object anonymously. The object is a FASTA index, not a BAM, so the run always fails (hence
+        # `|| true`), and what is checked is how: htslib logs "[E::hts_hopen] Failed to open file <url>" only once the
+        # object is open and its first bytes have been read to detect its format. A failed connection, TLS handshake or
+        # HTTP request (403, 404, ...) fails before that and logs only "[E::hts_open_format] Failed to open file".
+        url=gs://gcp-public-data--broad-references/hg38/v0/Homo_sapiens_assembly38.fasta.fai
+        docker run --rm -v "$GITHUB_WORKSPACE/example:/example:ro" --entrypoint ExpansionHunter "$IMAGE" \
+          --reads "$url" --reference /example/input/reference.fa --catalog /example/input/variants.json \
+          --output-prefix /tmp/out > gs_read.log 2>&1 || true
+        cat gs_read.log
+        if ! grep -qF "[E::hts_hopen] Failed to open file $url" gs_read.log; then
+          echo "::error::ExpansionHunter could not read $url over TLS"
           exit 1
         fi
 
+    - name: Run the example
+      timeout-minutes: 5
+      run: |
+        # Runs example/run.sh on a copy of example/ (the repository is mounted read-only), then checks its calls and that
+        # RunInfo names the commit the image was built from
+        docker run --rm -i -v "$GITHUB_WORKSPACE:/repo:ro" -e EXPECTED_COMMIT="$(git rev-parse --short HEAD)" \
+          -e EXPECTED_VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" \
+          --entrypoint bash "$IMAGE" -s <<'EOF'
+        set -euo pipefail
+        cp -r /repo/example /tmp/example
+        rm -rf /tmp/example/output/*
+        EH_BINARY=/usr/bin/ExpansionHunter bash /tmp/example/run.sh
+        python3 - <<'PY'
+        import json, os
+        output = json.load(open("/tmp/example/output/repeats.json"))
+        run_info = output["RunInfo"]
+        assert run_info["Commit"] == os.environ["EXPECTED_COMMIT"], run_info
+        assert run_info["Source"] == "github.com/bw2/ExpansionHunter", run_info
+        assert run_info["Version"] == os.environ["EXPECTED_VERSION"], run_info
+        locus = output["LocusResults"]["SNV_AND_STR"]
+        variants = locus["Variants"]
+        assert variants["SNV_AND_STR_chr1:2000-2001"]["Genotype"] == "0/1", variants
+        assert variants["SNV_AND_STR_chr1:2005-2008"]["Genotype"] == "2/10", variants
+        assert locus["Coverage"] == 99.65, locus
+        print("RunInfo:", run_info)
+        PY
+        EOF
+
+    - name: Note that the Docker Hub push is skipped
+      if: env.PUBLISH != 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+      run: echo "::notice::The image was built and checked but not pushed, since the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets are not set"
+
     - name: Log in to Docker Hub
-      if: github.event_name == 'push'
-      uses: docker/login-action@v3
+      if: env.PUBLISH == 'true'
+      uses: docker/login-action@v4
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-    - name: Push to Docker Hub and record digest
-      if: github.event_name == 'push'
-      run: |
-        docker push weisburd/expansion-hunter:latest
-        make -C docker update_sha
+    - name: Push to Docker Hub and record the digest
+      if: env.PUBLISH == 'true'
+      run: make -C docker push update_sha
 
-    - name: Commit updated digest
-      if: github.event_name == 'push'
+    - name: Commit the updated digest
+      if: env.PUBLISH == 'true'
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -73,18 +173,26 @@ jobs:
           exit 0
         fi
         git commit -m "Update docker image sha256 digest [skip ci]"
-        # This push is a non-fast-forward whenever master moved during the build. That always happens when
-        # two pushes land within one build time: concurrency.group above runs them one after the other, but
-        # each run checks out its own triggering commit, which lacks the previous run's digest commit. Both
-        # commits then change the one line of docker/sha256.txt and the digest line in README.md, so rebase with
-        # -X theirs (during a rebase, "theirs" is the commit being replayed) to keep this run's digest, which
-        # belongs to the newer image.
+        # This push is a non-fast-forward whenever master moved during the build. That always happens when two pushes
+        # land within one build time: concurrency.group above runs them one after the other, but each run checks out
+        # its own triggering commit, which lacks the previous run's digest commit. Both commits then change the one line
+        # of docker/sha256.txt and the digest line in README.md, so rebase with -X theirs (during a rebase, "theirs" is
+        # the commit being replayed) to keep this run's digest, which belongs to the newer image.
         for attempt in 1 2 3; do
           git push && exit 0
-          echo "Push attempt ${attempt} failed; rebasing onto latest master and retrying."
+          echo "Push attempt ${attempt} failed; rebasing onto the latest master and retrying."
           git fetch origin master
           git rebase -X theirs origin/master
           sleep 5
         done
         echo "Failed to push the digest update after multiple attempts."
         exit 1
+
+    # The str-analysis image copies ExpansionHunter from the image just pushed, so it is rebuilt now. This needs the secret
+    # STR_ANALYSIS_DISPATCH_TOKEN, a personal access token with the "Actions: read and write" permission on
+    # broadinstitute/str-analysis (GITHUB_TOKEN cannot start workflows in another repository).
+    - name: Start the build of the str-analysis image
+      if: env.PUBLISH == 'true'
+      env:
+        GH_TOKEN: ${{ secrets.STR_ANALYSIS_DISPATCH_TOKEN }}
+      run: gh workflow run build_docker_images.yml -R broadinstitute/str-analysis -f image=docker_with_expansion_hunter

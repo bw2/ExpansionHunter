@@ -1,0 +1,23 @@
+--- a/ehunter/sample/HtsLowMemStreamingSampleAnalysis.cpp
++++ b/ehunter/sample/HtsLowMemStreamingSampleAnalysis.cpp
+@@ -850,9 +850,17 @@
+             }
+             if (readPair == nullptr) {
+                 readPair = std::make_shared<FullReadPair>();
+-                readPair->firstMate = fullRead;
+-                if (fullMate != nullptr) {
+-                    readPair->secondMate = *fullMate;
++                // oracle P4: a complete pair stores read 1 as firstMate (fullRead is the read being streamed, which
++                // may be read 2). A single-ended read stays in firstMate whatever its mate number, since
++                // genotypeLocusFull dereferences firstMate unconditionally.
++                if (fullMate != nullptr && !fullRead.r.isFirstMate() && fullMate->r.isFirstMate()) {
++                    readPair->firstMate = *fullMate;
++                    readPair->secondMate = fullRead;
++                } else {
++                    readPair->firstMate = fullRead;
++                    if (fullMate != nullptr) {
++                        readPair->secondMate = *fullMate;
++                    }
+                 }
+             }
+             locusCache->offerReadPair(readPair, isFlaggedPair, locusCache->maxReadPairs());

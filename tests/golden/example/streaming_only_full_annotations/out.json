@@ -1,0 +1,101 @@
+{
+  "SampleParameters": {
+    "SampleId": "variants",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "optimized-streaming",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads example/input/variants.bam --reference example/input/reference.fa --catalog example/input/variants.json --output-prefix tests/golden/example/streaming_only_full_annotations/out --analysis-mode optimized-streaming --genotyping-approach only-full --output-flanking-variants --output-motif-composition all-loci --discover-offtarget-regions",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "GenotypingApproach": "only-full",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "SNV_AND_STR": {
+      "AlleleCount": 2,
+      "Coverage": 99.65,
+      "FragmentLength": 351,
+      "LocusId": "SNV_AND_STR",
+      "ReadLength": 150,
+      "Variants": {
+        "SNV_AND_STR_chr1:2000-2001": {
+          "CountOfAltReads": 39,
+          "CountOfRefReads": 47,
+          "Genotype": "0/1",
+          "LogLikelihoodAltAllelePresent": "40.2624",
+          "LogLikelihoodRefAllelePresent": "54.2604",
+          "ReferenceRegion": "chr1:2000-2001",
+          "StatusOfAltAllele": "Present",
+          "StatusOfRefAllele": "Present",
+          "VariantId": "SNV_AND_STR_chr1:2000-2001",
+          "VariantSubtype": "Swap",
+          "VariantType": "SmallVariant"
+        },
+        "SNV_AND_STR_chr1:2005-2008": {
+          "CountsOfFlankingReads": "(1, 2), (2, 3), (3, 2), (4, 2), (5, 1), (6, 1), (7, 2), (8, 2), (9, 2), (10, 3)",
+          "CountsOfInrepeatReads": "()",
+          "CountsOfSpanningReads": "(2, 47), (10, 35)",
+          "Genotype": "2/10",
+          "GenotypeConfidenceInterval": "2-2/10-10",
+          "MotifComposition": {
+            "Allele1": {
+              "MotifPairs": {
+                "[1][1]": { "count": 29, "reads": 29 },
+                "[1][4]": { "count": 1, "reads": 1 }
+              },
+              "Motifs": {
+                "1:CAG": { "count": 62, "reads": 33 },
+                "4:CCG": { "count": 1, "reads": 1 }
+              }
+            },
+            "Allele2": {
+              "MotifPairs": {
+                "[1][1]": { "count": 106, "reads": 26 },
+                "[1][2]": { "count": 17, "reads": 17 },
+                "[1][4]": { "count": 3, "reads": 3 },
+                "[2][1]": { "count": 5, "reads": 5 },
+                "[2][3]": { "count": 13, "reads": 13 },
+                "[4][1]": { "count": 4, "reads": 4 }
+              },
+              "Motifs": {
+                "1:CAG": { "count": 146, "reads": 27 },
+                "2:CTG": { "count": 18, "reads": 18 },
+                "3:CGG": { "count": 14, "reads": 13 },
+                "4:CCG": { "count": 4, "reads": 4 }
+              }
+            },
+            "MotifPairs": {
+              "[1][1]": { "count": 140, "reads": 60 },
+              "[1][2]": { "count": 18, "reads": 18 },
+              "[1][4]": { "count": 5, "reads": 5 },
+              "[2][1]": { "count": 6, "reads": 6 },
+              "[2][3]": { "count": 14, "reads": 14 },
+              "[4][1]": { "count": 4, "reads": 4 }
+            },
+            "Motifs": {
+              "1:CAG": { "count": 225, "reads": 71 },
+              "2:CTG": { "count": 20, "reads": 20 },
+              "3:CGG": { "count": 16, "reads": 15 },
+              "4:CCG": { "count": 6, "reads": 6 }
+            }
+          },
+          "ReferenceRegion": "chr1:2005-2008",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "CAG",
+          "VariantId": "SNV_AND_STR_chr1:2005-2008",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:22",
+    "PeakRssMemoryMb": 58.4,
+    "Runtime": "1s",
+    "Started": "2026-12-22T15:45:21"
+  }
+}

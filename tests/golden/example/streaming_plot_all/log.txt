@@ -1,0 +1,18 @@
+2026-12-22T15:45:23,[Starting ExpansionHunter-bw2 v6.0.0 (2026-12-22, b43a5f7)]
+2026-12-22T15:45:23,[Analyzing sample variants from example/input/variants.bam]
+2026-12-22T15:45:23,[Initializing reference from example/input/reference.fa]
+2026-12-22T15:45:23,[Reading catalog from example/input/variants.json]
+2026-12-22T15:45:23,[Parsed 1 loci]
+2026-12-22T15:45:23,[Sorting catalog by genomic coordinates]
+2026-12-22T15:45:23,[Running sample analysis in optimized-streaming mode]
+2026-12-22T15:45:23,[Caching read pairs with distant mates]
+2026-12-22T15:45:23,[Added 0 reads to the mate cache]
+
+0%   10   20   30   40   50   60   70   80   90   100%
+|----|----|----|----|----|----|----|----|----|----|
+2026-12-22T15:45:23,[Starting to process 1 loci]
+2026-12-22T15:45:23,[Processing loci on chr1]
+***************************************************
+2026-12-22T15:45:23,[Skipping reviewer workflow for locus SNV_AND_STR: contains SmallVariant specs which REViewer doesn't support]
+2026-12-22T15:45:23,[Writing JSON and VCF output files]
+2026-12-22T15:45:23,[Processed 0 (0.0%) loci via fast genotyping, and 1 (100.0%) loci via full genotyping]

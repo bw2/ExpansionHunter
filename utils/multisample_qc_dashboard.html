@@ -171,7 +171,7 @@ on every plot.</li>
 <li>Right-click selected point(s) and choose "Toggle..." to manually add or remove points from the Exclude list. That overrides
 the thresholds until you toggle it again or clear it.</li>
 <li>Edit the reason for an exclusion with the pencil in the tables above, then use the export buttons at the top to
-export the Exclusion lists. They can then be used as inputs to <code>generate_multisample_tsv.py</code>
+export the Exclusion lists. They can then be used as inputs to <code>generate_multisample_tsv</code>
 (<code>--samples-to-exclude</code> and <code>--loci-to-exclude</code>).</li>
 <li>Everything is saved as you go and restored whenever the dashboard is restarted on the same input file.</li>
 </ul>
@@ -182,9 +182,9 @@ export the Exclusion lists. They can then be used as inputs to <code>generate_mu
 <div id="sample-sections"></div>
 
 <h2 id="loci">Loci</h2>
-<p class="subtitle">One point per locus. Loci with more than one repeat (compound locus definitions, such as HTT's
-CAG and CCG repeats) are left out (see Methods). The locus metrics include every sample in the QC stats file, excluded
-or not.</p>
+<p class="subtitle">One point per locus. Loci with several repeats (compound locus definitions, such as HTT's CAG and
+CCG repeats), or with several definitions of a repeat, are left out (see Methods). The locus metrics include every sample
+in the QC stats file, excluded or not.</p>
 <div class="cards" id="locus-cards"></div>
 
 <h2 id="methods">Methods</h2>
@@ -1517,7 +1517,7 @@ or not.</p>
 
   function buildMethods() {
     const settings = data.settings;
-    const leftOutCompoundLocusIds = data.loci.leftOutCompoundLocusIds;
+    const leftOutLocusIds = data.loci.leftOutLocusIds;
     document.getElementById("overview-iqr-multiplier").textContent = settings.iqrMultiplier;
     document.getElementById("overview-suggested-min-locus-call-rate").textContent = settings.suggestedMinRepeatCallRate;
     document.getElementById("methods-box").innerHTML = '<ul class="plain">' + [
@@ -1538,17 +1538,21 @@ or not.</p>
       settings.minTwoAlleleCallsForObservedVsExpectedHeterozygosity.toLocaleString("en-US") +
       " two-allele calls whose expected " +
       "heterozygosity is at least " + settings.minExpectedHeterozygosity + ".",
-      "Loci with more than one repeat (compound locus definitions, such as HTT's CAG and CCG repeats) are left out " +
-      "of the dashboard, including its counts of loci where a sample has the largest expansion or contraction, so " +
-      "they are never excluded: generate_multisample_tsv.py --loci-to-exclude leaves out whole loci, so excluding " +
-      "one repeat of such a locus would also leave out its other repeats. " + (leftOutCompoundLocusIds.length ?
-        "Left out: " + leftOutCompoundLocusIds.slice(0, 20).join(", ") +
-        (leftOutCompoundLocusIds.length > 20 ?
-          " and " + (leftOutCompoundLocusIds.length - 20).toLocaleString("en-US") + " more" : "") +
+      "Loci with several repeats (compound locus definitions, such as HTT's CAG and CCG repeats), or with several " +
+      "definitions of a repeat (if the samples were run with different catalogs), are left out of the dashboard, " +
+      "including its counts of loci where a sample has the largest expansion or contraction, so they are never " +
+      "excluded: generate_multisample_tsv --loci-to-exclude leaves out whole loci, so excluding one repeat of such a " +
+      "locus would also leave out the others. " + (leftOutLocusIds.length ?
+        "Left out: " + leftOutLocusIds.slice(0, 20).join(", ") +
+        (leftOutLocusIds.length > 20 ?
+          " and " + (leftOutLocusIds.length - 20).toLocaleString("en-US") + " more" : "") +
         "." : "This QC stats file has none."),
+      "A plot leaves out the samples and loci without a value for its metric. Samples run with ExpansionHunter's " +
+      "--skip-hom-ref, --skip-missing-genotypes or --genotyping-approach only-quick have no call rate, for example, " +
+      "unless generate_multisample_qc_stats was given their --catalog (its --help lists the metrics).",
       "QC stats file: " + data.dataPath,
       "Exports: " + data.outputPaths.samples + " (SampleId, ReasonsForExclusion) and " + data.outputPaths.loci +
-      " (LocusId, ReasonsForExclusion). Pass them to generate_multisample_tsv.py with " +
+      " (LocusId, ReasonsForExclusion). Pass them to generate_multisample_tsv with " +
       "--samples-to-exclude and --loci-to-exclude.",
       "Saved state: " + data.outputPaths.state,
     ].map(function (item) { return "<li>" + escapeHtml(item) + "</li>"; }).join("") + "</ul>";

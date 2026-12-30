@@ -1,0 +1,205 @@
+--- a/ehunter/genotyping/OneAlleleStrGenotyper.cpp
++++ b/ehunter/genotyping/OneAlleleStrGenotyper.cpp
+@@ -28,7 +28,7 @@
+ 
+ #include "core/LogSum.hh"
+ 
+-using std::unordered_set;
++using std::set;
+ 
+ namespace ehunter
+ {
+@@ -125,7 +125,7 @@
+     return { ciCandidate.startSize, ciCandidate.endSize };
+ }
+ 
+-RepeatGenotype OneAlleleGenotyper::genotype(const unordered_set<int>& alleleSizeCandidates)
++RepeatGenotype OneAlleleGenotyper::genotype(const set<int>& alleleSizeCandidates)
+ {
+     RepeatGenotype gt = getMostLikelyGenotype(alleleSizeCandidates);
+     int bestSize = gt.shortAlleleSizeInUnits();
+@@ -137,7 +137,7 @@
+     return gt;
+ }
+ 
+-RepeatGenotype OneAlleleGenotyper::getMostLikelyGenotype(const unordered_set<int>& alleleSizeCandidates)
++RepeatGenotype OneAlleleGenotyper::getMostLikelyGenotype(const set<int>& alleleSizeCandidates)
+ {
+     double maxGtLoglik = std::numeric_limits<double>::lowest();
+     int bestMotifCount = 0;
+--- a/ehunter/genotyping/OneAlleleStrGenotyper.hh
++++ b/ehunter/genotyping/OneAlleleStrGenotyper.hh
+@@ -23,7 +23,7 @@
+ 
+ #pragma once
+ 
+-#include <unordered_set>
++#include <set>
+ 
+ #include "genotyping/AlignMatrix.hh"
+ #include "genotyping/FragLogliks.hh"
+@@ -44,10 +44,10 @@
+     {
+     }
+ 
+-    RepeatGenotype genotype(const std::unordered_set<int>& alleleSizeCandidates);
++    RepeatGenotype genotype(const std::set<int>& alleleSizeCandidates);
+ 
+ private:
+-    RepeatGenotype getMostLikelyGenotype(const std::unordered_set<int>& alleleSizeCandidates);
++    RepeatGenotype getMostLikelyGenotype(const std::set<int>& alleleSizeCandidates);
+     double getAlleleLoglik(int motifCount);
+ 
+     int motifLen_;
+--- a/ehunter/genotyping/StrGenotyper.cpp
++++ b/ehunter/genotyping/StrGenotyper.cpp
+@@ -27,7 +27,7 @@
+ #include "genotyping/OneAlleleStrGenotyper.hh"
+ #include "genotyping/TwoAlleleStrGenotyper.hh"
+ 
+-using std::unordered_set;
++using std::set;
+ using std::vector;
+ 
+ namespace ehunter
+@@ -35,9 +35,9 @@
+ namespace strgt
+ {
+ 
+-unordered_set<int> getAlleleCandidates(int readLen, int motifLen, const AlignMatrix& alignMatrix)
++set<int> getAlleleCandidates(int readLen, int motifLen, const AlignMatrix& alignMatrix)
+ {
+-    unordered_set<int> candidateSizes;
++    set<int> candidateSizes;
+ 
+     int numInRepeatReads = 0;
+     int numFlankingReads = 0;
+@@ -80,7 +80,7 @@
+     return candidateSizes;
+ }
+ 
+-vector<double> getTopFragLogliks(FragLogliks& loglikCalc, const unordered_set<int>& alleleCandidates)
++vector<double> getTopFragLogliks(FragLogliks& loglikCalc, const set<int>& alleleCandidates)
+ {
+     const double negInf = std::numeric_limits<double>::lowest();
+     vector<double> topFragLogliks(loglikCalc.numFrags(), negInf);
+@@ -106,7 +106,7 @@
+ {
+     filter(alignMatrix);
+     FragLogliks fragLoglikCalc(motifLen, readLen, fragLen, &alignMatrix);
+-    unordered_set<int> candidateAlleleSizes = getAlleleCandidates(readLen, motifLen, alignMatrix);
++    set<int> candidateAlleleSizes = getAlleleCandidates(readLen, motifLen, alignMatrix);
+     vector<double> topFragLogliks = getTopFragLogliks(fragLoglikCalc, candidateAlleleSizes);
+ 
+     if (alleleCount == AlleleCount::kTwo)
+--- a/ehunter/genotyping/StrGenotyper.hh
++++ b/ehunter/genotyping/StrGenotyper.hh
+@@ -21,7 +21,7 @@
+ 
+ #pragma once
+ 
+-#include <unordered_set>
++#include <set>
+ 
+ #include "core/Common.hh"
+ #include "genotyping/AlignMatrix.hh"
+@@ -32,7 +32,9 @@
+ namespace strgt
+ {
+ 
+-std::unordered_set<int> getAlleleCandidates(int readLen, int motifLen, const AlignMatrix& alignMatrix);
++// oracle P2: a std::set (not std::unordered_set), so the genotypers try the candidate sizes in ascending order and
++// resolve equal-likelihood ties the same way on every platform
++std::set<int> getAlleleCandidates(int readLen, int motifLen, const AlignMatrix& alignMatrix);
+ 
+ RepeatGenotype genotype(
+     AlleleCount alleleCount, int motifLen, int readLen, int fragLen, AlignMatrix& alignMatrix,
+--- a/ehunter/genotyping/TwoAlleleStrGenotyper.cpp
++++ b/ehunter/genotyping/TwoAlleleStrGenotyper.cpp
+@@ -28,7 +28,7 @@
+ 
+ #include "core/LogSum.hh"
+ 
+-using std::unordered_set;
++using std::set;
+ 
+ namespace ehunter
+ {
+@@ -140,7 +140,7 @@
+     return { ciCandidate.startSize, ciCandidate.endSize };
+ }
+ 
+-RepeatGenotype TwoAlleleGenotyper::genotype(const unordered_set<int>& alleleSizeCandidates)
++RepeatGenotype TwoAlleleGenotyper::genotype(const set<int>& alleleSizeCandidates)
+ {
+     RepeatGenotype gt = getMostLikelyGenotype(alleleSizeCandidates);
+     const int bestShortSize = gt.shortAlleleSizeInUnits();
+@@ -154,7 +154,7 @@
+     return gt;
+ }
+ 
+-RepeatGenotype TwoAlleleGenotyper::getMostLikelyGenotype(const unordered_set<int>& alleleSizeCandidates)
++RepeatGenotype TwoAlleleGenotyper::getMostLikelyGenotype(const set<int>& alleleSizeCandidates)
+ {
+     double maxGtLoglik = std::numeric_limits<double>::lowest();
+     int bestShortAlleleSize = 0;
+--- a/ehunter/genotyping/TwoAlleleStrGenotyper.hh
++++ b/ehunter/genotyping/TwoAlleleStrGenotyper.hh
+@@ -24,7 +24,7 @@
+ #pragma once
+ 
+ #include <memory>
+-#include <unordered_set>
++#include <set>
+ #include <vector>
+ 
+ #include "genotyping/FragLogliks.hh"
+@@ -50,12 +50,12 @@
+     {
+     }
+ 
+-    RepeatGenotype genotype(const std::unordered_set<int>& alleleSizeCandidates);
++    RepeatGenotype genotype(const std::set<int>& alleleSizeCandidates);
+ 
+ private:
+     using ReadIndexAndNumMotifs = std::pair<int, int>;
+ 
+-    RepeatGenotype getMostLikelyGenotype(const std::unordered_set<int>& alleleSizeCandidates);
++    RepeatGenotype getMostLikelyGenotype(const std::set<int>& alleleSizeCandidates);
+     double getShortAndLongAlleleLoglik(int shortAlleleSize, int longAlleleSize);
+     double getLongAndShortAlleleLoglik(int longAlleleSize, int shortAlleleSize);
+ 
+--- a/ehunter/tests/StrGenotyperTest.cpp
++++ b/ehunter/tests/StrGenotyperTest.cpp
+@@ -21,7 +21,7 @@
+ 
+ #include "genotyping/StrGenotyper.hh"
+ 
+-#include <unordered_set>
++#include <set>
+ 
+ #include "gmock/gmock.h"
+ 
+@@ -38,7 +38,7 @@
+ 
+ using graphtools::Graph;
+ using graphtools::GraphAlignment;
+-using std::unordered_set;
++using std::set;
+ using std::vector;
+ 
+ TEST(StrAlleleCandidates, TypicalAlignments_Computed)
+@@ -51,11 +51,11 @@
+     GraphAlignment mate = decodeGraphAlignment(0, "0[6M]", &graph);
+     alignMatrix.add(decodeGraphAlignment(3, "0[3M]1[3M]1[3M]2[4M]", &graph), mate);
+     alignMatrix.add(decodeGraphAlignment(3, "0[3M]1[3M]1[3M]1[3M]2[2M]", &graph), mate);
+-    ASSERT_EQ(getAlleleCandidates(readLen, motifLen, alignMatrix), unordered_set<int>({ 2, 3 }));
++    ASSERT_EQ(getAlleleCandidates(readLen, motifLen, alignMatrix), set<int>({ 2, 3 }));
+ 
+     alignMatrix.add(decodeGraphAlignment(0, "1[3M]1[3M]1[3M]1[3M]1[3M]2[2M]", &graph), mate);
+     alignMatrix.add(decodeGraphAlignment(3, "0[3M]1[3M]1[3M]1[3M]", &graph), mate);
+-    ASSERT_EQ(getAlleleCandidates(readLen, motifLen, alignMatrix), unordered_set<int>({ 2, 3, 5 }));
++    ASSERT_EQ(getAlleleCandidates(readLen, motifLen, alignMatrix), set<int>({ 2, 3, 5 }));
+ 
+     /*
+     alignMatrix.add(decodeGraphAlignment(0, "1[3M]1[3M]1[3M]1[3M]1[3M]1[3M]1[3M]1[3M]", &graph), mate);

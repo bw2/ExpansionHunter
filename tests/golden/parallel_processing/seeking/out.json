@@ -1,0 +1,188 @@
+{
+  "SampleParameters": {
+    "SampleId": "reads",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "seeking",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads tests/e2e/data/parallel_processing_fixtures/reads.bam --reference tests/e2e/data/parallel_processing_fixtures/reference.fa --catalog tests/e2e/data/parallel_processing_fixtures/variant_catalog.json --output-prefix tests/golden/parallel_processing/seeking/out --analysis-mode seeking",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "CHR1_CAG": {
+      "AlleleCount": 2,
+      "CompressedReadViz": "FgMAMva11yvbpKNVB1Hr3gwBAyEAMvU4YqZJANX1F2SPaAgBAwABAQ8CAYoCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAABAAAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAAEAAAAAAQAAAAAAAQAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAABAAAAAAEAAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAQAAAAABAAAAAAEAAAAAAAEAAAAAZAkJCQkJCQcHBwcHBQUFBQUDAwMDAwEBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFhXwFhXwFhXwFhXwFhXwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABVAQ",
+      "Coverage": 28.05,
+      "FragmentLength": 0,
+      "LocusId": "CHR1_CAG",
+      "ReadLength": 100,
+      "Variants": {
+        "CHR1_CAG": {
+          "AlleleQualityMetrics": {
+            "Alleles": [
+              {
+                "AlleleNumber": 1,
+                "AlleleSize": 15,
+                "ConfidenceIntervalDividedByAlleleSize": 0.0,
+                "Depth": 266.0,
+                "HighQualityUnambiguousReads": 266,
+                "LeftFlankNormalizedDepth": 0.883,
+                "MeanDeletedBasesWithinRepeats": 0.0,
+                "MeanInsertedBasesWithinRepeats": 0.0,
+                "PredictedLengthCorrectionFactor": 1.0,
+                "QD": 1.0,
+                "ReadRepeatPurity": 1.0,
+                "RightFlankNormalizedDepth": 0.79,
+                "StrandBiasBinomialPhred": 797.729,
+                "pOk": 0.995,
+                "pTooLong": 0.002,
+                "pTooShort": 0.004
+              }
+            ],
+            "VariantId": "CHR1_CAG"
+          },
+          "ConsensusSequences": [
+            "CAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAG",
+            "CAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAGCAG"
+          ],
+          "ConsensusSequencesReadSupport": [
+            "999999999999999999999999999999999999999999999",
+            "999999999999999999999999999999999999999999999"
+          ],
+          "CountsOfFlankingReads": "(15, 11)",
+          "CountsOfHighQualityUnambiguousReads": "(15, 266)",
+          "CountsOfInrepeatReads": "()",
+          "CountsOfSpanningReads": "(15, 255)",
+          "Genotype": "15/15",
+          "GenotypeConfidenceInterval": "15-15/15-15",
+          "ReferenceRegion": "chr1:1500-1545",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "CAG",
+          "VariantId": "CHR1_CAG",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    },
+    "CHR2_CCG": {
+      "AlleleCount": 2,
+      "CompressedReadViz": "FgMAMh2tKRJSizc8yDLvpwoBAyUAMsAT2sfB2HTjIV8UFgoBAwABAQwCAa0BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQABAQABAQABAAEBAAEBAAEBAAEAAQEAAQEAAQEAAQABAQABAQABAQABAAEBAAEBAAEBAAEAAQEAAQEAAQEAAQABAQABAQBWAAACBAQGCAgKDAwODhASEhQWFhgaGhwcHiAgIiQkJigoKiosLi4wMjI0NjY4ODo8PD5AQEJEREZGSEpKTE5OUFJSVFRWWFhaXFxeYGBiYgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "Coverage": 28.54,
+      "FragmentLength": 0,
+      "LocusId": "CHR2_CCG",
+      "ReadLength": 150,
+      "Variants": {
+        "CHR2_CCG": {
+          "AlleleQualityMetrics": {
+            "Alleles": [
+              {
+                "AlleleNumber": 1,
+                "AlleleSize": 12,
+                "ConfidenceIntervalDividedByAlleleSize": 0.0,
+                "Depth": 173.0,
+                "HighQualityUnambiguousReads": 173,
+                "LeftFlankNormalizedDepth": 0.945,
+                "MeanDeletedBasesWithinRepeats": 0.0,
+                "MeanInsertedBasesWithinRepeats": 0.0,
+                "PredictedLengthCorrectionFactor": 1.0,
+                "QD": 1.0,
+                "ReadRepeatPurity": 1.0,
+                "RightFlankNormalizedDepth": 0.905,
+                "StrandBiasBinomialPhred": 517.772,
+                "pOk": 0.995,
+                "pTooLong": 0.001,
+                "pTooShort": 0.004
+              }
+            ],
+            "VariantId": "CHR2_CCG"
+          },
+          "ConsensusSequences": [
+            "CCGCCGCCGCCGCCGCCGCCGCCGCCGCCGCCGCCG",
+            "CCGCCGCCGCCGCCGCCGCCGCCGCCGCCGCCGCCG"
+          ],
+          "ConsensusSequencesReadSupport": [
+            "999999999999999999999999999999999999",
+            "999999999999999999999999999999999999"
+          ],
+          "CountsOfFlankingReads": "(12, 2)",
+          "CountsOfHighQualityUnambiguousReads": "(12, 173)",
+          "CountsOfInrepeatReads": "()",
+          "CountsOfSpanningReads": "(12, 171)",
+          "Genotype": "12/12",
+          "GenotypeConfidenceInterval": "12-12/12-12",
+          "ReferenceRegion": "chr2:1200-1236",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "CCG",
+          "VariantId": "CHR2_CCG",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    },
+    "CHR3_GAA": {
+      "AlleleCount": 2,
+      "Coverage": 0.0,
+      "FragmentLength": 0,
+      "LocusId": "CHR3_GAA",
+      "ReadLength": 0,
+      "Variants": {
+        "CHR3_GAA": {
+          "CountsOfFlankingReads": "()",
+          "CountsOfInrepeatReads": "()",
+          "CountsOfSpanningReads": "()",
+          "ReferenceRegion": "chr3:1200-1230",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "GAA",
+          "VariantId": "CHR3_GAA",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    },
+    "CHR4_MULTI": {
+      "AlleleCount": 2,
+      "Coverage": 27.89,
+      "FragmentLength": 0,
+      "LocusId": "CHR4_MULTI",
+      "ReadLength": 150,
+      "Variants": {
+        "CHR4_MULTI_chr4:1400-1401": {
+          "CountOfAltReads": 0,
+          "CountOfRefReads": 172,
+          "Genotype": "0/0",
+          "LogLikelihoodAltAllelePresent": "-4.54753",
+          "LogLikelihoodRefAllelePresent": "171.682",
+          "ReferenceRegion": "chr4:1400-1401",
+          "StatusOfAltAllele": "Absent",
+          "StatusOfRefAllele": "Present",
+          "VariantId": "CHR4_MULTI_chr4:1400-1401",
+          "VariantSubtype": "Swap",
+          "VariantType": "SmallVariant"
+        },
+        "CHR4_MULTI_chr4:1405-1475": {
+          "CountsOfFlankingReads": "(14, 3)",
+          "CountsOfInrepeatReads": "()",
+          "CountsOfSpanningReads": "(14, 170)",
+          "Genotype": "14/14",
+          "GenotypeConfidenceInterval": "14-14/14-14",
+          "ReferenceRegion": "chr4:1405-1475",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "ATTCT",
+          "VariantId": "CHR4_MULTI_chr4:1405-1475",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:26",
+    "PeakRssMemoryMb": 62.0,
+    "Runtime": "0s",
+    "Started": "2026-12-22T15:45:26"
+  }
+}

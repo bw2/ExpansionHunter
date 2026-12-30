@@ -1,0 +1,136 @@
+This script detects candidate pathogenic expansions at the RFC1 locus by scanning the JSON output files of
+ExpansionHunter 7.0.0 or later from one or more samples that included the standard RFC1 locus definition in their input
+catalogs. It outputs a JSON file listing sample(s) that show evidence of biallelic expansions of pathogenic RFC1 motifs
+(as annotated by STRchive), implying candidate diagnoses, as well as all samples that may be carriers of a single
+expanded allele with any non-reference motif, or biallelic expansions of non-reference motifs with uncertain
+significance. Short reads can't size these expansions, so unlike check_TRGT_vcf_for_pathogenic_RFC1_expansions.py for
+long-read TRGT VCFs, it lists a candidate diagnosis whatever the size of the two pathogenic-motif alleles.
+
+check_TRGT_vcf_for_pathogenic_RFC1_expansions.py (https://github.com/broadinstitute/str-analysis) uses the same output
+section names, but it lists a sample under CandidateDiagnoses only when both alleles reach STRchive's pathogenic size
+(400 repeat units, or 600 with AAAGG). A sample with pathogenic motifs on two smaller expanded alleles is in
+CandidateDiagnoses here and in BiallelicExpansionsOfUncertainSignificance there, so keep track of which script each
+entry came from when combining their outputs. That script's MotifGenotypeCall joins per-allele labels:
+    - Its PATHOGENIC EXPANSION and PATHOGENIC MOTIF BELOW PATHOGENIC SIZE are both PATHOGENIC MOTIF here.
+    - Its NO OUTLIER EXPANSION covers REFERENCE MOTIF and NON-REFERENCE SHORT ALLELE here, and also non-reference
+      alleles of fewer than 100 pathogenic and uncertain significance repeat units, which this script labels by their
+      motifs.
+    - MIXED PATHOGENIC AND UNCERTAIN SIGNIFICANCE MOTIFS and MOTIF OF UNCERTAIN SIGNIFICANCE describe the same motif mix
+      in both.
+
+Standard RFC1 locus definition:
+    RepeatUnit "AARRG" (LocusStructure "(AARRG)*") as the only repeat of its locus, at Illumina's standard RFC1 repeat
+    coordinates:
+      - hg38 / GRCh38: chr4:39348424-39348479 (or 4:39348424-39348479)
+      - hg19 / GRCh37: chr4:39350044-39350099 (or 4:39350044-39350099)
+      - CHM13 v2.0:    chr4:39318077-39318132 (or 4:39318077-39318132)
+    These are the exact definitions recognized by ExpansionHunter's built-in RFC1 motif analysis. In an output made with
+    another definition, such as RepeatUnit "AAAAG", the sample is listed in SamplesWithoutRFC1Call.
+
+STRchive CANVAS_RFC1 motif annotations (reference orientation; motifs are matched across same-strand rotations, so
+e.g. AAGGG = AGGGA and CAGGG = AGGGC):
+    - Reference (also benign): AAAAG
+    - Benign (non-reference):  AAAGGG (6 bp; cannot be observed directly in 5 bp motif counts)
+    - Pathogenic:              AAGGG, ACAGG, AAAGG, CAGGG
+    - Unknown significance:    AAAAA, AAAAC, AACGG, ACAAG, AAGGT, AGGGG, AAGAG, AAAAGG, AAACG, AACAG, GAGGT, ACGGG,
+                               AAAAAG, CAAGG (plus any non-reference motif not listed in STRchive)
+
+Recommended ExpansionHunter inputs:
+    Run this fork of ExpansionHunter with --output-motif-composition (either "all-loci" or "loci-with-non-ref-motifs"),
+    or with "OutputMotifComposition": true at the RFC1 locus in the catalog.
+    Motif composition counts repeat units from original BAM/CRAM alignments, capturing non-AARRG motifs such as ACAGG,
+    CAGGG, and ACGGG that align poorly to the (AARRG)* locus graph.
+      - Under "--output-motif-composition loci-with-non-ref-motifs", ExpansionHunter intentionally omits
+        motif composition when no motif other than the reference AAAAG is seen in enough reads at RFC1 to be
+        counted; this tool inspects RunInfo.CommandLine and treats such records as reference-only (unless
+        RFC1MotifAnalysis flags a non-normal call).
+      - When motif composition is absent and ExpansionHunter was not run in loci-with-non-ref-motifs mode, the tool
+        optionally runs a fallback check using RFC1MotifAnalysis and consensus sequences to surface detectable findings
+        (tagged EvaluationMethod="FallbackWithoutMotifComposition"), while placing remaining samples in
+        SamplesWithoutRFC1Call because non-AAGGG/ACAGG motifs cannot be ruled out without motif composition.
+        Pass --require-motif-composition to disable fallback evaluation.
+
+Classification overview (inspired by broadinstitute/str-analysis call_non_ref_motifs.py and STRchive CANVAS_RFC1):
+    1. Determine the number of expanded alleles (0, 1, or 2):
+       - An allele counts as expanded if its called size is at least --min-expanded-allele-size (default:
+         ReadLength // 5, matching ExpansionHunter's RFC1MotifAnalysis), or if its confidence interval upper bound
+         reaches that threshold with at most --max-spanning-reads-for-biallelic-expansion spanning reads consistent
+         with that allele.
+       - Non-AARRG motifs (such as pathogenic ACAGG and CAGGG) mismatch the catalog's (AARRG)* repeat graph and can
+         be under-sized by ExpansionHunter. If no allele is sized as expanded, one expanded allele is rescued by
+         either of:
+         * non-AARRG motifs meeting the read and tandem-pair thresholds with at least
+           --min-non-aarrg-units-per-coverage-for-rescue units per unit of coverage, or
+         * non-reference motifs meeting the read, tandem-pair and --min-non-ref-units-per-coverage thresholds,
+           together with at least one of: at most --max-spanning-reads-for-biallelic-expansion spanning reads, at
+           least 2 in-repeat reads, a non-normal RFC1MotifAnalysis call, or at least
+           --min-short-genotype-general-rescue-units-per-coverage units per unit of coverage averaging at least
+           MIN_MEAN_UNITS_PER_READ_FOR_RESCUE (12) units per read. That last signal is ignored when spanning reads
+           support every called allele size and the longest called allele is at least as long as the reads' mean
+           number of units, since the reads are then explained by an allele ExpansionHunter sized correctly.
+       - ExpansionHunter leaves the Genotype out only when locus depth is too low, and then also leaves the spanning,
+         flanking and in-repeat read counts empty. Such a record is rescued only when its non-reference motifs
+         average at least MIN_MEAN_UNITS_PER_READ_FOR_RESCUE (12) units per read. This is a heuristic: reads from a
+         typical short allele average fewer units, but intermediate-length alleles can also reach it. A rescued
+         record is never treated as having two expanded alleles because there are no spanning read counts to rule
+         out a short allele, and its other allele is reported as unassessed. Otherwise the record is listed in
+         SamplesWithoutRFC1Call.
+       - If one allele is expanded in a diploid call and total spanning reads are at most
+         --max-spanning-reads-for-biallelic-expansion (default: 1) without strong reference support in the short
+         allele's reads, both alleles are treated as expanded (no short allele was observed).
+    2. Single expanded allele (1 expanded allele + 1 short allele):
+       - Motif composition of the expanded allele is taken from the Motifs of its entry in Haplotypes when available, or
+         from MotifsInAllReads if the allele was rescued. With the allele's own Motifs, total non-reference read/unit
+         support still comes from MotifsInAllReads (capturing shorter flanking reads from the expanded allele that were
+         not assigned to it), unless non-reference motifs are at least 5% of the short allele's counts.
+       - If non-reference motifs meet read and tandem-pair thresholds, the sample is listed under Carriers with its
+         motif genotype call (e.g., "REFERENCE MOTIF / PATHOGENIC MOTIF" or
+         "REFERENCE MOTIF / MOTIF OF UNCERTAIN SIGNIFICANCE"). When non-reference motifs are under --min-motif-share
+         of the expanded allele's counts, they must also meet the --min-non-ref-share-for-carrier and
+         --min-non-ref-units-per-coverage thresholds, and motifs under 25% of the counts must not be interspersed with
+         the reference motif (mixed pair fraction above --max-mixed-motif-pair-fraction); otherwise the sample isn't
+         listed, or is listed in SamplesWithoutRFC1Call if it has no genotype. Predominantly non-reference alleles below
+         --min-non-ref-units-per-coverage are still called, with a low-depth warning.
+    3. Both alleles expanded (2 expanded alleles):
+       - All reads come from expanded alleles, so locus-level motif counts and adjacent motif pairs are used:
+         * Pathogenic share >= --min-motif-share (default 0.80): CandidateDiagnoses
+           ("PATHOGENIC MOTIF / PATHOGENIC MOTIF").
+         * Pathogenic or non-reference share >= --min-motif-share but too few reads or tandem pairs: the call falls
+           back to a non-normal RFC1MotifAnalysis call if there is one (see the motif composition notes above), and
+           otherwise the sample is listed in SamplesWithoutRFC1Call.
+         * Non-reference share under --min-motif-share whose non-reference motifs are a minor signal (under
+           --min-non-ref-share-for-carrier, not well supported, or under 25% and interspersed with the reference motif,
+           with a mixed pair fraction above --max-mixed-motif-pair-fraction): reference-only expansion (not listed).
+         * Non-reference share >= --min-motif-share (default 0.80, with pathogenic < --min-motif-share):
+           BiallelicExpansionsOfUncertainSignificance ("PATHOGENIC MOTIF / MOTIF OF UNCERTAIN SIGNIFICANCE" when a
+           pathogenic motif is substantially present alongside uncertain non-reference motifs; otherwise
+           "MOTIF OF UNCERTAIN SIGNIFICANCE / MOTIF OF UNCERTAIN SIGNIFICANCE").
+         * Substantial reference (> 20%) and non-reference (10%-80%) motifs coexist:
+           - If both alleles' read-supported consensus sequences show non-reference motif stretches, neither allele is
+             reference -> BiallelicExpansionsOfUncertainSignificance (each allele's motif counts are only used to
+             confirm a reference allele, and the single consensus of a homozygous call is not allele-specific).
+           - Otherwise, if ref/non-ref transition pairs are rare (mixed pair fraction <=
+             --max-mixed-motif-pair-fraction, default 0.25), the reference and non-reference stretches are on separate
+             haplotypes -> Carriers (one expanded reference allele + one expanded non-reference allele). When no
+             allele-specific evidence is available, a warning says this phasing was inferred from reads alone.
+           - Otherwise (non-reference >= 25% heavily interspersed with reference in reads) ->
+             BiallelicExpansionsOfUncertainSignificance.
+
+Important clinical caveats (see https://strchive.org/loci/canvas_rfc1/):
+    - Short-read WGS cannot reliably size expansions beyond ~1 fragment length (~80-120 pentanucleotide units), so it
+      cannot confirm whether an expanded allele reaches STRchive's pathogenic threshold (>=400 units; >=600 for AAAGG)
+      versus intermediate sizes (11-200 units). Confirm candidate diagnoses orthogonally (e.g., RP-PCR, Southern blot,
+      long-read sequencing, or optical genome mapping).
+    - Calls that rely on AAAGG are flagged with PathogenicLabelDependsOnAAAGG=true: STRchive reports AAAGG as pathogenic
+      only at >=600 units (100-380 units are seen in unaffected controls), and 6 bp benign AAAGGG or uncertain AAAAGG
+      repeats can appear in 5 bp motif counts as AAAGG/AAAAG with reduced adjacent-pair continuity.
+
+Inputs are read as streams, up to the RFC1 locus. A gs:// request that fails in a way that may pass is repeated. The run
+doesn't start if a file is missing or, on gs://, can't be accessed. A file whose contents can't be read, or that an
+earlier version of ExpansionHunter wrote, is listed in SamplesWithoutRFC1Call, under its file name, instead of stopping
+the run. gs:// paths are read with the access token in the GCS_OAUTH_TOKEN environment
+variable, or, if it isn't set or has expired, with the gcloud command's application default credentials (gcloud auth
+application-default login), or, on a Google Cloud virtual machine without gcloud, as the machine's service account.
+
+Example:
+    check_for_pathogenic_RFC1_expansions --threads 4 -o rfc1.json sample1.json.gz sample2.json.gz

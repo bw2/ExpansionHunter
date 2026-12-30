@@ -40,6 +40,7 @@
       font-weight: 600;
     }
     .subtitle {
+      margin-top: 6px;
       font-size: 12px;
       color: var(--muted);
     }
@@ -224,7 +225,7 @@
   <header>
     <div>
       <h1>ExpansionHunter CompressedReadViz Viewer</h1>
-      <div class="subtitle">Zero-dependency browser hydrator for <code>CompressedReadViz</code> strings and <code>.json</code> / <code>.json.gz</code> outputs</div>
+      <div class="subtitle">View read visualizations from <code>CompressedReadViz</code> strings, <code>CompressedReadVizWithOfftargetReads</code>, or entire ExpansionHunter <code>.json</code> / <code>.json.gz</code> outputs</div>
     </div>
     <div class="input-row">
       <label class="file-btn">
@@ -393,13 +394,13 @@
                 repeatCounts.push(viz.nodes[run.nodeId].seq + 'x' + run.count);
               }
             });
-            return 'P' + (idx + 1) + ': ' + (repeatCounts.join(' ') || '0u') + ' (' + p.reads.length + ' reads)';
+            return 'P' + (idx + 1) + ': ' + api.escapeXml(repeatCounts.join(' ') || '0u') + ' (' + p.reads.length + ' reads)';
           });
 
           const locusPrefix = activeLocus
-            ? '<span><strong>' + activeLocus.locusId + '</strong>' +
-              (activeLocus.genotype ? ' &middot; GT <strong>' + activeLocus.genotype + '</strong>' : '') +
-              (activeLocus.coverage != null ? ' &middot; Cov <strong>' + activeLocus.coverage + 'x</strong>' : '') +
+            ? '<span><strong>' + api.escapeXml(activeLocus.locusId) + '</strong>' +
+              (activeLocus.genotype ? ' &middot; GT <strong>' + api.escapeXml(activeLocus.genotype) + '</strong>' : '') +
+              (activeLocus.coverage != null ? ' &middot; Cov <strong>' + api.escapeXml(activeLocus.coverage) + 'x</strong>' : '') +
               '</span>'
             : '';
 
@@ -434,10 +435,10 @@
           const div = document.createElement('div');
           div.className = 'locus-item' + (activeLocus && activeLocus.locusId === item.locusId ? ' active' : '');
           div.innerHTML =
-            '<div class="locus-name">' + item.locusId + '</div>' +
+            '<div class="locus-name">' + api.escapeXml(item.locusId) + '</div>' +
             '<div class="locus-meta">' +
-            (item.genotype ? 'GT ' + item.genotype + ' &middot; ' : '') +
-            (item.coverage != null ? item.coverage + 'x &middot; ' : '') +
+            (item.genotype ? 'GT ' + api.escapeXml(item.genotype) + ' &middot; ' : '') +
+            (item.coverage != null ? api.escapeXml(item.coverage) + 'x &middot; ' : '') +
             item.viz.length + ' chars</div>';
           div.addEventListener('click', () => {
             activeLocus = item;

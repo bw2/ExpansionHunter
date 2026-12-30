@@ -1,0 +1,58 @@
+{
+  "SampleParameters": {
+    "SampleId": "variants",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "seeking",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads example/input/variants.bam --reference example/input/reference.fa --catalog example/input/variants.json --output-prefix tests/golden/example/seeking_plot_all/out --analysis-mode seeking --plot-all",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "SNV_AND_STR": {
+      "AlleleCount": 2,
+      "Coverage": 99.65,
+      "FragmentLength": 351,
+      "LocusId": "SNV_AND_STR",
+      "ReadLength": 150,
+      "Variants": {
+        "SNV_AND_STR_chr1:2000-2001": {
+          "CountOfAltReads": 39,
+          "CountOfRefReads": 47,
+          "Genotype": "0/1",
+          "LogLikelihoodAltAllelePresent": "40.2624",
+          "LogLikelihoodRefAllelePresent": "54.2604",
+          "ReferenceRegion": "chr1:2000-2001",
+          "StatusOfAltAllele": "Present",
+          "StatusOfRefAllele": "Present",
+          "VariantId": "SNV_AND_STR_chr1:2000-2001",
+          "VariantSubtype": "Swap",
+          "VariantType": "SmallVariant"
+        },
+        "SNV_AND_STR_chr1:2005-2008": {
+          "CountsOfFlankingReads": "(1, 2), (2, 3), (3, 2), (4, 2), (5, 1), (6, 1), (7, 2), (8, 2), (9, 2), (10, 3)",
+          "CountsOfInrepeatReads": "()",
+          "CountsOfSpanningReads": "(2, 47), (10, 35)",
+          "Genotype": "2/10",
+          "GenotypeConfidenceInterval": "2-2/10-10",
+          "ReferenceRegion": "chr1:2005-2008",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "CAG",
+          "VariantId": "SNV_AND_STR_chr1:2005-2008",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:23",
+    "PeakRssMemoryMb": 61.4,
+    "Runtime": "0s",
+    "Started": "2026-12-22T15:45:23"
+  }
+}

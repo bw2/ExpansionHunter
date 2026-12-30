@@ -1,0 +1,32 @@
+[package]
+name = "ehunter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ExpansionHunter: short tandem repeat genotyping from aligned reads"
+
+[[bin]]
+name = "ExpansionHunter"
+path = "src/bin/ExpansionHunter.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-ng"] }
+gqmodel = { path = "../gqmodel" }
+graphtools = { path = "../graphtools" }
+libc = "0.2"
+log = "0.4"
+# The binary's global allocator: much faster than the system malloc for the many small allocations of alignment and
+# REViewer, with the same output
+mimalloc = { version = "0.1", default-features = false }
+rust-htslib = { version = "1.0.2", features = ["curl", "gcs", "s3", "libdeflate"] }
+rustc-hash = "2"
+# float_roundtrip parses floats exactly; preserve_order must stay off so objects keep sorted keys like nlohmann's std::map
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+url = "2"
+
+[dev-dependencies]
+# The graph builders and the random number generator of the graph-tools tests, for the tests and the parity examples
+graphtools = { path = "../graphtools", features = ["test-support"] }

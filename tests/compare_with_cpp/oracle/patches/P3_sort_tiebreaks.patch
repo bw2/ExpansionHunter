@@ -1,0 +1,32 @@
+--- a/ehunter/io/CatalogLoading.cpp
++++ b/ehunter/io/CatalogLoading.cpp
+@@ -702,8 +702,11 @@
+ 		case SortCatalogBy::kPosition: {
+ 			spdlog::info("Sorting catalog by genomic coordinates");
+ 			auto sortComparator = [](const LocusDescription& a, const LocusDescription& b) {
+-				return std::make_tuple(a.locusContigIndex(), a.locusAndFlanksStart(), a.locusAndFlanksEnd())
+-					< std::make_tuple(b.locusContigIndex(), b.locusAndFlanksStart(), b.locusAndFlanksEnd());
++				// oracle P3: LocusId breaks ties between loci with the same contig and flank coordinates, so that
++				// std::sort (which is not stable) puts them in the same order on every platform
++				const auto aKey = std::make_tuple(a.locusContigIndex(), a.locusAndFlanksStart(), a.locusAndFlanksEnd());
++				const auto bKey = std::make_tuple(b.locusContigIndex(), b.locusAndFlanksStart(), b.locusAndFlanksEnd());
++				return aKey != bKey ? aKey < bKey : a.locusId() < b.locusId();
+ 			};
+ 			std::sort(locusDescriptionCatalog.begin(), locusDescriptionCatalog.end(), sortComparator);
+ 			break;
+--- a/ehunter/io/IterativeVcfWriter.cpp
++++ b/ehunter/io/IterativeVcfWriter.cpp
+@@ -153,7 +153,12 @@
+             {
+                 return ra.start() < rb.start();
+             }
+-            return ra.end() < rb.end();
++            // oracle P3: VariantId breaks ties between variants with the same reference coordinates
++            if (ra.end() != rb.end())
++            {
++                return ra.end() < rb.end();
++            }
++            return a < b;
+         });
+ 
+     for (const std::string& variantId : variantIds)

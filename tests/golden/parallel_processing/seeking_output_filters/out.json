@@ -1,0 +1,21 @@
+{
+  "SampleParameters": {
+    "SampleId": "reads",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "seeking",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads tests/e2e/data/parallel_processing_fixtures/reads.bam --reference tests/e2e/data/parallel_processing_fixtures/reference.fa --catalog tests/e2e/data/parallel_processing_fixtures/variant_catalog.json --output-prefix tests/golden/parallel_processing/seeking_output_filters/out --analysis-mode seeking --skip-hom-ref --skip-missing-genotypes",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:29",
+    "PeakRssMemoryMb": 62.5,
+    "Runtime": "0s",
+    "Started": "2026-12-22T15:45:29"
+  }
+}

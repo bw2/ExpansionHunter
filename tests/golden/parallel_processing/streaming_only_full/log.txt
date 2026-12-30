@@ -1,0 +1,21 @@
+2026-12-22T15:45:26,[Starting ExpansionHunter-bw2 v6.0.0 (2026-12-22, b43a5f7)]
+2026-12-22T15:45:27,[Analyzing sample reads from tests/e2e/data/parallel_processing_fixtures/reads.bam]
+2026-12-22T15:45:27,[Initializing reference from tests/e2e/data/parallel_processing_fixtures/reference.fa]
+2026-12-22T15:45:27,[Reading catalog from tests/e2e/data/parallel_processing_fixtures/variant_catalog.json]
+2026-12-22T15:45:27,[Parsed 4 loci]
+2026-12-22T15:45:27,[Sorting catalog by genomic coordinates]
+2026-12-22T15:45:27,[Running sample analysis in optimized-streaming mode]
+2026-12-22T15:45:27,[Caching read pairs with distant mates]
+2026-12-22T15:45:27,[Added 8 reads to the mate cache]
+
+0%   10   20   30   40   50   60   70   80   90   100%
+|----|----|----|----|----|----|----|----|----|----|
+2026-12-22T15:45:27,[Starting to process 4 loci]
+2026-12-22T15:45:27,[Processing loci on chr1]
+************2026-12-22T15:45:27,[Processing loci on chr2]
+*************2026-12-22T15:45:27,[Processing loci on chr4]
+**************************
+2026-12-22T15:45:27,[Skipping reviewer workflow for locus CHR4_MULTI: contains SmallVariant specs which REViewer doesn't support]
+2026-12-22T15:45:27,[Writing JSON and VCF output files]
+2026-12-22T15:45:27,[Processed 0 (0.0%) loci via fast genotyping, and 3 (75.0%) loci via full genotyping]
+2026-12-22T15:45:27,[Emitted 1 (25.0%) no-call records for loci with zero coverage]

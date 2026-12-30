@@ -1,88 +1,71 @@
 # Installation
 
-Expansion Hunter is designed for Linux and macOS operating systems. A compiled
-binary of this version is in the Docker image listed at the top of the
-[README](../README.md). If you wish to build the program from source follow the
-instructions below.
+ExpansionHunter runs on Linux and macOS. You can use the [Docker image](#docker), or [build it from source](#building-from-source).
+
+## Docker
+
+The image `weisburd/expansion-hunter` (see the latest version at the top of the [README](../README.md)) contains ExpansionHunter (`/usr/bin/ExpansionHunter`), the [merging and QC utils](08_MergingAndQcUtils.md) (`generate_multisample_tsv`, `generate_multisample_qc_stats`, `check_for_pathogenic_RFC1_expansions`), samtools and htslib, and the [catalogs](../catalogs) of known disease-associated loci (in `/catalogs`).
+
+To run ExpansionHunter via the Docker image:
+
+```bash
+docker run --rm weisburd/expansion-hunter:latest ExpansionHunter --help
+```
+
+The image is built only for x86-64. On a Mac with an Apple Silicon chip, add `--platform linux/amd64` after `docker run`, or [build from source](#building-from-source) to get a program that runs natively.
+
+Files on your computer have to be made visible inside the container with `-v`. For example, if the BAM or CRAM file and the reference are in the current directory, this genotypes the known disease-associated loci, using the hg38 [catalog](04_VariantCatalogFiles.md) in the image (for the other references, use `/catalogs/known_disease_loci.hg19.json` or `/catalogs/known_disease_loci.chm13.json`):
+
+```bash
+docker run --rm -v "$PWD":/data -w /data weisburd/expansion-hunter:latest \
+    ExpansionHunter --reads sample.cram \
+                    --reference reference.fa \
+                    --catalog /catalogs/known_disease_loci.hg38.json \
+                    --output-prefix sample
+```
+
+To build the image yourself, run `make -C docker build` in the top-level directory of the repository.
 
 ## Building from source
 
+ExpansionHunter has been rewritten in Rust. 
+
 Prerequisites:
 
- - A recent version of [gcc](https://gcc.gnu.org/) or
-   [clang](http://clang.llvm.org/) compiler supporting the C++17 standard
- - [CMake](https://cmake.org/) version 3.24 or above
- - Additional development packages, which depend on the operating system:
-     - Centos8
-       - `bzip2-devel libcurl-devel libstdc++-static openssl-devel xz-devel zlib-devel`
-     - Ubuntu 20.04
-       - `libbz2-dev libcurl4-openssl-dev liblzma-dev libssl-dev zlib1g-dev`
-     - macOS 10.15
-       - `xz` (from homebrew)
+ - Download the source code as a [zip file](https://github.com/bw2/ExpansionHunter/archive/refs/heads/master.zip), or by running
+   ```bash
+   git clone https://github.com/bw2/ExpansionHunter.git
+   ```
+ - **Rust**. To install it, download [rustup](https://rustup.rs), which will install the Rust version that ExpansionHunter needs the first time you run `cargo` in the repository
+ - **C compiler**, `make`, [CMake](https://cmake.org/) and libclang, which are used to build the libraries written in C. To install them:
+     - Debian and Ubuntu
+       - `sudo apt install build-essential cmake libclang-dev`
+     - macOS
+       - `xcode-select --install` (the Xcode command line tools), and `brew install cmake`
 
-If the above prerequisites are satisfied, you are ready to
-build the program. Note that during the build procedure, cmake will
-attempt to download and install `boost`, `googletest`, `htslib`, `libdeflate`,
-and `spdlog` so an active internet connection is required. Assuming
-that the source code is contained in a directory `ExpansionHunter/`,
-the build procedure can be initiated as follows:
+Assuming that the source code is contained in a directory `ExpansionHunter/`, the program can be built as follows:
 
 ```bash
-$ cd ExpansionHunter
-$ mkdir build
-$ cd build
-$ cmake ..
-$ make
+cd ExpansionHunter
+cargo build --release
 ```
 
-If all the above steps were successful, the ExpansionHunter executable can be found in:
+If this step was successful, the ExpansionHunter executable can be found in:
 
-    build/install/bin/ExpansionHunter
+    build/release/ExpansionHunter
 
-### Building without internet access
+The same directory will contain the three [merging and QC utils](08_MergingAndQcUtils.md): 
 
-Each dependency's source archive can be given as a local file instead of a URL. Download the same files on a
-machine with internet access (the default URLs are listed in the top-level `CMakeLists.txt`), copy them over, and
-pass their paths:
+*  `generate_multisample_tsv`
+* `generate_multisample_qc_stats` 
+*  `check_for_pathogenic_RFC1_expansions`
+
+htslib and libcurl are built from source and linked statically, so they don't need to be installed on the computer where ExpansionHunter is built or used.
+
+### Checking the build
+
+To check the build, run ExpansionHunter on the small dataset in the `example` directory. This overwrites `repeats.json` and `repeats.vcf` in `example/output`:
 
 ```bash
-$ cmake .. \
-    -DLIBDEFLATE_SOURCE_ARCHIVE=/path/to/libdeflate-1.23.tar.gz \
-    -DHTSLIB_SOURCE_ARCHIVE=/path/to/htslib-1.21.tar.bz2 \
-    -DBOOST_SOURCE_ARCHIVE=/path/to/boost_1_87_0.tar.gz \
-    -DSPDLOG_SOURCE_ARCHIVE=/path/to/spdlog-1.15.1.tar.gz \
-    -DGOOGLETEST_SOURCE_ARCHIVE=/path/to/googletest-1.16.0.tar.gz
+bash example/run.sh
 ```
-
-### Building against installed htslib or Boost
-
-By default the build downloads and compiles its own htslib (with libdeflate) and Boost. To use copies already
-installed on your machine instead:
-
-```bash
-$ cmake .. \
-    -DUSE_SYSTEM_HTSLIB=ON -DSYSTEM_HTSLIB_PREFIX=/path/to/htslib \
-    -DUSE_SYSTEM_BOOST=ON -DSYSTEM_BOOST_PREFIX=/path/to/boost
-```
-
- - `SYSTEM_HTSLIB_PREFIX` and `SYSTEM_BOOST_PREFIX` are optional. Without them, the standard install locations
-   are searched.
- - To change any of these options (including `LINK_SYSTEM_HTSLIB_STATICALLY` below), use a fresh build
-   directory; reconfiguring an existing one with different values stops with an error.
- - htslib must be version 1.10 or newer and is linked as a shared library. Add
-   `-DLINK_SYSTEM_HTSLIB_STATICALLY=ON` to link its static `libhts.a` instead. Its dependencies are then linked
-   too, as listed in the `htslib.pc` file installed next to it (static libraries are preferred, searched for in
-   the htslib library directory first). Reading `gs://`, `s3://` or
-   `https://` input requires an htslib built with libcurl support (`--enable-libcurl`, plus `--enable-gcs` and
-   `--enable-s3` for those schemes).
- - Boost must be version 1.84 or newer and include static libraries for `program_options`, `filesystem`,
-   `system` and `iostreams`.
- - The installed ExpansionHunter binary does not record where a shared htslib is. If it lives outside the standard
-   library locations, add its `lib` directory to `LD_LIBRARY_PATH` when running ExpansionHunter on Linux. On
-   macOS the binary records the name the htslib library gives itself: usually its full path (as with Homebrew),
-   but for some installs (e.g. conda) a name starting with `@rpath/`, in which case add its `lib` directory to
-   `DYLD_LIBRARY_PATH` when running ExpansionHunter.
-
-A binary built this way depends on the exact libraries installed on the machine that built it. Use it on that
-machine only: do not distribute it, and when reporting a problem, mention which htslib version it was built
-against. The Docker image is always built with the default settings.

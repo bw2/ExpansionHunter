@@ -1,0 +1,6 @@
+# Pins the compiler so local builds, CI and the Docker image use the same rustc and clippy (newer clippy versions add
+# lints that would fail `-D warnings` without any code change).
+[toolchain]
+channel = "1.87.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

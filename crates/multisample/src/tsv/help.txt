@@ -1,0 +1,122 @@
+Combine ExpansionHunter output JSON files from many samples into one TSV with one row per repeat.
+
+Each input is either an output JSON (.json, or .json.gz) of ExpansionHunter 7.0.0 or later, or a TSV
+written by an earlier run of this tool (.tsv, or .tsv.gz), so a large cohort can be combined in batches
+and the batch tables combined afterwards. Combining TSVs gives the same output as combining the JSON files
+they were made from.
+
+The inputs can come from different catalogs. Repeats are matched by LocusId and VariantId, and one that the inputs
+define differently (by its ReferenceRegion or Motif) gets a row for each definition, which counts only the samples
+genotyped with it. A warning says how many repeats have more than one definition.
+
+With --threads N, N threads each merge a share of the inputs, and the main thread merges their results into the output.
+
+To keep memory use low, the inputs are read side by side and merged one repeat at a time. That requires that every input
+be pre-sorted into genomic order:
+
+    - ExpansionHunter's optimized-streaming mode already writes the loci nearly in genomic order, with the chromosomes
+      in the order of the BAM or CRAM header. If the header doesn't list them in the standard order (as one sorted by
+      name doesn't: chr1, chr10, ..., chr19, chr2, ...), the JSON is sorted from its first chromosome out of order
+      on, one chromosome at a time, through temporary files.
+    - ExpansionHunter's seeking mode writes the loci sorted by LocusId. Such JSON output is sorted before it is merged,
+      one chromosome at a time, through temporary files.
+
+The temporary files are in a folder next to the output whose name contains .tmp_<process ID>. It is deleted at the end of
+the run.
+
+The output has one row per repeat (or per definition of it, as above): for loci with a single repeat (every locus in
+the TRExplorer catalog) that is one row per LocusId, and a locus with several repeats (for example HTT and HTT_CCG)
+gets one row per repeat. Rows are sorted by position. Columns include:
+
+    LocusId, VariantId, ReferenceRegion, Motif   from the ExpansionHunter output
+    SampleCount                 samples whose ExpansionHunter output has a record for this repeat, regardless of whether
+                                 a genotype was called or not. ExpansionHunter leaves a locus out of a sample's output
+                                 if its --skip-hom-ref or --skip-missing-genotypes options were set, and also skips loci
+                                 that are too wide (by default, more than 2x the sample's read length; see its
+                                 --max-locus-width-in-read-lengths option) or whose motif is too long (more than half
+                                 the read length). A sample without a record for the repeat is not counted, unless
+                                 --catalog adds it (see below).
+    CalledAlleleCount            called alleles: 2 per diploid genotype, 1 per hemizygous one, 0 per no-call
+    AllAlleleHistogram           every called allele, in repeat units: "15x:120,16x:3"
+    ShortAlleleHistogram         the shorter allele of each called sample (the only allele of a hemizygous call)
+    HemizygousAlleleHistogram    the allele of each hemizygous call: a repeat that ExpansionHunter genotyped with one
+                                 allele, which is a chrY repeat in any sample, or a chrX repeat outside the
+                                 pseudoautosomal regions in a male sample
+    BiallelicHistogram           genotype counts, "short/long:count", sorted: "15/15:58,15/16:3". A hemizygous call's
+                                 single allele is written twice ("8" counts as "8/8"). Missing genotypes are not counted.
+
+With --add-outlier-sample-id-columns, the MaxOutlierSampleIds column is set to the value of the --n-outlier-sample-ids
+argument, while the OutlierSampleIds_AllAlleles, OutlierSampleIds_ShortAlleles and OutlierSampleIds_HemizygousAlleles
+columns are set to a list of the samples with the largest alleles (eg. "20x:sampleA,18x:sampleB"). Allele sizes are
+taken from largest to smallest, stopping at the first allele size that is shared by --n-outlier-sample-ids or more
+samples, or after more than that many samples have been listed.
+
+When the inputs have ExpansionHunter's motif composition (enabled by ExpansionHunter's --output-motif-composition
+option, or by OutputMotifComposition in its catalog), these columns are also added:
+
+    MotifComposition    "1:GCG:23,2:GCA:20" (representing motif ID, motif, number of samples in which the motif
+                        was observed)
+    MotifPairs          "[1][1]:23,[1][2]:18" (representing the IDs of a motif and the motif after it, number of
+                        samples in which the motif pair was observed)
+
+Both of these columns are computed from ExpansionHunter's MotifsInAllReads and MotifPairsInAllReads output fields (the
+Motifs and MotifPairs of each allele, under Haplotypes, are not used). ExpansionHunter numbers motifs separately in each
+sample, so motif 1 can be GCG in one sample and GCA in another: samples are counted by motif sequence, and both columns
+renumber motifs by their number of samples, highest first, with ties broken by motif sequence. If only some inputs have
+motif composition, a warning is printed and these columns count only the samples in those inputs. Pass
+--skip-motif-composition-columns to leave them out.
+
+With --output-motif-occurrence-distributions, a MotifOccurrenceDistributions column is also added. For each motif, it
+lists how many samples had each number of occurrences of that motif (summed over the sample's reads), using the motif
+IDs of the MotifComposition column, with motifs separated by "|": "1:GCG:10x:5,11x:12,235x:6|2:GCA:1x:18,2x:2" means GCG
+was seen 10 times in 5 samples, 11 times in 12 samples and 235 times in 6 samples. A TSV input with motif composition
+columns must then have this column too.
+
+With -L (--loci), only the repeats of the given LocusIds are kept, for example -L HTT -L ATXN1 or -L HTT,ATXN1.
+
+With --add-consensus-sequence-column, an AlleleSequences column is also added: each distinct consensus allele sequence
+in ExpansionHunter's Haplotypes field is listed, along with its total haplotype count, most common first,
+"TGCTGCTGA:86,TGCTGCTGC:56". Each allele's consensus sequence counts once, so a homozygous diploid call's counts twice,
+and a hemizygous call's once. Calls without consensus sequences add nothing, so the counts can add up to less than
+CalledAlleleCount. At loci with more than one repeat, such as HTT, the column is empty: their consensus sequences cover
+all of the repeats, so they aren't counted for any one of them. A warning is printed for inputs without any consensus
+sequences.
+
+JSON inputs are checked to make sure that no sample id is present in more than one input file.
+
+Samples and loci can be left out of the output with --samples-to-exclude and --loci-to-exclude, for example the
+<prefix>.samples_to_exclude.tsv and <prefix>.loci_to_exclude.tsv that start_multisample_qc_dashboard.py (in the
+ExpansionHunter repository's utils/) exports. Each takes a TSV whose header has a SampleId (or LocusId) column, or a
+list of IDs, one per line. Loci are matched by LocusId only, so listing a locus with several repeats (such as HTT)
+leaves out all of its repeats. Samples can only be left out of JSON inputs, since a TSV from an earlier run has its
+samples merged already.
+
+ExpansionHunter's --skip-hom-ref, --skip-missing-genotypes and --genotyping-approach only-quick options leave repeat
+records out of its JSON output, so the samples run with them aren't counted at those repeats, and a warning is printed.
+To count them, pass the catalog that ExpansionHunter was run with as --catalog. A catalog repeat without a record then
+counts as a reference call for a sample run with --skip-hom-ref, and as a missing call for one run with the other two
+options, unless the JSON says that ExpansionHunter couldn't genotype the locus, or the locus is too large for the
+sample's reads. The JSON doesn't tell which loci ExpansionHunter skipped for other reasons without writing a record, so
+these are wrongly counted the same way: with --skip-missing-genotypes, loci that it couldn't genotype, loci on contigs
+that the reads file lacks and loci less than --region-extension-length from the end of a contig. ExpansionHunter prints
+a message about each. To avoid counting them, leave them out of the catalog.
+The records can't be added for samples run with --skip-hom-ref and one of the other two options, or on part of the
+catalog (with --locus, --region, --start-with or --n-loci). The motif composition and AlleleSequences columns always
+count only the records in the JSONs.
+--catalog only adds records to JSON inputs, so in batches, pass it to the runs that make the TSVs. It must have every
+repeat of the JSONs, so if they were made with different catalogs, combine the ones of each catalog first, then the
+resulting TSVs. It can't be combined with --allow-overlapping-samples. The catalog is held in memory, which takes about
+150 bytes per repeat.
+
+Inputs can be local paths or gs:// paths in Google Cloud Storage, which are streamed rather
+than downloaded, given on the command line or, for a cohort too large to list there, in a file passed with
+--input-paths-file. gs:// paths are read with the access token in the GCS_OAUTH_TOKEN environment variable, or, if it
+isn't set or has expired, with the gcloud command's application default credentials (gcloud auth application-default
+login), or, on a Google Cloud virtual machine without gcloud, as the machine's service account. The output is written
+locally.
+
+Example:
+    generate_multisample_tsv --threads 4 --show-progress-bar --add-outlier-sample-id-columns \
+        -o batch1 sample1.json.gz sample2.json.gz sample3.json.gz
+    generate_multisample_tsv --add-outlier-sample-id-columns -o cohort \
+        batch1.tsv.gz batch2.tsv.gz sample4.json.gz

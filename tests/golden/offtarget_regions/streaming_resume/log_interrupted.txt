@@ -1,0 +1,12 @@
+2026-12-22T15:45:39,[Starting ExpansionHunter-bw2 v6.0.0 (2026-12-22, b43a5f7)]
+2026-12-22T15:45:39,[Analyzing sample reads from tests/e2e/data/offtarget_regions_fixtures/reads.bam]
+2026-12-22T15:45:39,[Initializing reference from tests/e2e/data/offtarget_regions_fixtures/reference.fa]
+2026-12-22T15:45:39,[Reading catalog from tests/e2e/data/offtarget_regions_fixtures/variant_catalog.json]
+2026-12-22T15:45:39,[Parsed 2 loci]
+2026-12-22T15:45:39,[Sorting catalog by genomic coordinates]
+2026-12-22T15:45:39,[Running sample analysis in optimized-streaming mode]
+2026-12-22T15:45:39,[Resume is enabled: finished loci are listed in tests/golden/offtarget_regions/streaming_resume/out.processed_loci.txt]
+2026-12-22T15:45:39,[Caching read pairs with distant mates]
+2026-12-22T15:45:39,[Added 0 reads to the mate cache]
+2026-12-22T15:45:39,[Aborting after 1 checkpointed loci (--internal-abort-after-loci)]
+exit 137

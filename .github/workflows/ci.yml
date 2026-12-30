@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or PR cancels the run still in progress
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runners cost 10x the Linux minutes, so macOS runs only when started by hand
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-24.04", "macos-15"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The build folder set in .cargo/config.toml
+          workspaces: ". -> build"
+      - name: Install system packages (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --workspace
+      - name: Comparison tool tests
+        working-directory: tests/compare_with_cpp
+        run: python3 -m unittest compare_eh_outputs_tests
+      # End-to-end: the tests in tests/e2e, and the example's expected calls
+      - name: Build release binary
+        run: cargo build --release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: End-to-end tests
+        run: |
+          python3 -m pip install numpy plotly
+          EH_BINARY="$GITHUB_WORKSPACE/build/release/ExpansionHunter" tests/run_end_to_end_tests.sh
+      - name: Example
+        run: |
+          EH_BINARY="$GITHUB_WORKSPACE/build/release/ExpansionHunter" bash example/run.sh
+          python3 - <<'PY'
+          import json
+          locus = json.load(open("example/output/repeats.json"))["LocusResults"]["SNV_AND_STR"]
+          variants = locus["Variants"]
+          assert variants["SNV_AND_STR_chr1:2000-2001"]["Genotype"] == "0/1", variants
+          assert variants["SNV_AND_STR_chr1:2005-2008"]["Genotype"] == "2/10", variants
+          assert locus["Coverage"] == 99.65, locus
+          PY

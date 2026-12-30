@@ -1,0 +1,7 @@
+[build]
+# The compiled programs are in build/release (Cargo's default would be target/release)
+target-dir = "build"
+
+[resolver]
+# Pick dependency versions that support the workspace's rust-version
+incompatible-rust-versions = "fallback"

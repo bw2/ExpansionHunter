@@ -1,0 +1,8 @@
+# The example and e2e fixture sets the parity runners check (read by end_to_end/run_seeking_parity.py and
+# runner_common.sh): set name, then the reads, reference and catalog, relative to the repository root
+example	example/input/variants.bam	example/input/reference.fa	example/input/variants.json
+parallel_processing	tests/e2e/data/parallel_processing_fixtures/reads.bam	tests/e2e/data/parallel_processing_fixtures/reference.fa	tests/e2e/data/parallel_processing_fixtures/variant_catalog.json
+parallel_processing_cram31	tests/e2e/data/parallel_processing_fixtures/reads_cram31.cram	tests/e2e/data/parallel_processing_fixtures/reference.fa	tests/e2e/data/parallel_processing_fixtures/variant_catalog.json
+parallel_processing_missing_mates	tests/e2e/data/parallel_processing_fixtures/reads_missing_mates.bam	tests/e2e/data/parallel_processing_fixtures/reference.fa	tests/e2e/data/parallel_processing_fixtures/variant_catalog.json
+offtarget_regions	tests/e2e/data/offtarget_regions_fixtures/reads.bam	tests/e2e/data/offtarget_regions_fixtures/reference.fa	tests/e2e/data/offtarget_regions_fixtures/variant_catalog.json
+offtarget_discovery	tests/e2e/data/offtarget_discovery_fixtures/reads.bam	tests/e2e/data/offtarget_discovery_fixtures/reference.fa	tests/e2e/data/offtarget_discovery_fixtures/variant_catalog.json

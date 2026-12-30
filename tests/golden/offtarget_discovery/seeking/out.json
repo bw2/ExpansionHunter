@@ -1,0 +1,100 @@
+{
+  "SampleParameters": {
+    "SampleId": "reads",
+    "Sex": "Female"
+  },
+  "RunInfo": {
+    "AnalysisMode": "seeking",
+    "CommandLine": "oracle/build/bin/ExpansionHunter-oracle --reads tests/e2e/data/offtarget_discovery_fixtures/reads.bam --reference tests/e2e/data/offtarget_discovery_fixtures/reference.fa --catalog tests/e2e/data/offtarget_discovery_fixtures/variant_catalog.json --output-prefix tests/golden/offtarget_discovery/seeking/out --analysis-mode seeking",
+    "GenotypeQualityModelVersion": "genotype_quality_model_from_HG002_and_CHM1_CHM13_plus50.20261221",
+    "ProgramVersion": "6.0.0",
+    "Source": "github.com/bw2/ExpansionHunter",
+    "Threads": 1,
+    "Version": "b43a5f7"
+  },
+  "LocusResults": {
+    "RFC1": {
+      "AlleleCount": 2,
+      "CompressedReadViz": "FAMAMrxZtNGFtxqEGEi3fwADBUFBUlJHADIAGPsNiDAG6Y6tOEcPAgMAAQELAgEVMwADAVFFVWVmZQYAAAAAAAAAAAAaAQECBgsIARICAxQ-ABgeJCxqfoYBjAEBYjwBZEYCAQNiRwAAAAABAQ4BAVMBASIAAAAAAAIBDwFTAQFbAQFKAQFOAAAAoAoAADAAAAAAAICqqqoCAAAAAAAAAAAAAAwAAAAAAAEAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAIAAAAAoKqqqqqaqqqqAAAAAAAAAwABAVcCASsAMDMAEREREBEQEAEAEQEAAAAAVFQFAAAAAAAAAAAICAUhFxYIAwcBEgcnFgUUAQUDGQACHxMRAQIQBxcXBggWK5YBvQGzAXd1aVdHQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFhWgFiXwFhaQABYnMBAXECASZhbgEBlAEBASsCZQABKQEBRwFlAAEBaAFlAAEBWQJlAAFJAAFlAAAAAQFiAAMBCgE1AQkAAAABAWgBZQABAQYBZQABARYAAAABAWUAAAAAAACqqqqqqoqqqqoqAAAAAACqqqqqqqqqqqqqqqqgqqqqiqqqq6qqqqqqqqqqqqqjqqqqqqqqqqqqqqqpqqqqqqqqqqqqqqquqqqqqqqqqqqqqqqqqqqqsKqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqCqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqgqqqqqqqqqqqqqqqqqqqpqqqqqqqqqqqqqqqqqqqopKqqqqqqqqqqqqqqqqqqqqqoqqqqqqqqqqqqqqqqKqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6q-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqqqqKqqqqqqqqqqqqqqioqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqCqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqgo",
+      "CompressedReadVizWithOfftargetReads": "FAMAMrxZtNGFtxqEGEi3fwADBUFBUlJHADIAGPsNiDAG6Y6tOEcPAgMAAQELAgEVMwADAVFFVWVmZQYAAAAAAAAAAAAaAQECBgsIARICAxQ-ABgeJCxqfoYBjAEBYjwBZEYCAQNiRwAAAAABAQ4BAVMBASIAAAAAAAIBDwFTAQFbAQFKAQFOAAAAoAoAADAAAAAAAICqqqoCAAAAAAAAAAAAAAwAAAAAAAEAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAIAAAAAoKqqqqqaqqqqAAAAAAAAAwABAb8DAgHBAQAwMwARERgZkREZERgZgYmYiIiJmJiZiJmJmZiIiZiJmJiJmIiImZiIiJiZmYmYiZiJmYmJmYiImImYiIiJmZiImYmZmYmZmZmJiJiYiZiYiYmACACQkAiQCIgAAABUVAUAAAAAAAAAAAgIBSEEEwkNCwEGARIHPQUPDgQVABAIMAwKGxoYBAECDScCDg0AEAMMGQYBABgUBAoAAwUcBgEDIwwCAQ8XDwEOBAoFBAYBAgwfAgIWFQ0BBQEcCAECIwULJAgQDAUJBQYBBikLECMLCBgnAQMFBhEMCw4SAhEIBRcOAwYMAQMMIwcBGB4HAwIMEAwvEQEDBgIXDQQRAwIEAwUAKywJBw0uLwEDAgIGFh8KBQQAAw4BAhAHFxcGCBYrlgG9AbMBd3VpV0dBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWFaAWJfAWFpAAFicwEBcQIBJmFuAQGUAQEBKwACZQABKQABAUcBAWgAAWUAAQFZAAAAAAIBMwEhAAAAAAIBXwEiAAEBHAAAAAEBPQAAAQFhAAEBZAAAAAAAAAEBYQAAAAAAAAABAU8AAAEBcwAAAQIjAAABAYIBAAEBDwEBFgEBjAEAAAEBWwAAAAAAAQEQAAABAT4BAYsBAAAAAAABAYIBAQEXAAABAXAAAAABAXQAAQEgAAAAAQGIAQAAAAEBFgAAAAAAAQFrAQF3AAAAAAABASwAAAABASMAAAIBHwFtAgEGARsAAAAAAAAAAgEPAWgCASYBEwABAT0AAAAAAAABAVgAAAEBkAECAT0BOAABAW8AAAAAAAADATIBNgELAgEcAVgAAAAAAQFHAWUAAAEBHQJlAAFJAWUAAQFiAAADAQoBNQEJAgERAQIBATgBAWgBZQAAAAEBBgADAQoBcgERAWUAAQEWAAAAAQFlAAAAAAAAqqqqqqqKqqqqKgAAAAAAqqqqqqqqqqqqqqqqoKqqqoqqqquqqqqqqqqqqqqqo6qqqqqqqqqqqqqqqaqqqqqqqqqqqqqqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrCqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqCqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqeqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqoqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqquqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqKqqqoqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqqqqqqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqq6qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqoqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqquqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqoqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqKqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnqqqqqqqqqqqqqqqqqqp6qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqiqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqquaqqqqqqqqqqqqqqqqqqmqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqquqqqqqqqqqqqqqqqqqqqqgqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrqqqqqqqqqqqqqqqqqqqopKqqqqqqqqqqqqqqqqqqqqgqqqqqqqqqqqqqqqqqqqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq_qqqqqqqqqqqqqqqqqqrqqaqqqqqqqqqqqqqqqqqqq6qqqqqqqqqqqqqqqqqqpqqqqKqqqqqqqqqqqqqqioqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqlqqqqqqqqqqqqqqqqqqqqoKqqqqqqqqqqqqqqqqqqqaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqCg",
+      "Coverage": 31.54,
+      "FragmentLength": 448,
+      "LocusId": "RFC1",
+      "ReadLength": 150,
+      "Variants": {
+        "RFC1": {
+          "AlleleQualityMetrics": {
+            "Alleles": [
+              {
+                "AlleleNumber": 1,
+                "AlleleSize": 11,
+                "ConfidenceIntervalDividedByAlleleSize": 0.0,
+                "Depth": 15.582,
+                "HighQualityUnambiguousReads": 13,
+                "LeftFlankNormalizedDepth": 0.947,
+                "MeanDeletedBasesWithinRepeats": 0.0,
+                "MeanInsertedBasesWithinRepeats": 0.0,
+                "PredictedLengthCorrectionFactor": 1.0,
+                "QD": 0.992,
+                "ReadRepeatPurity": 0.997,
+                "RightFlankNormalizedDepth": 1.091,
+                "StrandBiasBinomialPhred": 4.115,
+                "pOk": 1.0,
+                "pTooLong": 0.0,
+                "pTooShort": 0.0
+              },
+              {
+                "AlleleNumber": 2,
+                "AlleleSize": 87,
+                "ConfidenceIntervalDividedByAlleleSize": 0.659,
+                "Depth": 11.152,
+                "HighQualityUnambiguousReads": 40,
+                "LeftFlankNormalizedDepth": 1.027,
+                "MeanDeletedBasesWithinRepeats": 0.0,
+                "MeanInsertedBasesWithinRepeats": 0.0,
+                "PredictedLengthCorrectionFactor": 0.692,
+                "QD": 0.99,
+                "ReadRepeatPurity": 0.997,
+                "RightFlankNormalizedDepth": 0.722,
+                "StrandBiasBinomialPhred": 4.164,
+                "pOk": 0.009,
+                "pTooLong": 0.01,
+                "pTooShort": 0.98
+              }
+            ],
+            "VariantId": "RFC1"
+          },
+          "ConsensusSequences": [
+            "AAAAGAAAAGAAAAGAAAAGAAAAGAAAAGAAAAGAAAAGAAAAGAAAAGAAAAG",
+            "AAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGGAAGGG"
+          ],
+          "ConsensusSequencesReadSupport": [
+            "9999999999999999999999999999999999999999999999999999999",
+            "888888888877777777777777777777778888888877677776788888888888999998889998999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999899"
+          ],
+          "CountOfOfftargetReadPairs": 75,
+          "CountsOfFlankingReads": "(1, 2), (2, 3), (4, 1), (5, 1), (6, 3), (7, 2), (8, 2), (9, 2), (10, 2), (11, 1), (13, 2), (14, 1), (15, 1), (17, 1), (21, 1), (22, 1), (23, 1), (25, 1), (26, 1), (27, 1)",
+          "CountsOfHighQualityUnambiguousReads": "(11, 13), (87, 40)",
+          "CountsOfInrepeatReads": "(30, 13), (31, 11)",
+          "CountsOfSpanningReads": "(11, 10)",
+          "Genotype": "11/87",
+          "GenotypeConfidenceInterval": "11-11/66-124",
+          "GenotypeConfidenceIntervalWithOfftargetReads": "11-11/378-659",
+          "GenotypeWithOfftargetReads": "11/447",
+          "ReferenceRegion": "chr4_39344000:4424-4479",
+          "ReferenceRepeatPurity": 1.0,
+          "RepeatUnit": "AARRG",
+          "VariantId": "RFC1",
+          "VariantSubtype": "Repeat",
+          "VariantType": "Repeat"
+        }
+      }
+    }
+  },
+  "RunStats": {
+    "Completed": "2026-12-22T15:45:40",
+    "PeakRssMemoryMb": 64.2,
+    "Runtime": "1s",
+    "Started": "2026-12-22T15:45:39"
+  }
+}

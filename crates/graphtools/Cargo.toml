@@ -1,0 +1,14 @@
+[package]
+name = "graphtools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Sequence graphs and graph alignment, ported from Illumina graph-tools"
+
+[features]
+# Exposes the test-only graph builders (graph-tools GraphBuilders) and random number generator to other crates' tests
+test-support = []
+
+[dependencies]
+smallvec = "1"

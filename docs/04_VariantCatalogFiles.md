@@ -1,232 +1,107 @@
-# Variant catalogs
+# Catalogs
 
 ## Overview
 
-A variant catalog is an essential component of Expansion Hunter's input. It
-specifies reference coordinates and structure of each locus that the program
-will analyze. Although the loci usually correspond to repeats, they could also
-contain other classes of variants such as insertions, deletions, and sequence
-swaps.
+The input catalog is a JSON file that specifies the reference coordinates and motifs of each locus that ExpansionHunter needs to analyze. It can also optionally include metadata or modify genotyping settings for specific loci. 
 
-This document describes the format of files that store repeat catalogs. Users
-that are considering creating new or modifying existing catalog files should
-read this document carefully. Even a minor mistake in locus definition could
-lead to a significant drop in genotyping accuracy.
+This document describes the input catalog format.
+
+Existing catalogs:
+
+* Known disease-associated loci for: [hg38](../catalogs/known_disease_loci.hg38.json), [hg19](../catalogs/known_disease_loci.hg19.json) and [CHM13](../catalogs/known_disease_loci.chm13.json)
+* A genome-wide catalog with over 5 million TR loci can be downloaded from the [TRExplorer catalog](https://github.com/broadinstitute/trexplorer-catalog) repo or the [TRExplorer](https://trexplorer.broadinstitute.org) portal.
 
 
-## Variant catalog files
+## Catalog files
 
-A variant catalog file is a JSON array whose entries specify individual loci
-that the program will analyze. Here is an example of a catalog consisting of
-three loci containing repeats.
+A catalog file contains a JSON array with entries describing individual loci that ExpansionHunter will analyze. It can be gzip-compressed. Below is an example catalog with three loci specified using hg38 coordinates:
 
 ```json
 [
-{
-    "LocusId": "DMPK",
-    "LocusStructure": "(CAG)*",
-    "ReferenceRegion": "19:46273462-46273522",
-    "VariantType": "Repeat"
-},
-{
-    "LocusId": "FMR1",
-    "LocusStructure": "(CGG)*",
-    "ReferenceRegion": "X:146993568-146993628",
-    "VariantType": "RareRepeat",
-    "OfftargetRegions": [
-        "12:7781290-7781350",
-        "12:125052154-125052156",
-        "16:25703613-25703635",
-        "16:28074516-28074518",
-        "17:30814024-30814026",
-        "17:64298467-64298469",
-        "19:2015524-2015526",
-        "2:87141540-87141618",
-        "2:92230909-92230911",
-        "2:211036020-211036032",
-        "2:225449878-225449880",
-        "20:30865500-30865516",
-        "5:443334-443364",
-        "7:20824939-20824941",
-        "7:100271437-100271439",
-        "7:104654597-104654599",
-        "7:143059853-143059855",
-        "9:100616695-100616697",
-        "X:20009036-20009046"
-    ]
-},
-{
-    "LocusId": "HTT",
-    "LocusStructure": "(CAG)*CAACAG(CCG)*",
-    "ReferenceRegion": ["4:3076604-3076660", "4:3076666-3076693"],
-    "VariantType": ["Repeat", "Repeat"]
-}
+    {
+        "LocusId": "DMPK",
+        "LocusStructure": "(CAG)*",
+        "ReferenceRegion": "chr19:45770204-45770264",
+        "VariantType": "Repeat",
+        "DiscoverOfftargetRegions": true
+    },
+    {
+        "LocusId": "FMR1",
+        "LocusStructure": "(CGG)*",
+        "ReferenceRegion": "chrX:147912050-147912110",
+        "VariantType": "RareRepeat",
+        "OfftargetRegions": [
+            "chr16:24729510-24729868",
+            "chr1:21176412-21176763",
+            "chr2:224585004-224585351",
+            "chr2:86914126-86914735",
+            "chr5:443060-443432",
+            "chr6:117907024-117907372",
+            "chr6:45422595-45422950",
+            "chr7:100694148-100694545",
+            "chr7:105013999-105014347",
+            "chrX:150983240-150983612",
+            "chrX:19990766-19991128"
+        ]
+    },
+    {
+        "LocusId": "HTT",
+        "LocusStructure": "(CAG)*CAACAG(CCG)*",
+        "ReferenceRegion": ["chr4:3074876-3074933", "chr4:3074939-3074966"],
+        "VariantType": ["Repeat", "Repeat"]
+    }
 ]
 ```
 
-The first entry in this catalog specifies a locus containing a single short
-tandem repeat. The identifier of this locus is DMPK (field `LocusId`). The
-regular expression `(CAG)*` means that it is comprised of zero or more
-repetitions of the CAG repeat unit (field `LocusStructure`). The reference
-coordinates of this repeat are 19:46273462-46273522 (field `ReferenceRegion`).
-The `VariantType` field specifies that it is an ordinary STR meaning that we
-expect the genome to contain multiple long repeats (whose size is close to
-fragment length and longer) with this repeat unit. For ordinary `Repeat`s
-Expansion Hunter limits the types of reads that are used to infer the size
-of the repeat. As a result, regular repeats are genotyped up to the fragment
-length and if a repeat is reported to have a size estimate close to the fragment
-length then this number should be treated as a lower bound for its true size.
+The first entry is the `DMPK` locus (field `LocusId`). The regular expression `(CAG)*` means that it has zero or more repeats of the CAG motif (field `LocusStructure`). The reference coordinates of this repeat are `chr19:45770204-45770264` (field `ReferenceRegion`). The `VariantType` field specifies that it is an ordinary short tandem repeat (STR), meaning that the genome contains multiple polymorphic repeats with the same motif. Ordinary repeats are genotyped up to the fragment length of the sample's sequencing library, so if ExpansionHunter reports a size estimate that is close to the fragment length, it should be treated as a lower bound for the true size. With `"DiscoverOfftargetRegions": true`, the program also outputs a second genotype, which can be longer than the fragment length. To compute it, the program finds where the reads of a long expansion aligned elsewhere in the genome in this particular sample and retrieves additional repetitive reads from those regions that may have come from this locus. This option is a new alternative to the original Illumina/ExpansionHunter `OfftargetRegions` list (shown in the example locus definition for the `FMR1` locus). It provides a way to identify large expansions without the need to precompute a list of OfftargetRegions. 
 
-The second entry is similar to the first. The only difference is that the
-variant type of the second repeat is set to `RareRepeat`. This means that the
-user is *confident* that there are no other long (fragment length or longer)
-repeats with the same repeat unit elsewhere in the genome. This information
-permits the program to use additional read-level evidence to potentially
-estimate the length of the repeat past the fragment length. For "rare" repeats,
-off-target regions (field `OfftargetRegions`) specify regions of the genome that
-may contain misaligned reads.
-
-The final entry describes a repeat region containing multiple short tandem
-repeats in close proximity to each other. The regular expression
-`(CAG)*CAACAG(CCG)*` specifies that this region consists of two short tandem
-repeats with repeat units CAG and CCG separated by the sequence CAACAG.
-Fields `ReferenceRegion` and `VariantType` contain the reference region and
-variant type of each constituent repeat. By default, the program assigns an identifier to
-each variant consisting of the locus id and reference region. So the two repeats
-receive ids HTT_4:3076604-3076660 and HTT_4:3076666-3076693 respectively. An
-optional field `VariantId` allows assigning custom variant ids to each
-variant.
-
-The following section describes locus-specification records that the catalogs are
-comprised of.
+The final entry defines the `HTT` locus. The regular expression `(CAG)*CAACAG(CCG)*` specifies that this region consists of two polymorphic tandem repeats with motifs `CAG` and `CCG` separated by the sequence `CAACAG`. Fields `ReferenceRegion` and `VariantType` list the reference region and variant type of each constituent repeat. 
 
 
-## Structure of a locus-specification record
+## Catalog Field Definitions
 
-When a locus contains a single variant, there is no difference between the
-variant and the locus containing it. So field names refer to the variant
-itself.
+* `LocusId` Unique identifier for the locus. It should be unique within the catalog.
 
-* `LocusId` Unique identifier of the entire locus
+* `LocusStructure` Regular expression defining the repeat structure of the locus. When the locus contains multiple adjacent repeats, `ReferenceRegion` and `VariantType` should be arrays with one entry for each repeat in the same order.
 
-* `LocusStructure` Regular expression defining the structure of the locus. When
-  the locus contains multiple variants, ReferenceRegion and VariantType are
-  arrays with associated information for each variant in the same order.
+* `ReferenceRegion` 0-based half-open reference coordinates of the repeat, formatted as `chrom:start-end`. The chromosome can be specified with or without the `chr` prefix.
 
-* `ReferenceRegion` 0-based half-open reference coordinates of the variant
-  formatted as `chrom:start-end`.
+* `VariantType` Can be `Repeat`, `RareRepeat`, or `SmallVariant`, with the last one corresponding to insertions, deletions, or sequence swaps. There is also `SMN`, a special kind of swap designed to check samples for spinal muscular atrophy (SMA), where the question is whether the sample has lost the reference allele at a specific position in the *SMN1* gene. The answer is in two extra VCF fields: `DST` is `+` if the reference allele is missing, `-` if it's there and `?` if it's unclear, while `RPL` shows how strongly the reads support it being there (a log-likelihood ratio). 
 
-* `VariantType` Can be either `Repeat`, `RareRepeat`, or `SmallVariant`
-  with the latter corresponding to insertions, deletions, or sequence swaps.
+* `VariantId` Optional array of unique repeat ids. If missing, repeat ids are synthesized according to this rule: if there is only one repeat in a locus, it gets the same id as the locus itself. If a locus specifies multiple adjacent repeats, each one of them gets an id of the form `<LocusId>_<ReferenceRegionOfTheRepeat>`.
 
-* `VariantId` Optional array of unique variant ids. If missing, variant ids
-  are synthesized according to this rule: If there is only one variant in
-  a locus then it gets the same id as the locus itself. If a locus contains
-  multiple variants, each one of them gets an id of the form `<LocusId>_<ReferenceRegionOfTheVariant>`.
+* `OfftargetRegions` Array of regions where in-repeat reads from a long expansion at this locus may misalign; only used for repeats of type `RareRepeat` (and a `RareRepeat` without this list is treated like a `Repeat`). The in-repeat read pairs found in these regions are counted in a second genotype, `GenotypeWithOfftargetReads`, and not in `Genotype` (see [Loci that list off-target regions](05_OutputJsonFiles.md#loci-that-list-off-target-regions)). Regions on contigs that are missing from the BAM/CRAM header (e.g. decoy contigs) are ignored with a warning, and the remaining regions are used.
 
-* `OfftargetRegions` Array of regions where informative reads may misalign;
-   only used for variants of type `RareRepeat`. Regions on contigs that are missing from the BAM/CRAM header
-   (e.g. decoy contigs) are ignored with a warning, and the locus is genotyped using the remaining regions.
+* `PlotReadVisualization` Optional array of conditions that determine when to generate SVG read visualizations for a locus. Each condition specifies a threshold comparison on an allele size. When any condition is met, an SVG file showing read alignments is generated. See [Read Visualization Conditions](#read-visualization-conditions) below.
 
-* `PlotReadVisualization` Optional array of conditions that determine when to
-  generate SVG read visualizations for a locus. Each condition specifies a
-  threshold comparison on an allele size. When any condition is met, an SVG
-  file showing read alignments is generated. See
-  [Read Visualization Conditions](#read-visualization-conditions) below.
+* `OutputMotifComposition` Optional, `true` or `false` (default). If set to `true` for a locus, its JSON record gets motif counts and longest pure segments, as with `--output-motif-composition all-loci` (see [Motif composition](05_OutputJsonFiles.md#motif-composition)). This field only takes effect when `--output-motif-composition` isn't specified on the command line. When it is specified, its value applies to every locus, so `all-loci` includes loci where this field is `false`, and `never` turns motif composition off everywhere. Setting this field to `true` is an error at a locus that has more than one repeat or a 1 bp motif. If the motif is longer than a third of the read length, the locus is genotyped without them and a warning is printed. (Any locus whose motif is longer than half the read length is skipped.)
 
-* `KnownMotifs` Optional array of motifs that `--output-motif-composition`
-  treats as expected at this locus (for example
-  `"KnownMotifs": ["CAG", "CAA", "CCG"]`). The order of the entries does not
-  matter, and each can be written in any rotation. Entries must have the same
-  length as the `LocusStructure` motif, and must consist of A, C, G or T bases
-  only (other IUPAC letters are not supported). Additional motifs
-  can still be discovered from the reads. With
-  `--output-motif-composition loci-with-known-motifs`, only loci whose record
-  has a non-empty `KnownMotifs` list get a `MotifComposition` record. See
-  [Motif composition](05_OutputJsonFiles.md#motif-composition).
+* `KnownMotifs` Optional array of motifs that are treated as expected at this locus when motif composition is enabled (for example `"KnownMotifs": ["CAA", "CCG"]` at a CAG locus). The `LocusStructure` motif is always expected, so it doesn't have to be listed. The order of the entries does not matter, and each can be written in any rotation (`CAG`, `AGC` and `GCA` all represent the same motif). Entries must have the same length as the `LocusStructure` motif, and must consist of A, C, G or T bases only (other IUPAC letters are not supported). Specifying this list doesn't prevent other motifs from being discovered from the reads at runtime. With `--output-motif-composition loci-with-known-motifs`, only loci whose record has a non-empty `KnownMotifs` list will get motif counts in the output. See [Motif composition](05_OutputJsonFiles.md#motif-composition).
 
-* `RFC1MotifAnalysis` Optional. The RFC1 motif analysis runs by default on the
-  RFC1 locus, which is recognized by its definition in Illumina's catalog: a single
-  `Repeat` variant with `"LocusStructure": "(AARRG)*"` at
-  `chr4:39348424-39348479` (hg38), `chr4:39350044-39350099` (hg19, its
-  liftover) or `chr4:39318077-39318132` (CHM13 v2.0, its liftover), with or
-  without the `chr` prefix. Set this field to `false` to turn the analysis off
-  at that locus. Other values are ignored, so unlike in the original
-  ExpansionHunter, `true` doesn't turn the analysis on at other loci. The
-  analysis classifies the sample as `normal`, `potential carrier`, `carrier` or
-  `affected` from the motifs in the reads, counting `AAGGG` and `ACAGG` as
-  pathogenic, and adds an `RFC1MotifAnalysis` record with `Call` and
-  `Description` to the variant's JSON output. The method and its validation
-  against repeat-primed PCR and Southern blot in the 100,000 Genomes Project are
-  described in [Sullivan et al. 2024](https://doi.org/10.1101/2024.02.28.24303510)
-  (medRxiv preprint). In `--analysis-mode optimized-streaming` this locus is
-  always genotyped by the full genotyper, since the analysis needs the reads'
-  alignments to the locus graph (except with `--genotyping-approach only-quick`,
-  where it gets no `RFC1MotifAnalysis` record).
+* `RFC1MotifAnalysis` Optional. The RFC1 motif analysis runs by default on the RFC1 locus when its definition is present in the input catalog: a single `Repeat` with `"LocusStructure": "(AARRG)*"` at `chr4:39348424-39348479` (hg38), `chr4:39350044-39350099` (hg19, its liftover) or `chr4:39318077-39318132` (CHM13 v2.0, its liftover). Set this field to `false` to turn off `RFC1` analysis. The analysis classifies a sample as `normal`, `potential carrier`, `carrier` or `affected` based on motifs it finds in the reads at this locus. The method and its validation against repeat-primed PCR and Southern blot in the 100,000 Genomes Project are described in [Sullivan et al. 2024](https://doi.org/10.1101/2024.02.28.24303510).
 
-* `IsInsidePseudoautosomalRegion` Optional, `true` or `false` (the default). Set it
-  to `true` for chrX loci that sit inside a pseudoautosomal region (PAR) in order to
-  genotype them as diploid, like autosomal loci. Without this field, chrX loci are
-  genotyped as having one allele in male samples. Setting the field to
-  `true` for a locus on any other chromosome, chrY included, or to anything other than
-  `true` or `false`, is an error.
+* `IsInsidePseudoautosomalRegion` Optional, `true` or `false` (the default). Set it to `true` for chrX loci that sit inside the pseudoautosomal region (PAR) in order to genotype them as diploid in both male and female samples. Setting this field on any other chromosome, chrY included, is an error.
 
-  The field assumes that reads inside the PAR regions align to chrX rather than chrY.
-  In other words, it assumes that the reads were aligned to a reference in which the
-  PARs on chrY are masked with Ns. The chrY PARs are masked in the Broad
-  `Homo_sapiens_assembly38.fasta` reference, in the GRCh37 references b37,
-  `human_g1k_v37` and `hs37d5`, and in the T2T `chm13v2.0_maskedY.fa` and
-  `chm13v2.0_maskedY_rCRS.fa`; CHM13 v1.1 and `chm13v2.0_noY.fa` have no chrY at all.
-  They are not masked in the UCSC `hg19.fa` and `hg38.fa` or the standard
-  `chm13v2.0.fa` (UCSC `hs1`), so genotypes at PAR loci will be less accurate in
-  samples aligned to these references.
+  The field assumes that reads inside the PAR regions align to chrX rather than chrY. In other words, it assumes that the reads were aligned to a reference FASTA in which the PARs on chrY are masked with Ns. The chrY PARs are masked in the Broad `Homo_sapiens_assembly38.fasta` reference, in the GRCh37 references `b37`, `human_g1k_v37` and `hs37d5`, and in the T2T `chm13v2.0_maskedY.fa` and `chm13v2.0_maskedY_rCRS.fa`; CHM13 v1.1 and `chm13v2.0_noY.fa` have no chrY at all. They are not masked in the UCSC `hg19.fa` and `hg38.fa` or the standard `chm13v2.0.fa` (UCSC `hs1`), so genotypes at PAR loci will be less accurate in samples aligned to these references.
 
-* `DiscoverOfftargetRegions` Optional, `true` or `false` (the default). Set it to `true`
-  to find, in each sample, where the in-repeat reads of a long expansion at this locus
-  aligned elsewhere in the genome, and to output a second genotype that also counts the
-  in-repeat read pairs found there (`GenotypeWithOfftargetReads`, see
-  [Off-target region discovery](05_OutputJsonFiles.md#off-target-region-discovery)), with
-  read visualizations of its own where it differs from `Genotype`. Everything else in the
-  output, `Genotype` included, stays the same. At a locus with several variants, list one
-  `true` or `false` per variant, in the order of `VariantType`, with `true` for the one
-  repeat to run discovery for (eg. `[false, true]` for the GAA repeat of FXN's
-  `(A)*(GAA)*`). `true` is an error for a variant that is not a `Repeat`, at a locus with
-  a `RareRepeat` or `OfftargetRegions`, and, without a list, at a locus with several
-  variants. So is any value other than `true`, `false`, or a list of one of them per
-  variant with at most one `true`.
+* `DiscoverOfftargetRegions` Optional, `true` or `false` (default). If set to `true` for a locus, ExpansionHunter will look for in-repeat reads (reads that consist entirely of the repeat) that came from this locus but were aligned elsewhere in the genome, which can happen when an expansion is longer than the read length. To find them, it takes the read pairs where one read aligned near the locus and its mate is an in-repeat read that aligned far away, and checks the regions around those mates for more in-repeat reads (based on the approach used by [STRipy](https://onlinelibrary.wiley.com/doi/10.1002/humu.24382)). It will then output a second genotype that counts any in-repeat read pairs it identifies (`GenotypeWithOfftargetReads`, see [Off-target region discovery](05_OutputJsonFiles.md#off-target-region-discovery)). It also outputs a separate read visualization image when read visualization is enabled and `GenotypeWithOfftargetReads` differs from `Genotype`. Everything else in the output, including `Genotype`, does not change when this option is enabled. At a locus with several repeats, the value of this option should be a list in the same order as `VariantType` (for example, `[false, true]` for a locus defined as `(A)*(GAA)*` in order to enable off-target region discovery for the `GAA` repeat).  
 
-  The regions are found from the read pairs that have one read near the locus and a mate
-  far away (on another contig, or at least 1 kb away) that is an in-repeat read. Each such
-  mate is padded by 300 bp on each side, overlapping ones are merged, and up to 25 regions,
-  those with the most such mates, are read through the BAM/CRAM index. A region that holds
-  more than 20 times as many reads as the locus's flank coverage predicts (eg. a satellite
-  pileup) is skipped. Like fixed `OfftargetRegions`, the read pairs found there count only
-  if both reads are in-repeat reads, and only if the locus has an in-repeat read nearly as
-  long as a read. As at a `RareRepeat`, the second genotype also counts the in-repeat read
-  pairs placed at the locus itself whose reads don't align to it (they have no flanking
-  sequence), which `Genotype` ignores. Discovery doesn't help at loci whose reference repeat is about as long as
-  a read (eg. FGF14), since the in-repeat reads of an expansion there align back to the
-  locus.
+  `--discover-offtarget-regions` enables discovery at all loci that consist of a single repeat and have no `OfftargetRegions`, while `--disable-offtarget-discovery` turns it off everywhere. In `optimized-streaming` mode, discovery only runs at loci that are genotyped by the full genotyper and don't trigger reservoir sampling by exceeding the `--max-depth` threshold.
 
-  `--discover-offtarget-regions` turns discovery on at every locus that could have
-  `"DiscoverOfftargetRegions": true` (its only variant is a `Repeat`, and it has no `OfftargetRegions`),
-  and `--disable-offtarget-discovery` turns it off everywhere, overriding the catalog. A
-  locus with several variants (several repeats, or a `Repeat` and a `SmallVariant`) gets
-  discovery only from a list in its catalog record. Discovery runs in `seeking` mode, and in `optimized-streaming` mode at loci
-  genotyped by the full genotyper whose reads were not reservoir-sampled (`--max-depth`).
-  `streaming` mode doesn't support it.
+* `MinimalLocusCoverage` Optional number that overrides `--min-locus-coverage` at this locus.
+
+* `TargetRegion` Optional region, or array of regions, from which to collect the reads for this locus. They are extended by `--region-extension-length` on each side. By default, this is the region from the start of the first repeat to the end of the last one.
+
+Any other fields, such as `Gene` or `Diseases`, are ignored by ExpansionHunter unless `--copy-catalog-fields` is specified, in which case they are copied to the output JSON.
 
 
 ## Using regular expressions to define locus structure
 
-ExpansionHunter supports a very limited subset of regular expressions to
-define the structure of each locus. These expressions can consist of
-sub-expressions listed in the table below, possibly separated by
-interrupting DNA sequences.
+ExpansionHunter supports the following regular expressions for defining the repeat structure of a locus.
 
 
 | Variant                                            | Regular expression |
-|----------------------------------------------------|--------------------|
+| -------------------------------------------------- | ------------------ |
 | Short tandem repeat that can occur 0 or more times | (CCG)*             |
 | Short tandem repeat that can occur 1 or more times | (CCG)+             |
 | Single nucleotide variant                          | (C\|T)             |
@@ -234,94 +109,76 @@ interrupting DNA sequences.
 | Deletion or insertion                              | (CTGGC)\?          |
 
 
-For example, a CAG repeat flanked by a CAG/CAT swap is defined by expression
-(CAG)+CTGT(CAG|CAT).
+For example, a CAG repeat flanked by a CAG/CAT swap can be defined using the expression `(CAG)+CTGT(CAG|CAT)`.
+
+Besides A, C, G and T, sequences can contain the other upper-case IUPAC letters, such as `N` for any base, or `R` for A or G. For example, `(GCN)*` can be used to represent a repeat where the third base can be any nucleotide.
 
 
 ## Read visualization conditions
 
-ExpansionHunter can generate SVG read visualization images (similar to the
-standalone REViewer tool) directly during analysis. The `PlotReadVisualization`
-field in the catalog allows you to specify conditions for when images should be
-generated for each locus.
+ExpansionHunter can now generate SVG read visualization images (like those generated by the REViewer tool). The `PlotReadVisualization` field in the catalog allows you to specify conditions for when images should be generated for each locus.
 
 ### Command-line options
 
-* `--plot-all` Generate read visualizations for all loci (ignores catalog conditions)
-* `--disable-all-plots` Disable all image generation (overrides catalog conditions)
+* `--plot-all` Generate read visualizations for all loci (overrides conditions specified in the catalog)
+* `--disable-all-plots` Disable all image generation (overrides conditions specified in the catalog)
 
-### PlotReadVisualization format
+### PlotReadVisualization field format
 
-The `PlotReadVisualization` field is an array of condition objects. Each condition
-has three required fields:
+The `PlotReadVisualization` field is an array of condition entries. Each condition has these fields:
 
-| Field       | Description                                  | Allowed values                           |
-|-------------|----------------------------------------------|------------------------------------------|
-| `If`        | Which allele to compare                      | `ShortAllele` or `LongAllele`            |
-| `Is`        | Comparison operator                          | `<`, `<=`, `=`, `==`, `!=`, `<>`, `>=`, `>` |
-| `Threshold` | Value to compare against (in repeat units)   | Any integer                              |
+| Field       | Description                                                  | Allowed values                                               |
+| ----------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| `If`        | Which allele to compare                                      | `ShortAllele` or `LongAllele`                                |
+| `Is`        | Comparison operator                                          | `<`, `<=`, `=`, `==`, `!=`, `<>`, `>=`, `>`                  |
+| `Threshold` | Value to compare against (in repeat units)                   | Any integer                                                  |
+| `ApplyTo`   | Which repeats to check. Required at loci with several repeats, optional at others | List of `true` or `false` for each <br />repeat, e.g. `[true, false]` |
 
-If **any** condition in the array evaluates to true for the genotyped allele sizes,
-an SVG file will be generated with the naming pattern `<output-prefix>.<LocusId>.svg`.
+If **any** condition in the array evaluates to true for the genotyped allele sizes, an SVG image will be generated with the naming pattern `<output-prefix>.<LocusId>.svg`.
 
-At a locus with `DiscoverOfftargetRegions` whose `GenotypeWithOfftargetReads` differs from
-its `Genotype`, a second image, `<output-prefix>.<LocusId>.with_offtarget_reads.svg`, shows
-the genotype with off-target reads. It is generated if any condition is true for either
-genotype of the repeat that discovery runs for (its `Genotype` or its
-`GenotypeWithOfftargetReads`), so an expansion that only the genotype with off-target
-reads reaches still gets it, while the first image still follows `Genotype` alone. At a
-locus with several repeats, the first image's conditions apply to its first repeat, which
-may not be the one that discovery runs for (eg. FXN's poly-A rather than its GAA).
+At a locus whose `GenotypeWithOfftargetReads` differs from `Genotype` (see `DiscoverOfftargetRegions` and `OfftargetRegions` above), a second image, `<output-prefix>.<LocusId>.with_offtarget_reads.svg`, will also be generated, showing the genotype with off-target reads. If only `GenotypeWithOfftargetReads` meets the conditions, this second image is the only one generated.
+
+At a locus with several repeats, each condition must have an `ApplyTo` list in the same order as `VariantType`. For example, at a locus defined as `(A)*(GAA)*`, `"ApplyTo": [false, true]` checks the condition against the `GAA` repeat. If the list has more than one `true`, the condition is met when any of those repeats satisfies it. Different conditions can apply to different repeats.
 
 #### Interaction with `optimized-streaming` (quick path)
 
-In `--analysis-mode optimized-streaming`, eligible loci are genotyped by a fast
-heuristic (`processLocusFast`) that performs no read-to-graph realignment and so
-cannot produce read visualizations. To keep images available, plot-eligible loci
-are automatically routed to the full genotyper instead:
+In `--analysis-mode optimized-streaming`, eligible loci are genotyped by a fast heuristic that performs no read-to-graph realignment and so cannot produce read visualizations. When command-line options or catalog fields enable image generation, loci are routed to the full genotyper:
 
-* `--plot-all` forces **every** locus through full genotyping (the quick path is
-  skipped entirely), except under `--genotyping-approach only-quick`, which keeps
-  the quick path and so produces no images for the loci it genotypes.
-* With catalog `PlotReadVisualization` conditions, the quick path still genotypes
-  the locus first, then evaluates the conditions against that genotype; if any
-  condition fires it re-runs the locus through full genotyping so the image (and
-  the full-genotyper quality metrics) can be produced. Loci whose conditions do
-  not fire keep their quick-path genotype (`"QuickGenotype": true`).
-* `--disable-all-plots` suppresses all image generation, so the quick path is used
-  wherever it applies.
+* `--plot-all` forces **every** locus to use full genotyping and the quick path is skipped entirely (except with `--genotyping-approach only-quick`, which keeps the quick path and so produces no images for the loci it genotypes).
+* With catalog `PlotReadVisualization` conditions, the quick path still genotypes the locus first, then evaluates the conditions against that genotype; if any condition is satisfied, it re-runs the locus through the full genotyper so the image (and the full-genotyper quality metrics) can be produced. 
+* `--disable-all-plots` suppresses all image generation, so the quick path is used wherever it applies.
 
 ### Examples
 
-Visualize Huntington's disease locus when in the pathogenic range:
+Visualize the `HTT` locus when a genotype is in the pathogenic range:
 
 ```json
 {
     "LocusId": "HTT",
     "LocusStructure": "(CAG)*CAACAG(CCG)*",
-    "ReferenceRegion": ["4:3076604-3076660", "4:3076666-3076693"],
+    "ReferenceRegion": ["chr4:3074876-3074933", "chr4:3074939-3074966"],
     "VariantType": ["Repeat", "Repeat"],
     "PlotReadVisualization": [
-        { "If": "LongAllele", "Is": ">=", "Threshold": 36 }
+        { "If": "LongAllele", "Is": ">=", "Threshold": 36, "ApplyTo": [true, false] }
     ]
 }
 ```
 
-Visualize Friedreich's ataxia locus when in the pathogenic range:
+Visualize the `FXN` locus when its genotype is in the pathogenic range:
 
 ```json
 {
     "LocusId": "FXN",
     "LocusStructure": "(GAA)*",
-    "ReferenceRegion": "9:69037286-69037304",
-    "VariantType": "RareRepeat",
+    "ReferenceRegion": "chr9:69037286-69037304",
+    "VariantType": "Repeat",
     "PlotReadVisualization": [
         { "If": "ShortAllele", "Is": ">=", "Threshold": 66 }
     ]
 }
 ```
 
-Multiple conditions with OR logic (image generated if **either** condition is true):
+Multiple conditions with OR logic (image generated if either condition is true):
 
 ```json
 {
@@ -333,9 +190,11 @@ Multiple conditions with OR logic (image generated if **either** condition is tr
 ```
 
 
-## A note on creating custom variant catalogs
+## Creating custom catalogs
 
-Creating custom variant catalogs is relatively straightforward for "common"
-variants. Defining "rare" variants is much harder because some data analysis is
-required to prove that the variant is indeed rare. Users who are looking to
-define custom catalogs are encouraged to contact the developers for assistance.
+* Use 0-based half-open coordinates for the reference intervals. 
+* Write the motif in the same rotation as at the start of the reference region. For example, if the region's sequence is `CAGCAGCAG`, use `(CAG)*` rather than `(AGC)*`.
+* Make the reference region a whole number of copies of the motif. For example, if the repeat's sequence is `CAGCAGCAGCA`, end the region before the last `CA`. If a locus doesn't follow this rule, allele sizes can be too long by one repeat, and a homozygous genotype can be reported as heterozygous. 
+* If you have a BED file with the motif specified in the 4th column, you can use the `convert_bed_to_expansion_hunter_catalog` script from [str-analysis](https://github.com/broadinstitute/str-analysis).
+* If there is another polymorphic repeat nearby, include it in the `LocusStructure`, as in the HTT example above. See this [blog post](https://bw2.github.io/2023-07-31-adjacent-repeats-in-expansion-hunter-catalogs.html) for more details.
+
